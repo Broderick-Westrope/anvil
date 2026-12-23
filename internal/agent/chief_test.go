@@ -61,7 +61,13 @@ var taskCallSeq atomic.Int64
 
 func runTaskTool(t *testing.T, task fantasy.AgentTool, parentID string, params TaskParams) fantasy.ToolResponse {
 	t.Helper()
-	ctx := context.WithValue(t.Context(), tools.SessionIDContextKey, parentID)
+	return runTaskToolCtx(t, t.Context(), task, parentID, params)
+}
+
+// runTaskToolCtx is runTaskTool with ctx as the calling run's context.
+func runTaskToolCtx(t *testing.T, ctx context.Context, task fantasy.AgentTool, parentID string, params TaskParams) fantasy.ToolResponse {
+	t.Helper()
+	ctx = context.WithValue(ctx, tools.SessionIDContextKey, parentID)
 	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "msg-1")
 	input, err := json.Marshal(struct {
 		TaskParams

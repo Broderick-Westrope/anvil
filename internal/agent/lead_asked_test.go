@@ -1,0 +1,450 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/stretchr/testify/require"
+)
+
+// askedSeen is what a lead started at a tool call would be asked: the
+// run's own asked, or the lead it would inherit from.
+type askedSeen struct {
+	asked *session.LeadAsked
+	from  string
+}
+
+// askedProbe returns a tool that records, at each call, what a lead it
+// started would be asked.
+func askedProbe(onCall func(call int)) (fantasy.AgentTool, func() []askedSeen) {
+	var mu sync.Mutex
+	var seen []askedSeen
+	tool := stepTool("probe", func(ctx context.Context, call int) fantasy.ToolResponse {
+		asked, from := askedRunOf(ctx).forLead()
+		mu.Lock()
+		seen = append(seen, askedSeen{asked: asked, from: from})
+		mu.Unlock()
+		if onCall != nil {
+			onCall(call)
+		}
+		return fantasy.NewTextResponse("ok")
+	})
+	return tool, func() []askedSeen {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]askedSeen(nil), seen...)
+	}
+}
+
+// leadReport queues a finished background call's report from a new child
+// of parentID, as a lead's would arrive, and returns the child's session.
+func leadReport(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string) string {
+	t.Helper()
+	finishedBackgroundCall(t, env, parentID, callID, "- Subagent done")
+	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
+	require.NoError(t, err)
+	store.AddChildResult(jobevents.ChildResult{
+		CallID: callID, SessionID: parentID, Source: call.SessionID, Text: "- Subagent done", Wake: jobevents.WakeFree,
+	})
+	return call.SessionID
+}
+
+func userMessageID(t *testing.T, env fakeEnv, sessionID string) string {
+	t.Helper()
+	msgs, err := env.messages.List(t.Context(), sessionID)
+	require.NoError(t, err)
+	for _, m := range msgs {
+		if m.Role == message.User {
+			return m.ID
+		}
+	}
+	t.Fatal("no user message")
+	return ""
+}
+
+func TestAPromptRunsLeadsAreAskedThePrompt(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("é", askedMaxChars+20)
+	tests := map[string]struct {
+		prompt      string
+		attachments []message.Attachment
+		want        string
+	}{
+		"as typed":                    {prompt: "Ship tally's CSV export\nand its docs", want: "Ship tally's CSV export\nand its docs"},
+		"cut to its first characters": {prompt: long, want: strings.Repeat("é", askedMaxChars)},
+		"attachments named": {
+			prompt:      "Match this",
+			attachments: []message.Attachment{{FileName: "mock.png", MimeType: "image/png", Content: []byte("x")}, {FileName: "notes.md", MimeType: "text/markdown", Content: []byte("y")}},
+			want:        "Match this\nAttached: mock.png, notes.md",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+			require.NoError(t, err)
+			store, _ := newJobEventsStore()
+			probe, seen := askedProbe(nil)
+			a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+			before := time.Now().UnixMilli()
+
+			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: tc.prompt, Attachments: tc.attachments, NonInteractive: true})
+
+			require.NoError(t, err)
+			got := seen()
+			require.Len(t, got, 1)
+			require.Empty(t, got[0].from)
+			require.NotNil(t, got[0].asked)
+			require.Equal(t, session.LeadAskedPrompt, got[0].asked.Kind)
+			require.Equal(t, tc.want, got[0].asked.Text)
+			require.Empty(t, got[0].asked.Question)
+			require.Equal(t, userMessageID(t, env, sess.ID), got[0].asked.ChiefMessageID)
+			require.GreaterOrEqual(t, got[0].asked.At, before)
+			require.LessOrEqual(t, got[0].asked.At, time.Now().UnixMilli())
+		})
+	}
+}
+
+func TestAnAnswerRunsLeadsAreAskedTheAnswer(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	probe, seen := askedProbe(nil)
+	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+	answer := &askAnswer{ask: session.LeadQuestion{Body: "Point ferry at v0.1.1?\n\nThe tag is cut."}, text: strings.Repeat("y", askedMaxChars+1)}
+
+	_, err = a.Run(dispatchCtx(t), SessionAgentCall{
+		SessionID: sess.ID, Prompt: "About @chief (answer to ask q3): Point ferry at v0.1.1?\n\nYes", NonInteractive: true,
+		asked: &askedRun{answer: answer},
+	})
+
+	require.NoError(t, err)
+	got := seen()
+	require.Len(t, got, 1)
+	require.Equal(t, &session.LeadAsked{
+		Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: strings.Repeat("y", askedMaxChars),
+		At: got[0].asked.At, ChiefMessageID: userMessageID(t, env, sess.ID),
+	}, got[0].asked)
+}
+
+func TestARunThatHeardAReportBeforeStartingALeadAsksNothing(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	probe, seen := askedProbe(func(call int) {
+		if call == 0 {
+			leadReport(t, env, store, sess.ID, "msg-1$$call-1")
+		}
+	})
+	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+
+	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
+
+	require.NoError(t, err)
+	got := seen()
+	require.Len(t, got, 2)
+	require.NotNil(t, got[0].asked, "before the report, the prompt")
+	require.Equal(t, askedSeen{}, got[1], "the lead may follow the report, not the prompt")
+}
+
+func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		reports int
+		job     bool
+		inherit bool
+	}{
+		"one lead's report":    {reports: 1, inherit: true},
+		"two leads' reports":   {reports: 2},
+		"a job's notice alone": {job: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+			require.NoError(t, err)
+			store, owners := newJobEventsStore()
+			var sources []string
+			for i := range tc.reports {
+				sources = append(sources, leadReport(t, env, store, sess.ID, fmt.Sprintf("msg-%d$$call-%d", i, i)))
+			}
+			if tc.job {
+				owners.set("J01", sess.ID)
+				store.JobCompleted(completedJob("J01", sess.ID), "")
+			}
+			probe, seen := askedProbe(nil)
+			a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+
+			_, err = a.RunWake(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, NonInteractive: true}, allowWake)
+
+			require.NoError(t, err)
+			got := seen()
+			require.Len(t, got, 1)
+			want := askedSeen{}
+			if tc.inherit {
+				want.from = sources[0]
+			}
+			require.Equal(t, want, got[0])
+		})
+	}
+}
+
+func TestAskedRunRules(t *testing.T) {
+	t.Parallel()
+	report := func(source string) jobevents.ChildResult {
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source}
+	}
+	question := jobevents.ChildResult{Kind: jobevents.ResultQuestion, Source: "lead-a"}
+	update := jobevents.ChildResult{Kind: jobevents.ResultUpdate, Source: "lead-b"}
+	at := time.UnixMilli(5000)
+	tests := map[string]struct {
+		run      func(r *askedRun)
+		prompted bool
+		from     string
+	}{
+		"a prompt":                {run: func(r *askedRun) { r.beginPrompt("go", nil, "m1", at) }, prompted: true},
+		"a prompt then an update": {run: func(r *askedRun) { r.beginPrompt("go", nil, "m1", at); r.delivered([]jobevents.ChildResult{update}) }, prompted: true},
+		"a prompt then a report": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{report("lead-a")})
+		}},
+		"a second begin is ignored": {run: func(r *askedRun) {
+			r.beginWake()
+			r.beginPrompt("continue", nil, "m2", at)
+			r.delivered([]jobevents.ChildResult{report("lead-a")})
+		}, from: "lead-a"},
+		"a wake by one lead's reports": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a"), report("lead-a")})
+			r.delivered([]jobevents.ChildResult{report("lead-a"), update})
+		}, from: "lead-a"},
+		"a wake by a question": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{question})
+			r.delivered([]jobevents.ChildResult{report("lead-a")})
+		}},
+		"a wake by a report and a question": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a"), question})
+		}},
+		"a wake that hears a second lead": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a")})
+			r.delivered([]jobevents.ChildResult{report("lead-b")})
+		}},
+		"a wake by a job's notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered(nil)
+			r.delivered([]jobevents.ChildResult{report("lead-a")})
+		}},
+		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}) }},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &askedRun{}
+			tc.run(r)
+			asked, from := r.forLead()
+			require.Equal(t, tc.from, from)
+			if !tc.prompted {
+				require.Nil(t, asked)
+				return
+			}
+			require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "go", At: 5000, ChiefMessageID: "m1"}, asked)
+		})
+	}
+	var none *askedRun
+	none.beginPrompt("go", nil, "m1", at)
+	none.beginWake()
+	none.delivered([]jobevents.ChildResult{report("lead-a")})
+	asked, from := none.forLead()
+	require.Nil(t, asked, "a run from before the capture asks nothing")
+	require.Empty(t, from)
+}
+
+func TestForLeadReturnsACopy(t *testing.T) {
+	t.Parallel()
+	r := &askedRun{}
+	r.beginPrompt("go", nil, "m1", time.UnixMilli(1))
+	first, _ := r.forLead()
+	first.Text = "changed"
+	second, _ := r.forLead()
+	require.Equal(t, "go", second.Text)
+}
+
+func TestAContinuationKeepsWhatStartedTheRun(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	probe, seen := askedProbe(nil)
+	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe).(*sessionAgent)
+	asked := &askedRun{}
+	asked.beginPrompt("Ship tally's export", nil, "msg-first", time.UnixMilli(10))
+	call := SessionAgentCall{SessionID: sess.ID, Prompt: "Ship tally's export", NonInteractive: true, asked: asked}
+
+	_, err = a.continuation(continuationOf(call)).run(dispatchCtx(t))
+
+	require.NoError(t, err)
+	got := seen()
+	require.Len(t, got, 1)
+	require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship tally's export", At: 10, ChiefMessageID: "msg-first"}, got[0].asked,
+		"the continuation's own prompt isn't what he asked")
+}
+
+func TestARetryKeepsWhatStartedTheRun(t *testing.T) {
+	t.Parallel()
+	asked := &askedRun{}
+	require.Same(t, asked, withNext(SessionAgentCall{}, SessionAgentCall{asked: asked}).asked)
+}
+
+func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
+	t.Parallel()
+	prompt := &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9"}
+	woken := func(source string) *askedRun {
+		r := &askedRun{}
+		r.beginWake()
+		r.delivered([]jobevents.ChildResult{{Kind: jobevents.ResultChild, Source: source}})
+		return r
+	}
+	tests := map[string]struct {
+		run  func(leads map[string]string) *askedRun
+		want *session.LeadAsked
+	}{
+		"the run's prompt": {
+			run: func(map[string]string) *askedRun {
+				r := &askedRun{}
+				r.beginPrompt("Ship ferry", nil, "msg-9", time.UnixMilli(7))
+				return r
+			},
+			want: prompt,
+		},
+		"inherited from the lead that reported": {
+			run:  func(leads map[string]string) *askedRun { return woken(leads["tidepool-sync"]) },
+			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync"},
+		},
+		"inherited again, through the latest lead": {
+			run:  func(leads map[string]string) *askedRun { return woken(leads["studio-site"]) },
+			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "studio-site"},
+		},
+		"the reporting lead asked nothing": {
+			run: func(leads map[string]string) *askedRun { return woken(leads["bare-lead"]) },
+		},
+		"the reporter isn't a lead": {
+			run: func(map[string]string) *askedRun { return woken("no-such-lead") },
+		},
+		"no run": {
+			run: func(map[string]string) *askedRun { return nil },
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, chief, store := newChiefBackgroundCoordinator(t)
+			leads := map[string]string{
+				"tidepool-sync": storeLead(t, c, chief.ID, "tidepool-sync", prompt),
+				"studio-site": storeLead(t, c, chief.ID, "studio-site", &session.LeadAsked{
+					Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync",
+				}),
+				"bare-lead": storeLead(t, c, chief.ID, "bare-lead", nil),
+			}
+			task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+			require.NoError(t, err)
+			ctx := withAskedRun(t.Context(), tc.run(leads))
+
+			resp := runTaskToolCtx(t, ctx, task, chief.ID, TaskParams{Prompt: "p", SubagentType: config.AgentLead, Description: "Fix the leak"})
+
+			require.False(t, resp.IsError, resp.Content)
+			queuedResult(t, store, chief.ID)
+			handle := strings.TrimPrefix(subagentIDFooter.FindString(resp.Content), "\n\nsubagent_id: ")
+			sub, err := c.sessions.GetSubagentByHandle(t.Context(), chief.ID, handle)
+			require.NoError(t, err)
+			lead, ok, err := c.sessions.GetLead(t.Context(), sub.SessionID)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, tc.want, lead.Asked)
+		})
+	}
+}
+
+func TestAResumedLeadKeepsWhatItWasFirstAsked(t *testing.T) {
+	t.Parallel()
+	c, chief, store := newChiefBackgroundCoordinator(t)
+	task, err := c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+	require.NoError(t, err)
+	first := &askedRun{}
+	first.beginPrompt("Ship ferry", nil, "msg-1", time.UnixMilli(1))
+	started := runTaskToolCtx(t, withAskedRun(t.Context(), first), task, chief.ID, TaskParams{Prompt: "p", SubagentType: config.AgentLead, Description: "Fix the leak"})
+	require.False(t, started.IsError, started.Content)
+	queuedResult(t, store, chief.ID)
+	require.Eventually(t, func() bool { return c.background.count() == 0 }, 5*time.Second, time.Millisecond)
+	handle := strings.TrimPrefix(subagentIDFooter.FindString(started.Content), "\n\nsubagent_id: ")
+
+	later := &askedRun{}
+	later.beginPrompt("Something else", nil, "msg-2", time.UnixMilli(2))
+	resumed := runTaskToolCtx(t, withAskedRun(t.Context(), later), task, chief.ID, TaskParams{Prompt: "again", Resume: handle, Description: "Fix the leak"})
+	require.False(t, resumed.IsError, resumed.Content)
+	queuedResult(t, store, chief.ID)
+
+	sub, err := c.sessions.GetSubagentByHandle(t.Context(), chief.ID, handle)
+	require.NoError(t, err)
+	lead, _, err := c.sessions.GetLead(t.Context(), sub.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, "Ship ferry", lead.Asked.Text)
+}
+
+// storeLead stores a lead of chiefID with handle and asked, and returns
+// its session.
+func storeLead(t *testing.T, c *coordinator, chiefID, handle string, asked *session.LeadAsked) string {
+	t.Helper()
+	child, err := c.sessions.CreateTaskSession(t.Context(), "msg$$"+handle, chiefID, handle)
+	require.NoError(t, err)
+	_, err = c.sessions.CreateLeadSubagent(t.Context(), session.Subagent{
+		SessionID: child.ID, ParentSessionID: chiefID, Handle: handle, Origin: session.SubagentOriginTask,
+		AgentType: config.AgentLead, Depth: 3, Provider: reloadTestProvider, Model: reloadTestModel,
+	}, session.Lead{ChiefSessionID: chiefID, Asked: asked}, session.SubagentCall{ID: child.ID + "-start", SessionID: child.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	return child.ID
+}
+
+func TestTheUsersAnswerCarriesTheAskIntoItsRun(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.fileAsk(t, "Point ferry at v0.1.1?\n\nThe tag is cut.", "")
+	calls := make(chan SessionAgentCall, 1)
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls <- call
+		return agentResultWithText("ok"), nil
+	})
+	orch.model.ModelCfg.Model = reloadTestModel
+	f.c.setOrchestratorForTest(orch)
+
+	_, err := f.c.AnswerChiefAsk(t.Context(), id, "Yes")
+	require.NoError(t, err)
+
+	var call SessionAgentCall
+	select {
+	case call = <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer never ran")
+	}
+	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+	asked, _ := call.asked.forLead()
+	require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes", At: 3, ChiefMessageID: "msg-1"}, asked)
+}

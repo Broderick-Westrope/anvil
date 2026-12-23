@@ -270,7 +270,7 @@ func (c *coordinator) resumeAfterTransientFailures(
 		}
 		// A wake has no prompt to send again, so it always continues.
 		if last.wake || last.state.acceptedUserID != "" || len(last.Injections) > 0 {
-			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{inj}}
+			last = SessionAgentCall{state: &runState{}, Injections: []message.InjectionContent{inj}, asked: last.asked}
 		}
 		result, err = run(last)
 	}
@@ -300,6 +300,7 @@ func withNext(base, next SessionAgentCall) SessionAgentCall {
 	base.Prompt, base.Attachments, base.Injections, base.state = next.Prompt, next.Attachments, next.Injections, next.state
 	base.harnessPrompt = next.harnessPrompt
 	base.restarted = next.restarted
+	base.asked = next.asked
 	return base
 }
 

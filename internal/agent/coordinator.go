@@ -952,6 +952,7 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	smallSelection := c.cfg.Config().Models[config.SelectedModelTypeSmall]
 	attachments := slices.Clone(input.Attachments)
 	state := &runState{}
+	asked := &askedRun{answer: input.answers}
 	input.Attachments = attachments
 	return submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		// The turn's first step carries what a failed carry missed. The
@@ -963,7 +964,7 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 			return nil, selectionErr
 		}
 		ctx = context.WithValue(ctx, modelSelectionKey{}, modelSelection{large: largeSelection, small: smallSelection})
-		result, err := c.runOwned(ctx, SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state})
+		result, err := c.runOwned(ctx, SessionAgentCall{SessionID: sessionID, Prompt: prompt, Attachments: attachments, state: state, asked: asked})
 		switch {
 		case state.backstopFailed:
 			// A retry's backstop can fail too, losing the notice its first

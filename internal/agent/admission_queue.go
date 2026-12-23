@@ -26,6 +26,9 @@ type QueuedInput struct {
 	// A send run in place by the session's owner ignores it; the UI never
 	// sends that way.
 	EndsEdit bool
+	// answers, on the send of the user's answer to a chief ask, is that
+	// ask and answer, which the leads its run starts were asked.
+	answers *askAnswer
 }
 
 // QueuedItem is one of the user's prompts waiting in a session's queue.

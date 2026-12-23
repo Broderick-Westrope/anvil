@@ -1,0 +1,180 @@
+package agent
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+)
+
+// askedMaxChars bounds the prompt or answer a lead keeps as what the user
+// asked.
+const askedMaxChars = 500
+
+// askedRun follows one run, across its continuations, for what the leads
+// it starts were asked: the user's prompt or answer that started it, or
+// the lead reports that woke it, and every lead report delivered since. A
+// nil askedRun, a run from before it existed, asks nothing.
+type askedRun struct {
+	mu sync.Mutex
+	// answer, when set, is the chief's ask the run's prompt answers.
+	answer *askAnswer
+	begun  bool
+	origin *session.LeadAsked
+	wake   bool
+	// wokeByReport is set when the notice that started a wake carried a
+	// lead's report.
+	wokeByReport bool
+	questioned   bool
+	deliveries   int
+	// reporters are the child sessions whose reports reached the run.
+	reporters []string
+}
+
+type askedRunKey struct{}
+
+func withAskedRun(ctx context.Context, r *askedRun) context.Context {
+	return context.WithValue(ctx, askedRunKey{}, r)
+}
+
+func askedRunOf(ctx context.Context) *askedRun {
+	r, _ := ctx.Value(askedRunKey{}).(*askedRun)
+	return r
+}
+
+// beginPrompt records the user's prompt, sent as messageID, as what
+// started the run, unless something already did.
+func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.begun {
+		return
+	}
+	r.begun = true
+	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(prompt, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
+	if r.answer != nil {
+		r.origin.Kind = session.LeadAskedAnswer
+		r.origin.Question = firstLine(r.answer.ask.Body)
+		r.origin.Text = cutChars(r.answer.text, askedMaxChars)
+	}
+}
+
+// beginWake records that notices started the run, unless something
+// already did.
+func (r *askedRun) beginWake() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.begun {
+		return
+	}
+	r.begun = true
+	r.wake = true
+}
+
+// delivered records the notices one delivery brought the run.
+func (r *askedRun) delivered(results []jobevents.ChildResult) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reported := false
+	for _, res := range results {
+		switch res.Kind {
+		case jobevents.ResultChild:
+			reported = true
+			if !slices.Contains(r.reporters, res.Source) {
+				r.reporters = append(r.reporters, res.Source)
+			}
+		case jobevents.ResultQuestion:
+			r.questioned = true
+		}
+	}
+	if r.wake && r.deliveries == 0 {
+		r.wokeByReport = reported
+	}
+	r.deliveries++
+}
+
+// forLead returns what a lead the run starts now was asked: the prompt or
+// answer that started the run, or the session of the one lead whose
+// report woke it, to inherit from. Both are empty when that isn't known
+// for sure: a prompt run that heard a report may be acting on it, and a
+// wake by a question, a job or several leads has no one ask behind it.
+func (r *askedRun) forLead() (*session.LeadAsked, string) {
+	if r == nil {
+		return nil, ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.origin != nil && len(r.reporters) == 0:
+		asked := *r.origin
+		return &asked, ""
+	case r.wokeByReport && !r.questioned && len(r.reporters) == 1:
+		return nil, r.reporters[0]
+	}
+	return nil, ""
+}
+
+// askedText is a prompt as a lead keeps it: its first characters as
+// typed, then its attachments by name.
+func askedText(prompt string, attachments []message.Attachment) string {
+	text := cutChars(prompt, askedMaxChars)
+	var names []string
+	for _, a := range attachments {
+		names = append(names, a.FileName)
+	}
+	if len(names) > 0 {
+		text += "\nAttached: " + strings.Join(names, ", ")
+	}
+	return text
+}
+
+func cutChars(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
+}
+
+// leadAsked returns what the user asked that led the chief's run in ctx to
+// start a lead: the run's own prompt or answer, or what the one lead whose
+// report woke it was asked, via that lead. It returns nil when that isn't
+// known for sure, or can't be read.
+func (c *coordinator) leadAsked(ctx context.Context) *session.LeadAsked {
+	asked, from := askedRunOf(ctx).forLead()
+	if from == "" {
+		return asked
+	}
+	lead, ok, err := c.sessions.GetLead(ctx, from)
+	if err != nil {
+		slog.Warn("Failed to read what the reporting lead was asked", "lead", from, "error", err)
+		return nil
+	}
+	if !ok || lead.Asked == nil {
+		return nil
+	}
+	sub, err := c.sessions.GetSubagent(ctx, from)
+	if err != nil {
+		slog.Warn("Failed to read the reporting lead's handle", "lead", from, "error", err)
+		return nil
+	}
+	inherited := *lead.Asked
+	inherited.Kind = session.LeadAskedInherited
+	inherited.Via = sub.Handle
+	return &inherited
+}

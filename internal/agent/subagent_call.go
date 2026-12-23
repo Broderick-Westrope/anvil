@@ -620,6 +620,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		if newLead {
 			lead := tc.params.Lead
 			lead.ChiefSessionID = tc.params.SessionID
+			lead.Asked = c.leadAsked(ctx)
 			sub, err = c.sessions.CreateLeadSubagent(ctx, sub, lead, link)
 		} else {
 			sub, err = c.sessions.CreateSubagent(ctx, sub)

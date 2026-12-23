@@ -118,6 +118,9 @@ type SessionAgentCall struct {
 	// boundary of a subagent run.
 	steering  *subagentLease
 	restarted *restart.Marker
+	// asked follows what started the run, for the leads it starts. A
+	// continuation carries it, so it still names the run's start.
+	asked *askedRun
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
 	// fails with an authentication error (HTTP 401). rejected is the
@@ -402,6 +405,9 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (*fantasy
 	if call.state == nil {
 		call.state = &runState{}
 	}
+	if call.asked == nil {
+		call.asked = &askedRun{}
+	}
 	job := submission{prompt: call.Prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		return a.runOwned(ctx, call)
 	}}
@@ -419,6 +425,8 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	if err := a.beginAttempt(ctx, call); err != nil {
 		return nil, err
 	}
+	// Set even when nil, so a lead's run doesn't read its chief's.
+	ctx = withAskedRun(ctx, call.asked)
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
 	t := &turn{
@@ -685,6 +693,7 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	call.Prompt = ""
 	call.Attachments = nil
 	call.state = &runState{}
+	call.asked = &askedRun{}
 	return a.admission.execute(owner, submission{wake: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		result, err := a.runOwned(ctx, call)
 		if call.resume != nil {
