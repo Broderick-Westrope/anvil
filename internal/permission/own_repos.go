@@ -1,6 +1,8 @@
 package permission
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/permission/ghtarget"
+	"gopkg.in/yaml.v3"
 )
 
 // ownRepo reports whether confirm rules don't hold the request: a bash
@@ -69,35 +72,70 @@ func ownGitHubOwners(store *config.ConfigStore) []string {
 
 // ghHost reads gh's config. known is false when it can't be trusted to
 // send github.com requests to github.com: its directory can't be told for
-// certain, or a config file sets api_host (or uses escapes that could spell
-// it). defaultHost is the host gh uses for OWNER/REPO: GH_HOST when set,
-// else github.com when it is the one host gh is logged in to, else "",
-// since gh may then pick an Enterprise host where the same owner name is
-// someone else's.
+// certain, a config file doesn't parse, or one sets api_host or
+// http_unix_socket. defaultHost is the host gh uses for OWNER/REPO:
+// GH_HOST when set, else github.com when it is the one host gh is logged in
+// to, else "", since gh may then pick an Enterprise host where the same
+// owner name is someone else's.
 func ghHost() (defaultHost string, known bool) {
 	dir := ghConfigDir()
 	if dir == "" {
 		return "", false
 	}
-	hosts, _ := os.ReadFile(filepath.Join(dir, "hosts.yml"))
-	config, _ := os.ReadFile(filepath.Join(dir, "config.yml"))
-	if text := string(hosts) + string(config); strings.Contains(text, "api_host") || strings.Contains(text, "\\") {
-		return "", false
+	var hostNames []string
+	for _, file := range []string{"hosts.yml", "config.yml"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var doc yaml.Node
+		if err != nil || yaml.Unmarshal(data, &doc) != nil || redirects(&doc) {
+			return "", false
+		}
+		if file == "hosts.yml" {
+			hostNames = topKeys(&doc)
+		}
 	}
 	if host, set := os.LookupEnv("GH_HOST"); set {
 		return host, true
 	}
-	var names []string
-	for line := range strings.Lines(string(hosts)) {
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "#") {
-			continue
-		}
-		names = append(names, strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), ":")))
-	}
-	if len(names) != 1 || names[0] != "github.com" {
+	if len(hostNames) != 1 || hostNames[0] != "github.com" {
 		return "", true
 	}
-	return names[0], true
+	return "github.com", true
+}
+
+// redirects reports whether a gh config sets, at any depth, a key that
+// sends requests somewhere other than the host they name (gh writes them
+// empty by default), or has a key it can't read as plain text (a tag such
+// as !!binary can spell any name).
+func redirects(node *yaml.Node) bool {
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+				return true
+			}
+			unset := value.Kind == yaml.ScalarNode && (value.Tag == "!!null" || value.Value == "")
+			if (key.Value == "api_host" || key.Value == "http_unix_socket") && !unset {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(node.Content, redirects)
+}
+
+// topKeys returns the keys of a document's top-level mapping.
+func topKeys(doc *yaml.Node) []string {
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	var keys []string
+	content := doc.Content[0].Content
+	for i := 0; i < len(content); i += 2 {
+		keys = append(keys, content[i].Value)
+	}
+	return keys
 }
 
 // ghConfigDir is where gh keeps its config, as gh finds it, or "" when this

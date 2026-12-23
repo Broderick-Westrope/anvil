@@ -159,6 +159,13 @@ func TestGHHost(t *testing.T) {
 		"api_host in hosts.yml":  {hosts: "github.com:\n  api_host: proxy.example.com\n"},
 		"api_host in config.yml": {hosts: "github.com:\n", config: "hosts:\n  github.com:\n    api_host: x\n"},
 		"escaped key":            {hosts: "github.com:\n  \"api_\\u0068ost\": x\n"},
+		"tagged key":             {hosts: "github.com:\n  !!binary YXBpX2hvc3Q=: x\n"},
+		"unix socket":            {hosts: "github.com:\n", config: "http_unix_socket: /tmp/s\n"},
+		"gh's empty defaults":    {hosts: "github.com:\n", config: "http_unix_socket:\napi_host: \"\"\n", want: "github.com", known: true},
+		"api_host in a list":     {hosts: "github.com:\n", config: "aliases:\n  - api_host: x\n"},
+		"backslash elsewhere":    {hosts: "github.com:\n", config: "editor: \"C:\\\\vim\"\n", want: "github.com", known: true},
+		"unparseable":            {hosts: "github.com: [\n"},
+		"not a map":              {hosts: "- github.com\n", known: true},
 		"GH_HOST set":            {ghHost: ptr("ghe.example.com"), hosts: "github.com:\n", want: "ghe.example.com", known: true},
 		"GH_HOST and api_host":   {ghHost: ptr("github.com"), hosts: "github.com:\n  api_host: x\n"},
 	}
@@ -247,6 +254,10 @@ func TestTrustedGH(t *testing.T) {
 	require.False(t, trustedGH(outside), "a gh through a relative PATH entry")
 	t.Setenv("PATH", filepath.Join(project, "tools")+string(os.PathListSeparator)+outside)
 	require.False(t, trustedGH(project), "a gh inside the project runs first")
+	t.Setenv("PATH", "tools"+string(os.PathListSeparator)+outside)
+	require.False(t, trustedGH(project), "the shell reads tools against the command's directory")
+	t.Setenv("PATH", outside+string(os.PathListSeparator))
+	require.False(t, trustedGH(project), "an empty entry is the current directory")
 	t.Setenv("PATH", t.TempDir())
 	require.False(t, trustedGH(project), "no gh at all")
 	dotted := filepath.Join(project, "..tools")
