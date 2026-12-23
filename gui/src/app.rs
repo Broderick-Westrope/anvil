@@ -1938,6 +1938,17 @@ mod tests {
     }
 
     #[test]
+    fn a_late_failed_or_empty_brief_read_keeps_a_found_brief() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.briefs.insert("lead-alerts".into(), crate::focus::Brief::Found("Escalate pages".into()));
+            s.brief_arrived("lead-alerts".into(), None);
+            s.brief_arrived("lead-alerts".into(), Some(String::new()));
+        });
+        assert_eq!(rt.state.briefs.get("lead-alerts"), Some(&crate::focus::Brief::Found("Escalate pages".into())));
+    }
+
+    #[test]
     fn briefs_of_leads_that_left_are_forgotten() {
         let mut rt = runtime(None);
         rt.update(|s: &mut State, _: &mut Tx| {

@@ -84,11 +84,12 @@ impl State {
     }
 
     /// A lead's brief came back: kept when found; when the read failed or found none, tried
-    /// again on a later selection.
+    /// again on a later selection, unless a brief was already found, which it leaves.
     pub fn brief_arrived(&mut self, lead: String, line: Option<String>) -> bool {
         let found = line.filter(|line| !line.is_empty());
         let entry = match (found, self.briefs.get(&lead)) {
             (Some(line), _) => Brief::Found(line),
+            (None, Some(Brief::Found(_))) => return false,
             (None, Some(Brief::Reading(chosen_at))) => Brief::Missing(*chosen_at),
             (None, _) => Brief::Missing(self.chosen_at),
         };
