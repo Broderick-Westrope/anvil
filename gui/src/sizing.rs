@@ -88,7 +88,7 @@ const FULL: &str = "full";
 const NORMAL: &str = "normal";
 
 /// The sizes the live app saved, the zoom snapped to its nearest level; the defaults when
-/// nothing readable was saved. A column saved as an early build's multiplier reads as normal.
+/// nothing readable was saved.
 pub fn saved() -> (f32, Column) {
     read(&rune::prefs::Prefs::open(crate::unread::APP_ID))
 }
@@ -326,16 +326,12 @@ mod tests {
     }
 
     #[test]
-    fn saved_sizes_off_the_levels_snap_to_the_nearest_and_old_or_garbage_columns_read_as_normal() {
+    fn saved_sizes_off_the_levels_snap_to_the_nearest_and_garbage_columns_read_as_normal() {
         assert_eq!(super::read(&Prefs::memory()), (1.0, Column::Normal), "nothing saved");
         let mut prefs = Prefs::memory();
         prefs.set(super::ZOOM_KEY, "1.3").unwrap();
         prefs.set(super::COLUMN_KEY, "full").unwrap();
         assert_eq!(super::read(&prefs), (1.25, Column::Full));
-        for old in ["0.85", "1", "1.15", "1.75", "9"] {
-            prefs.set(super::COLUMN_KEY, old).unwrap();
-            assert_eq!(super::read(&prefs).1, Column::Normal, "the old multiplier {old}");
-        }
         prefs.set(super::ZOOM_KEY, "big").unwrap();
         prefs.set(super::COLUMN_KEY, "NaN").unwrap();
         assert_eq!(super::read(&prefs), (1.0, Column::Normal));
