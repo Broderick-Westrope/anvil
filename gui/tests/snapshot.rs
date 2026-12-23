@@ -52,6 +52,7 @@ fn every_scene_renders_a_full_window() {
         "handled",
         "handled-long",
         "home",
+        "zoomed",
         "home-attachments",
         "home-markdown",
         "home-quote",

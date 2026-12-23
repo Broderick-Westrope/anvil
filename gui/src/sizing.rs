@@ -342,7 +342,7 @@ mod tests {
             cmd(&mut rt, '=', Mods::default());
         }
         cmd(&mut rt, ']', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"), "nor at 175%");
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"), "nor at 200%");
     }
 
     #[test]
@@ -406,16 +406,6 @@ mod tests {
             s.set_column(Column::Full, &mut rune::Tx::default());
             assert_eq!(s.sizes_to_save(), None, "the {name} scene writes no prefs");
         }
-    }
-
-    #[test]
-    fn the_zoomed_scene_shows_home_at_one_and_a_half_times() {
-        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "zoomed").expect("a zoomed scene");
-        let mut rt = hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
-        rt.update(|s: &mut State, _: &mut rune::Tx| setup(s));
-        rt.frame(0.0);
-        assert_eq!(rt.zoom(), 1.5);
-        assert!(rt.state.selected.is_none() && rt.find("chief-home").is_some());
     }
 
     fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
@@ -661,7 +651,7 @@ mod tests {
         for zoom in [0.8, 1.0, 1.5, 2.0] {
             let rt = sheet_at((1440.0, 900.0), zoom, false);
             let bar = rect_of(&rt, "topbar");
-            assert!((bar[3] - theme::TOP_BAR).abs() < 0.01, "the bar is {} view points tall", theme::TOP_BAR);
+            assert!((bar[3] - theme::TOP_BAR).abs() < 0.01, "the bar is {} view points tall at {zoom}x", bar[3]);
             assert_eq!(rt.titlebar_set().height, Some(theme::TOP_BAR * zoom), "the band is the bar's window height at {zoom}x");
         }
     }
