@@ -478,7 +478,7 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 	c.keepUnread(tc.lease.childID, unreadPlain)
 	c.returnAnswers(ctx, unread)
 	for _, text := range toChief {
-		c.forwardToChief(ctx, tc.params.SessionID, tc.lease.childID, tc.handle, text)
+		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, text)
 	}
 	if len(steers) > 0 {
 		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)

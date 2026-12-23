@@ -89,18 +89,16 @@ func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text strin
 	case !errors.Is(err, errSteerRejected):
 		return LeadMessage{}, err
 	}
-	turnID, err := c.forwardToChief(ctx, c.chiefID(), leadSessionID, lead.Handle, text)
+	turnID, err := c.forwardToChief(ctx, c.chiefID(), lead.Handle, text)
 	if err != nil {
 		return LeadMessage{}, err
 	}
 	return LeadMessage{Delivered: LeadMessageToChief, TurnID: turnID}, nil
 }
 
-// forwardToChief sends the chief text the user sent the lead in session
-// leadID, which the lead won't read.
-func (c *coordinator) forwardToChief(ctx context.Context, chiefID, leadID, handle, text string) (string, error) {
+func (c *coordinator) forwardToChief(ctx context.Context, chiefID, handle, text string) (string, error) {
 	prompt := "About " + handle + ": " + text
-	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt, about: leadID})
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt})
 	if err != nil {
 		slog.Warn("Failed to forward a message about a lead to the chief", "lead", handle, "error", err)
 		return "", err

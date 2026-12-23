@@ -324,15 +324,6 @@ func TestAskedRunRules(t *testing.T) {
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 			r.delivered(nil, true)
 		}, from: "lead-a"},
-		"a message about a lead": {run: func(r *askedRun) {
-			r.about = "lead-a"
-			r.beginPrompt("About @lead-a: docs too", nil, "m1", at)
-		}, from: "lead-a"},
-		"a message about a lead, then a report": {run: func(r *askedRun) {
-			r.about = "lead-a"
-			r.beginPrompt("About @lead-a: docs too", nil, "m1", at)
-			r.delivered([]jobevents.ChildResult{report("lead-b")}, false)
-		}},
 		"a prompt then a carried report": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
 			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}})
@@ -437,14 +428,6 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 		"inherited again, through the latest lead": {
 			run:  func(leads map[string]string) *askedRun { return woken(leads["studio-site"]) },
 			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "studio-site"},
-		},
-		"a message about a lead": {
-			run: func(leads map[string]string) *askedRun {
-				r := &askedRun{about: leads["tidepool-sync"]}
-				r.beginPrompt("About tidepool-sync: also the docs", nil, "msg-10", time.UnixMilli(8))
-				return r
-			},
-			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync"},
 		},
 		"the reporting lead asked nothing": {
 			run: func(leads map[string]string) *askedRun { return woken(leads["bare-lead"]) },
@@ -666,7 +649,7 @@ func nextRun(t *testing.T, calls <-chan SessionAgentCall) SessionAgentCall {
 	}
 }
 
-func TestAMessageAboutALeadInheritsWhatThatLeadWasAsked(t *testing.T) {
+func TestAMessageAboutALeadIsAskedAsAPrompt(t *testing.T) {
 	t.Parallel()
 	tests := map[string]func(t *testing.T, f *leadQuestionFixture){
 		"sent to a stopped lead": func(t *testing.T, f *leadQuestionFixture) {
@@ -691,11 +674,38 @@ func TestAMessageAboutALeadInheritsWhatThatLeadWasAsked(t *testing.T) {
 			send(t, f)
 
 			call := nextRun(t, calls)
+			require.True(t, strings.HasPrefix(call.Prompt, "About "+f.handle+": "), "the chief still reads which lead it's about")
 			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 			asked, from := call.asked.forLead()
-			require.Nil(t, asked, "a message about a lead inherits its asked")
-			require.Equal(t, f.leadID, from)
-			require.Nil(t, f.c.leadAsked(withAskedRun(t.Context(), call.asked)), "the lead asked nothing, so neither does one started from it")
+			require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Also cover the docs", At: 3, ChiefMessageID: "msg-1"}, asked)
+			require.Empty(t, from)
+		})
+	}
+}
+
+func TestAForwardedPromptIsAskedWithoutItsPrefix(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		prompt string
+		want   string
+	}{
+		"a forward":                 {prompt: "About tidepool-sync: also the docs", want: "also the docs"},
+		"a forward naming @handle":  {prompt: "About @tidepool-sync: also the docs", want: "also the docs"},
+		"a fallback handle":         {prompt: "About lead-0a1b: retry it", want: "retry it"},
+		"a quote heading":           {prompt: "About @ferry-sync (report): ship it", want: "About @ferry-sync (report): ship it"},
+		"not at the start":          {prompt: "Ship it\nAbout tidepool-sync: later", want: "Ship it\nAbout tidepool-sync: later"},
+		"words before the colon":    {prompt: "About the docs: cover them", want: "About the docs: cover them"},
+		"a prompt that's only that": {prompt: "About tally:", want: "About tally:"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			call := submittedRun(t, tc.prompt, QueuedInput{Text: tc.prompt})
+
+			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+
+			asked, _ := call.asked.forLead()
+			require.Equal(t, tc.want, asked.Text)
 		})
 	}
 }

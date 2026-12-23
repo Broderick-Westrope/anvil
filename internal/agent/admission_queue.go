@@ -32,10 +32,6 @@ type QueuedInput struct {
 	// byAgent is set on a prompt an agent wrote, which no lead its run
 	// starts was asked by the user.
 	byAgent bool
-	// about, on a message the user sent a stopped lead that went to the
-	// chief instead, is that lead's session: what it was asked is what
-	// the leads the run starts were asked.
-	about string
 }
 
 // FromAgent returns in marked as written by an agent rather than typed by

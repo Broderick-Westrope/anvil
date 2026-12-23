@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -33,9 +34,6 @@ type askedRun struct {
 	typed string
 	// byAgent is set on a run an agent's prompt started.
 	byAgent bool
-	// about is the lead whose message to it started the run, to inherit
-	// from.
-	about  string
 	begun  bool
 	origin *session.LeadAsked
 	wake   bool
@@ -63,10 +61,14 @@ func askedRunOf(ctx context.Context) *askedRun {
 	return r
 }
 
+// forwardPrefix is what heads a message the user sent a stopped lead,
+// which went to the chief instead: "About <handle>: ".
+var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
+
 // beginPrompt records the user's prompt, sent as messageID, as what
 // started the run, unless something already did or an agent wrote it: as
 // typed when known, else with its skills and commands collapsed to their
-// names.
+// names, and without a forward's prefix.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -77,10 +79,11 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
-	if r.byAgent || r.about != "" {
+	if r.byAgent {
 		return
 	}
 	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
+	typed = forwardPrefix.ReplaceAllString(typed, "")
 	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(typed, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
 	if r.answer != nil {
 		r.origin.Kind = session.LeadAskedAnswer
@@ -145,10 +148,10 @@ func (r *askedRun) carried(sources message.NoticeSourcesContent) {
 }
 
 // forLead returns what a lead the run starts now was asked: the prompt or
-// answer that started the run, or the session to inherit from, the lead a
-// message about started it or the one lead whose report woke it. Both are empty when that isn't known
-// for sure: a prompt run that heard a report may be acting on it, and a
-// wake by a question, a job or several leads has no one ask behind it.
+// answer that started the run, or the session to inherit from, the one
+// lead whose report woke it. Both are empty when that isn't known for
+// sure: a prompt run that heard a report may be acting on it, and a wake
+// by a question, a job or several leads has no one ask behind it.
 func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	if r == nil {
 		return nil, ""
@@ -160,8 +163,6 @@ func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	case r.origin != nil && len(r.reporters) == 0:
 		asked := *r.origin
 		return &asked, ""
-	case r.about != "" && len(r.reporters) == 0:
-		return nil, r.about
 	case r.wokeByReport && !r.questioned && len(r.reporters) == 1:
 		return nil, r.reporters[0]
 	}
