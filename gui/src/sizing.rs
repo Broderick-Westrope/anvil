@@ -30,10 +30,7 @@ impl State {
     /// taken without changing anything. ⌘⌥= and ⌘⌥- are left to macOS's Accessibility Zoom.
     pub fn size_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let Key::Command(c) = ev.key else { return false };
-        if !ev.mods.cmd || ev.mods.ctrl {
-            return false;
-        }
-        if ev.mods.alt {
+        if !ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
             return false;
         }
         let change: fn(&mut State, &mut Tx) = match c {
