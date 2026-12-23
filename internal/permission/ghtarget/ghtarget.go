@@ -117,7 +117,7 @@ func verbRepos(args []string) ([]Repo, bool) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		flag, _, _ := strings.Cut(arg, "=")
-		if slices.Contains(refusedFlags, flag) {
+		if slices.Contains(refusedFlags, flag) || strings.HasPrefix(arg, "-F") || arg == "--" {
 			return nil, false
 		}
 		value, isRepoFlag, ok := repoFlag(arg)

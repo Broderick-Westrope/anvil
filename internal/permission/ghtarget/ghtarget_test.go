@@ -105,6 +105,8 @@ func TestRepos(t *testing.T) {
 		"api not under repos":       {cmd: "gh api users/octocat/tally/issues"},
 		"cluster without R":         {cmd: "gh pr review 1 -R octocat/tally -ac", want: []ghtarget.Repo{tally}, wantOK: true},
 		"word with R":               {cmd: "gh pr comment 1 -R octocat/tally -b README", want: []ghtarget.Repo{tally}, wantOK: true},
+		"-F joined":                 {cmd: "gh pr comment 4 -R octocat/tally -Fnotes.md"},
+		"end of flags":              {cmd: "gh issue edit -- 5 --repo=octocat/tally"},
 		"api encoded owner":         {cmd: "gh api repos/octo%63at/tally/issues"},
 		"api empty owner":           {cmd: "gh api repos/ /tally/issues"},
 	}

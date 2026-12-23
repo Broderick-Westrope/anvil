@@ -189,7 +189,10 @@ after another flag (`--body --repo=x` sets the body), a short-flag cluster
 with `R` in it, unquoted braces, globs or `~`, a URL inside another
 argument, issue links (`--parent`, `--add-blocked-by` and the like), file
 contents (`--body-file`, `gh api --input` or `-F field=@file`), and
-`GH_HOST` set to another host. With only a GitHub Enterprise login in gh,
+`GH_HOST` set to another host. GitHub follows a renamed or transferred
+repository's old name, so drop an owner from the list once its
+repositories move elsewhere. Only your user config can set the option; a
+project's `.anvil/anvil.json` can't add owners. With only a GitHub Enterprise login in gh,
 `OWNER/REPO` means that host; set `GH_HOST=github.com` or leave the option
 empty.
 

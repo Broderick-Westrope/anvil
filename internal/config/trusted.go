@@ -21,6 +21,7 @@ func trustedConfigPaths() []string {
 type userSettings struct {
 	yolo    YoloMode
 	secrets *Secrets
+	owners  []string
 }
 
 // loadUserSettings reads the user-only settings from the trusted paths.
@@ -33,7 +34,11 @@ func loadUserSettings(paths []string) (userSettings, error) {
 	if err != nil {
 		return userSettings{}, err
 	}
-	return userSettings{yolo: yolo, secrets: secrets}, nil
+	owners, err := loadTrustedOwnGitHubOwners(paths)
+	if err != nil {
+		return userSettings{}, err
+	}
+	return userSettings{yolo: yolo, secrets: secrets, owners: owners}, nil
 }
 
 // applyUserSettings replaces whatever the full merge produced for the
@@ -41,6 +46,7 @@ func loadUserSettings(paths []string) (userSettings, error) {
 func (c *Config) applyUserSettings(u userSettings) {
 	c.applyTrustedYolo(u.yolo)
 	c.applyTrustedSecrets(u.secrets)
+	c.applyTrustedOwnGitHubOwners(u.owners)
 }
 
 // loadTrustedBlock merges the top-level object named key from each of
