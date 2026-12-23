@@ -79,6 +79,8 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     }
     if q.is_ask() && mode == Mode::Proposal {
         return row()
+            .flex_wrap()
+            .justify_end()
             .child(clipped(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3)).pr(16.0))
             .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
             .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
@@ -134,6 +136,8 @@ fn reply_bar(s: &State, p: &Palette) -> El {
             p,
         ));
     row()
+        .flex_wrap()
+        .justify_end()
         .items_end()
         .gap(6.0)
         .child(field)
@@ -242,14 +246,12 @@ fn permission_bar(s: &State, p: &Palette) -> El {
         col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(
             text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3).truncate(),
         );
-    row().child(followup).child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx))).child(button(
-        "dock-allow",
-        "Allow once",
-        "y",
-        Look::Primary,
-        p,
-        |s, tx| s.allow(tx),
-    ))
+    row()
+        .flex_wrap()
+        .justify_end()
+        .child(followup)
+        .child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx)))
+        .child(button("dock-allow", "Allow once", "y", Look::Primary, p, |s, tx| s.allow(tx)))
 }
 
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false

@@ -438,9 +438,9 @@ mod tests {
     #[test]
     fn under_large_text_every_scenes_dock_stays_inside_its_gutters() {
         let mut outside = Vec::new();
-        for zoom in [1.75, 2.0] {
+        for (window, zoom) in [(1440.0, 1.75), (1440.0, 2.0), (1280.0, 2.0), (1200.0, 2.0), (1100.0, 2.0)] {
             for (name, setup) in spec().scenes {
-                let mut rt = hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+                let mut rt = hooks(App::new(spec())).headless_runtime((window, 800.0), Env::new(true, 2.0));
                 rt.update(|s: &mut State, _: &mut rune::Tx| {
                     setup(s);
                     s.zoom = zoom;
@@ -455,7 +455,7 @@ mod tests {
                 for e in &elements {
                     let key = e.key.as_deref().unwrap_or_default();
                     if key.starts_with("dock-") && (e.rect[0] < left || e.rect[0] + e.rect[2] > right) {
-                        outside.push(format!("{name} at {zoom}x: {key} {:?}", e.rect));
+                        outside.push(format!("{name} at {window} x{zoom}: {key} {:?}", e.rect));
                     }
                 }
             }
