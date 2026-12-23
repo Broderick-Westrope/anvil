@@ -751,7 +751,7 @@ pub fn hooks(app: App<State>) -> App<State> {
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
         .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
-            if s.size_key(ev) {
+            if s.size_key(ev, tx) {
                 return true;
             }
             let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;

@@ -454,8 +454,8 @@ impl State {
             Command::BiggerText => self.step_zoom(1),
             Command::SmallerText => self.step_zoom(-1),
             Command::ActualTextSize => self.reset_zoom(),
-            Command::FullColumn => self.set_column(Column::Full),
-            Command::NormalColumn => self.set_column(Column::Normal),
+            Command::FullColumn => self.set_column(Column::Full, tx),
+            Command::NormalColumn => self.set_column(Column::Normal, tx),
         }
     }
 

@@ -63,6 +63,15 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
     }
 }
 
+/// The widest the main pane can be with a normal column filling it, so a full column is no
+/// wider: the shown surface's measure inside its gutters.
+pub(crate) fn widest_normal_pane(s: &State) -> f32 {
+    match s.selected {
+        Some(_) => theme::SHEET_MEASURE + 2.0 * theme::sheet_gutter(s.zoom),
+        None => theme::HOME_MEASURE + 2.0 * chief::gutter(s),
+    }
+}
+
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
 pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {

@@ -1,7 +1,7 @@
 //! Text size and the main pane's column width: the window's page zoom (`Cx::zoom`, as a
 //! browser's ⌘= and ⌘-) and whether the reading columns keep their measure or fill the pane.
 
-use rune::{Key, KeyEvent};
+use rune::{Key, KeyEvent, Tx};
 
 use crate::app::State;
 
@@ -29,7 +29,7 @@ impl State {
     /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘] fills the pane with the
     /// column and ⌘[ gives it back its measure; true when `ev` was one. ⌘⌥= and ⌘⌥- are left to
     /// macOS's Accessibility Zoom.
-    pub fn size_key(&mut self, ev: &KeyEvent) -> bool {
+    pub fn size_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl {
             return false;
@@ -41,8 +41,8 @@ impl State {
             '=' | '+' => self.step_zoom(1),
             '-' if !ev.mods.shift => self.step_zoom(-1),
             '0' if !ev.mods.shift => self.reset_zoom(),
-            ']' if !ev.mods.shift => self.set_column(Column::Full),
-            '[' if !ev.mods.shift => self.set_column(Column::Normal),
+            ']' if !ev.mods.shift => self.set_column(Column::Full, tx),
+            '[' if !ev.mods.shift => self.set_column(Column::Normal, tx),
             _ => return false,
         }
         true
@@ -63,14 +63,22 @@ impl State {
         self.actions.say(format!("Text size {}%", (self.zoom * 100.0).round() as i32), self.clock);
     }
 
-    pub fn set_column(&mut self, column: Column) {
+    /// Switches the column and toasts it, saying so when the pane is too narrow for the switch
+    /// to change the column's width.
+    pub fn set_column(&mut self, column: Column, tx: &mut Tx) {
         self.column = column;
         self.save_sizes();
-        let words = match column {
-            Column::Normal => "Normal column",
-            Column::Full => "Full-width column",
+        let (words, same) = match column {
+            Column::Normal => ("Normal column", "no narrower"),
+            Column::Full => ("Full-width column", "no wider"),
         };
-        self.actions.say(words.to_string(), self.clock);
+        self.actions.say(words, self.clock);
+        let widest_normal = crate::ui::widest_normal_pane(self);
+        tx.read_layout("focus", move |s: &mut State, pane, _| {
+            if pane.is_some_and(|[_, _, w, _]| w <= widest_normal + 0.5) {
+                s.actions.say(format!("{words} ({same} in a pane this narrow)"), s.clock);
+            }
+        });
     }
 }
 
@@ -263,6 +271,43 @@ mod tests {
             assert!((text - want).abs() < 0.01, "the conversation's gutter is {text} view points at {zoom}x, want {want}");
             assert!((composer - want).abs() < 0.01, "the composer's gutter is {composer} view points at {zoom}x, want {want}");
         }
+    }
+
+    #[test]
+    fn a_column_switch_that_changes_nothing_says_so() {
+        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
+        let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
+        cmd(&mut rt, ']', Mods::default());
+        assert_eq!(rt.state.column, Column::Full);
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"));
+        cmd(&mut rt, '[', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Normal column (no narrower in a pane this narrow)"));
+        let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
+        cmd(&mut rt, ']', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"), "a wide pane widens");
+    }
+
+    #[test]
+    fn on_home_a_column_switch_goes_by_homes_measure() {
+        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
+        let mut rt = runtime();
+        cmd(&mut rt, ']', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"), "home in a 1440pt window widens");
+        cmd(&mut rt, '[', Mods::default());
+        for _ in 0..5 {
+            cmd(&mut rt, '=', Mods::default());
+        }
+        cmd(&mut rt, ']', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"), "nor at 175%");
+    }
+
+    #[test]
+    fn the_palettes_column_command_says_so_too() {
+        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
+        let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
+        rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::FullColumn, tx));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"));
     }
 
     #[test]

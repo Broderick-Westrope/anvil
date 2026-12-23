@@ -108,7 +108,7 @@ pub fn home(s: &State, p: &Palette) -> El {
 const HANG: f32 = 18.0;
 
 /// Home's gutter at the text size, never narrower than a compaction's hang.
-fn gutter(s: &State) -> f32 {
+pub(crate) fn gutter(s: &State) -> f32 {
     theme::home_gutter(s.zoom).max(HANG)
 }
 
