@@ -6,7 +6,7 @@ use rune::{TextEdit, Tx};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{Question, TurnTicket};
+use crate::api::{DisplayState, Question, TurnTicket};
 use crate::app::{Attach, State};
 use crate::attachments::{self, Attachment};
 use crate::chat::{self, ABOUT, Chat, ChiefNews, Line};
@@ -297,9 +297,9 @@ impl State {
             }
             Target::Lead(id) => {
                 let lead = self.model.lead(id)?;
-                match lead.display_state.as_str() {
-                    "error" => ("error".to_string(), model::headline(lead)),
-                    state => (state.to_string(), model::label(lead)),
+                match lead.display_state {
+                    DisplayState::Error => ("error".to_string(), model::headline(lead)),
+                    state => (state.as_str().to_string(), model::label(lead)),
                 }
             }
             Target::Closed(id) => ("closed".to_string(), model::label(self.home.lead(id)?)),

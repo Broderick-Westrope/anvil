@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::actions::{Action, Call, Read, SendKind};
-use crate::api::{Lead, LeadMessageResult};
+use crate::api::{DisplayState, Lead, LeadMessageResult};
 use crate::app::{State, now_ms};
 use crate::live::Stream;
 use crate::model::{self, Target};
@@ -42,7 +42,7 @@ impl State {
     fn followed_lead(&self) -> Option<(String, String)> {
         let Some(Target::Lead(id)) = &self.selected else { return None };
         let lead = self.model.lead(id)?;
-        matches!(lead.display_state.as_str(), "working" | "waiting" | "idle" | "interrupted")
+        matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted)
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }
 
@@ -197,8 +197,9 @@ impl State {
     pub fn age_receipts(&mut self) -> (bool, Option<i64>) {
         let now = self.wall();
         let model = &self.model;
-        let moved =
-            transcript::deliver_unseen(&mut self.receipts, now, |lead| model.lead(lead).is_some_and(|l| l.display_state == "working"));
+        let moved = transcript::deliver_unseen(&mut self.receipts, now, |lead| {
+            model.lead(lead).is_some_and(|l| l.display_state == DisplayState::Working)
+        });
         (moved, transcript::next_unseen(&self.receipts))
     }
 

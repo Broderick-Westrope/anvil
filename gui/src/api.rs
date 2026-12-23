@@ -122,9 +122,7 @@ pub struct Lead {
     pub handle: String,
     pub title: String,
     pub label: String,
-    /// working, error, done, waiting, interrupted, idle or closed. Waiting: its latest call
-    /// completed with its own background jobs still running, which wake it when they end.
-    pub display_state: String,
+    pub display_state: DisplayState,
     /// On a waiting lead, the jobs it waits on, such as `job: gh pr checks --watch`.
     pub waiting_on: String,
     pub state_since: i64,
@@ -153,6 +151,41 @@ pub struct Lead {
     /// What Brodie asked that led the chief to start it; none when the host can't say for
     /// sure, and from hosts older than it.
     pub asked: Option<Box<LeadAsked>>,
+}
+
+/// A lead's `display_state` (Go's `session.LeadState`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayState {
+    Working,
+    Error,
+    Done,
+    /// Its latest call completed with its own background jobs still running, which wake it
+    /// when they end.
+    Waiting,
+    Interrupted,
+    Idle,
+    Closed,
+    /// Missing, or a state this client doesn't know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl DisplayState {
+    /// The wire word; empty for [`DisplayState::Unknown`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DisplayState::Working => "working",
+            DisplayState::Error => "error",
+            DisplayState::Done => "done",
+            DisplayState::Waiting => "waiting",
+            DisplayState::Interrupted => "interrupted",
+            DisplayState::Idle => "idle",
+            DisplayState::Closed => "closed",
+            DisplayState::Unknown => "",
+        }
+    }
 }
 
 /// What Brodie asked that led the chief to start a lead.
@@ -557,4 +590,25 @@ pub struct Todo {
     pub content: String,
     pub status: String,
     pub active_form: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(json: Value) -> DisplayState {
+        serde_json::from_value::<Lead>(json).unwrap().display_state
+    }
+
+    #[test]
+    fn a_display_state_reads_its_wire_word_and_an_unknown_one_still_decodes() {
+        for word in ["working", "error", "done", "waiting", "interrupted", "idle", "closed"] {
+            let read = state(serde_json::json!({"display_state": word}));
+            assert_ne!(read, DisplayState::Unknown, "{word}");
+            assert_eq!(read.as_str(), word);
+        }
+        assert_eq!(state(serde_json::json!({"display_state": "paused"})), DisplayState::Unknown);
+        assert_eq!(state(serde_json::json!({"display_state": ""})), DisplayState::Unknown);
+        assert_eq!(state(serde_json::json!({})), DisplayState::Unknown);
+    }
 }

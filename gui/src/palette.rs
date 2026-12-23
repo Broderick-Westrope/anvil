@@ -5,6 +5,7 @@
 
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
+use crate::api::DisplayState;
 use crate::app::{Dock, Mode, State};
 use crate::leads::STEERABLE;
 use crate::model::{self, ChangeLook, GroupKind, Kind, Target};
@@ -214,7 +215,7 @@ struct Row {
     item: model::Item,
     /// The lead's handle without `@`, when the row is a lead's.
     handle: Option<String>,
-    state: Option<String>,
+    state: Option<DisplayState>,
     hay: String,
 }
 
@@ -253,7 +254,7 @@ impl State {
                     Some(lead) => format!("{} {}", item.handle, model::label(lead)),
                     None => format!("{} {}", item.handle, item.text),
                 };
-                Row { state: lead.map(|l| l.display_state.clone()), item, handle, hay }
+                Row { state: lead.map(|l| l.display_state), item, handle, hay }
             })
             .collect()
     }
@@ -304,8 +305,8 @@ impl State {
             && let Some(row) = rows.iter().find(|row| row.handle.as_deref() == Some(wanted))
         {
             let Some(id) = self.lead_of(&row.item.target).map(|l| l.session_id.clone()) else { return Vec::new() };
-            let state = row.state.clone().unwrap_or_default();
-            if !STEERABLE.contains(&state.as_str()) {
+            let state = row.state.unwrap_or_default();
+            if !STEERABLE.contains(&state) {
                 return vec![Entry {
                     glyph: Glyph::Row(row.item.kind, row.item.look),
                     title: String::new(),
@@ -332,7 +333,7 @@ impl State {
                 glyph: Glyph::Steer,
                 title: String::new(),
                 handle: row.item.handle.clone(),
-                subtitle: row.state.clone().unwrap_or_default(),
+                subtitle: row.state.unwrap_or_default().as_str().to_string(),
                 hint: String::new(),
                 pick: Pick::Complete(format!("@{} {}", row.handle.unwrap_or_default(), text.unwrap_or_default())),
             })
@@ -478,7 +479,7 @@ impl State {
     /// A steer from the palette: the same held send as the sheet's steer box, whatever is
     /// selected. Undo puts the text back in the lead's steer box.
     pub fn steer_lead(&mut self, lead: &str, text: String, tx: &mut Tx) {
-        let failed = self.model.lead(lead).is_some_and(|l| l.display_state == "error");
+        let failed = self.model.lead(lead).is_some_and(|l| l.display_state == DisplayState::Error);
         let mut dock = Dock { steer: TextEdit::new(text.clone()), ..Dock::default() };
         if failed {
             dock.mode = Mode::Steer;

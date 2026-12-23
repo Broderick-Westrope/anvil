@@ -9,7 +9,7 @@ use rune::PressActivation;
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::Lead;
+use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model::Target;
 
@@ -249,7 +249,7 @@ impl Home {
 pub fn lines<'a>(leads: &'a [Lead], look: &BTreeSet<String>, settled: &BTreeMap<String, i64>) -> Vec<&'a Lead> {
     let mut out: Vec<&Lead> = leads
         .iter()
-        .filter(|l| l.display_state == "closed" && l.closed_by == "chief")
+        .filter(|l| l.display_state == DisplayState::Closed && l.closed_by == "chief")
         .filter(|l| l.unseen || look.contains(&l.session_id))
         .filter(|l| settled.get(&l.session_id).is_none_or(|at| activity_at(l) > *at))
         .collect();
@@ -541,7 +541,7 @@ impl State {
     pub fn home_arrived(&mut self, result: Result<Vec<Lead>, String>) -> bool {
         match result {
             Ok(list) => {
-                self.home.leads = list.into_iter().filter(|l| l.display_state == "closed").collect();
+                self.home.leads = list.into_iter().filter(|l| l.display_state == DisplayState::Closed).collect();
                 let leads = &self.home.leads;
                 self.home.settled.retain(|id, _| leads.iter().any(|l| &l.session_id == id));
             }
@@ -572,7 +572,7 @@ impl State {
             self.home.known_retry_at = self.clock + 60.0;
             return false;
         };
-        self.home.known = list.into_iter().filter(|l| l.display_state == "closed").collect();
+        self.home.known = list.into_iter().filter(|l| l.display_state == DisplayState::Closed).collect();
         true
     }
 
@@ -600,7 +600,7 @@ mod tests {
     fn closed(id: &str, by: &str, closed_at: i64, unseen: bool) -> Lead {
         Lead {
             session_id: id.into(),
-            display_state: "closed".into(),
+            display_state: DisplayState::Closed,
             closed_by: by.into(),
             closed_at,
             last_activity_at: closed_at,
@@ -719,7 +719,7 @@ mod tests {
             closed("yours", "user", 900, true),
             closed("seen-then-closed", "chief", 1_100, false),
             closed("newest", "chief", 1_200, true),
-            Lead { session_id: "open".into(), display_state: "done".into(), unseen: true, ..Lead::default() },
+            Lead { session_id: "open".into(), display_state: DisplayState::Done, unseen: true, ..Lead::default() },
         ];
         let mut look = BTreeSet::new();
         let mut settled = BTreeMap::new();
@@ -1096,7 +1096,7 @@ mod headless {
                 chief_session_id: "chief-topics".into(),
                 handle: format!("close-{i:02}"),
                 label: format!("Closed lead {i}"),
-                display_state: "closed".into(),
+                display_state: DisplayState::Closed,
                 closed_by: "chief".into(),
                 closed_at: fixture::NOW - i * 60_000,
                 last_activity_at: fixture::NOW - i * 60_000,

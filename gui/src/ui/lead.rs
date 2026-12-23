@@ -7,7 +7,7 @@ use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich,
 
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
-use crate::api::Lead;
+use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
@@ -19,9 +19,9 @@ fn clock(ms: i64) -> String {
 }
 
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
-    match lead.display_state.as_str() {
-        "error" => failed(s, lead, p),
-        "done" => super::review::done(s, lead, p),
+    match lead.display_state {
+        DisplayState::Error => failed(s, lead, p),
+        DisplayState::Done => super::review::done(s, lead, p),
         _ => running(s, lead, p),
     }
 }
@@ -61,13 +61,13 @@ fn failure(result: &str, p: &Palette) -> El {
 }
 
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
-    let (glyph, word): (&'static Icon, &str) = match lead.display_state.as_str() {
-        "idle" => (&theme::DASH, "Idle"),
-        "waiting" => (&theme::CLOCK, "Waiting"),
-        "interrupted" => (&theme::STOP, "Stopped"),
+    let (glyph, word): (&'static Icon, &str) = match lead.display_state {
+        DisplayState::Idle => (&theme::DASH, "Idle"),
+        DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
+        DisplayState::Interrupted => (&theme::STOP, "Stopped"),
         _ => (&theme::DOT, "Working"),
     };
-    let stopped = lead.display_state == "interrupted";
+    let stopped = lead.display_state == DisplayState::Interrupted;
     let mut out = col()
         .key("focus-lead")
         .w_full()
@@ -79,7 +79,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     if stopped {
         out = out.child(banner("stopped-banner", &theme::STOP, "Stopped. Nothing runs until you resume.".into(), p));
     }
-    let waiting = lead.display_state == "waiting";
+    let waiting = lead.display_state == DisplayState::Waiting;
     if waiting {
         let what = if lead.waiting_on.is_empty() { "its background jobs" } else { lead.waiting_on.as_str() };
         let line = format!("Waiting on {what}. Anvil wakes the lead when it ends.");
@@ -90,11 +90,11 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
             out = out.child(section("Specialists", p)).child(specialists(s, &t.specialists, p));
         }
         if !t.steps.is_empty() {
-            let latest = if lead.display_state == "working" { TRACE_LEN } else { HISTORY_LEN };
+            let latest = if lead.display_state == DisplayState::Working { TRACE_LEN } else { HISTORY_LEN };
             out = out.child(trace_head(s, t.steps.len(), latest, p)).child(trace(s, &t.steps, latest, p));
         }
     }
-    let idle = lead.display_state == "idle" || waiting;
+    let idle = lead.display_state == DisplayState::Idle || waiting;
     if !stopped {
         let who = format!("@{}", lead.handle.trim_start_matches('@'));
         let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };

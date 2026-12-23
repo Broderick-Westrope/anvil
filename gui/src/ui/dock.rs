@@ -6,7 +6,7 @@ use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, t
 use super::fit::{flowing, prose};
 use super::sheet::{self, rendered};
 use crate::actions::{self, Ink, Toast};
-use crate::api::{Lead, Question};
+use crate::api::{DisplayState, Lead, Question};
 use crate::app::{Mode, State};
 use crate::leads;
 use crate::model::Target;
@@ -149,8 +149,8 @@ fn reply_bar(s: &State, p: &Palette) -> El {
 /// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
 fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let out = row().flex_wrap().justify_end();
-    Some(match lead.display_state.as_str() {
-        "error" => out
+    Some(match lead.display_state {
+        DisplayState::Error => out
             .child(if leads::CLOSE_FAILED {
                 button("dock-close", "Close", "x", Look::Danger, p, |s, tx| s.close_lead(tx))
             } else {
@@ -158,13 +158,13 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             })
             .child(button("dock-steer", "Steer", "a", Look::Plain, p, |s, _| s.open_steer()))
             .child(button("dock-retry", "Retry", "y", Look::Primary, p, |s, tx| s.retry(tx))),
-        "working" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
-        "interrupted" => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
-        "waiting" => out.child(button("dock-close", "Close and stop its jobs", "y", Look::Danger, p, |s, tx| s.close_lead(tx))),
-        "done" if s.dock.mode == Mode::Feedback => out
+        DisplayState::Working => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
+        DisplayState::Interrupted => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
+        DisplayState::Waiting => out.child(button("dock-close", "Close and stop its jobs", "y", Look::Danger, p, |s, tx| s.close_lead(tx))),
+        DisplayState::Done if s.dock.mode == Mode::Feedback => out
             .child(button("dock-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)))
             .child(button("dock-feedback", "Send feedback", "⌘↵", Look::Primary, p, |s, tx| s.send_feedback(tx))),
-        "done" => {
+        DisplayState::Done => {
             let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
             let mut out = out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes()));
             if lead.changes.iter().any(|change| !change.worktree.is_empty()) {

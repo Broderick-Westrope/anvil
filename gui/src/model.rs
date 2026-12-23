@@ -11,8 +11,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    BackgroundTask, Endpoint, Event, Info, InstanceState, Lead, LeadChange, LeadUsage, Permission, PermissionResolved, Question, Snapshot,
-    UsageSummary,
+    BackgroundTask, DisplayState, Endpoint, Event, Info, InstanceState, Lead, LeadChange, LeadUsage, Permission, PermissionResolved,
+    Question, Snapshot, UsageSummary,
 };
 use crate::wire::StreamMsg;
 
@@ -213,7 +213,7 @@ impl Model {
         self.entities.retain(|_, entry| entry.source != id);
         let Some(global) = snapshot.scopes.get("global") else { return };
         let open: BTreeSet<String> =
-            global.leads.iter().filter(|l| l.display_state != "closed").map(|l| format!("lead:{}", l.session_id)).collect();
+            global.leads.iter().filter(|l| l.display_state != DisplayState::Closed).map(|l| format!("lead:{}", l.session_id)).collect();
         if held.iter().any(|key| !open.contains(key)) {
             self.closes += 1;
         }
@@ -254,7 +254,7 @@ impl Model {
         match event.kind.as_str() {
             "lead.changed" => {
                 if let Some(lead) = decode::<Lead>(&event.data) {
-                    if lead.display_state == "closed" {
+                    if lead.display_state == DisplayState::Closed {
                         if self.lead(&lead.session_id).is_some() {
                             self.closes += 1;
                         }
@@ -305,7 +305,7 @@ impl Model {
             self.put_question(source, question.clone());
         }
         let key = format!("lead:{}", lead.session_id);
-        if lead.display_state == "closed" {
+        if lead.display_state == DisplayState::Closed {
             self.entities.remove(&key);
         } else {
             self.upsert(source, key, None, Entity::Lead(lead));
@@ -670,36 +670,36 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             item.unseen = lead.unseen;
             item
         };
-        match lead.display_state.as_str() {
-            "error" => {
+        match lead.display_state {
+            DisplayState::Error => {
                 let mut item = row(Kind::Failed, lead.state_since);
                 item.text = failed_status(lead);
                 needs.push(item);
             }
-            "done" => {
+            DisplayState::Done => {
                 let mut item = row(Kind::Review, lead.state_since);
                 item.text = crate::review::done_status(lead).text;
                 item.changes = lead.changes.len();
                 item.look = ChangeLook::of(&lead.changes);
                 review.push(item);
             }
-            "working" => {
+            DisplayState::Working => {
                 let mut item = row(Kind::Working, lead.created_at);
                 item.status =
                     lead.current_activity.as_ref().map(|a| crate::readable::activity(&a.tool, &a.description)).unwrap_or_default();
                 working.push(item);
             }
-            "waiting" => {
+            DisplayState::Waiting => {
                 let mut item = row(Kind::Waiting, lead.created_at);
                 item.text = waiting_status(&lead.waiting_on);
                 working.push(item);
             }
-            "idle" => {
+            DisplayState::Idle => {
                 let mut item = row(Kind::Idle, lead.created_at);
                 item.text = "idle".into();
                 working.push(item);
             }
-            "interrupted" => {
+            DisplayState::Interrupted => {
                 let mut item = row(Kind::Stopped, lead.state_since);
                 item.status = "stopped".into();
                 stopped.push(item);
