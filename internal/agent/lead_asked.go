@@ -35,7 +35,7 @@ type askedRun struct {
 	origin *session.LeadAsked
 	wake   bool
 	// wokeByReport is set when the notice that started a wake carried a
-	// lead's report.
+	// lead's waking report and no job events.
 	wokeByReport bool
 	questioned   bool
 	// heard is set once a notice has reached the run.
@@ -92,8 +92,10 @@ func (r *askedRun) beginWake() {
 	r.wake = true
 }
 
-// delivered records the notices one delivery brought the run.
-func (r *askedRun) delivered(results []jobevents.ChildResult) {
+// delivered records the notices one delivery brought the run, and
+// whether it carried job events. Only a waking report counts: a closed
+// lead's, a cancelled call's or a waiting lead's notice asks nothing.
+func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if r == nil {
 		return
 	}
@@ -101,18 +103,18 @@ func (r *askedRun) delivered(results []jobevents.ChildResult) {
 	defer r.mu.Unlock()
 	reported := false
 	for _, res := range results {
-		switch res.Kind {
-		case jobevents.ResultChild:
+		switch {
+		case res.Kind == jobevents.ResultChild && res.Wake != jobevents.WakeNever:
 			reported = true
 			if !slices.Contains(r.reporters, res.Source) {
 				r.reporters = append(r.reporters, res.Source)
 			}
-		case jobevents.ResultQuestion:
+		case res.Kind == jobevents.ResultQuestion:
 			r.questioned = true
 		}
 	}
 	if r.wake && !r.heard {
-		r.wokeByReport = reported
+		r.wokeByReport = reported && !jobs
 	}
 	r.heard = true
 }

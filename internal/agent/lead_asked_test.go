@@ -51,11 +51,17 @@ func askedProbe(onCall func(call int)) (fantasy.AgentTool, func() []askedSeen) {
 // of parentID, as a lead's would arrive, and returns the child's session.
 func leadReport(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string) string {
 	t.Helper()
+	return reportWaking(t, env, store, parentID, callID, jobevents.WakeFree)
+}
+
+// reportWaking is leadReport with the notice's wake.
+func reportWaking(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string, wake jobevents.Wake) string {
+	t.Helper()
 	finishedBackgroundCall(t, env, parentID, callID, "- Subagent done")
 	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
 	require.NoError(t, err)
 	store.AddChildResult(jobevents.ChildResult{
-		CallID: callID, SessionID: parentID, Source: call.SessionID, Text: "- Subagent done", Wake: jobevents.WakeFree,
+		CallID: callID, SessionID: parentID, Source: call.SessionID, Text: "- Subagent done", Wake: wake,
 	})
 	return call.SessionID
 }
@@ -163,6 +169,28 @@ func TestARunThatHeardAReportBeforeStartingALeadAsksNothing(t *testing.T) {
 	require.Equal(t, askedSeen{}, got[1], "the lead may follow the report, not the prompt")
 }
 
+func TestARunThatHeardOnlyANonWakingNoticeKeepsItsPrompt(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	store, _ := newJobEventsStore()
+	probe, seen := askedProbe(func(call int) {
+		if call == 0 {
+			reportWaking(t, env, store, sess.ID, "msg-1$$call-1", jobevents.WakeNever)
+		}
+	})
+	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+
+	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
+
+	require.NoError(t, err)
+	got := seen()
+	require.Len(t, got, 2)
+	require.NotNil(t, got[1].asked, "a closed lead's notice reports nothing to act on")
+	require.Equal(t, "Ship it", got[1].asked.Text)
+}
+
 func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -170,9 +198,10 @@ func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 		job     bool
 		inherit bool
 	}{
-		"one lead's report":    {reports: 1, inherit: true},
-		"two leads' reports":   {reports: 2},
-		"a job's notice alone": {job: true},
+		"one lead's report":                  {reports: 1, inherit: true},
+		"two leads' reports":                 {reports: 2},
+		"a job's notice alone":               {job: true},
+		"a lead's report and a job's notice": {reports: 1, job: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -209,7 +238,10 @@ func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 func TestAskedRunRules(t *testing.T) {
 	t.Parallel()
 	report := func(source string) jobevents.ChildResult {
-		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source}
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree}
+	}
+	closed := func(source string) jobevents.ChildResult {
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever}
 	}
 	question := jobevents.ChildResult{Kind: jobevents.ResultQuestion, Source: "lead-a"}
 	update := jobevents.ChildResult{Kind: jobevents.ResultUpdate, Source: "lead-b"}
@@ -219,42 +251,66 @@ func TestAskedRunRules(t *testing.T) {
 		prompted bool
 		from     string
 	}{
-		"a prompt":                {run: func(r *askedRun) { r.beginPrompt("go", nil, "m1", at) }, prompted: true},
-		"a prompt then an update": {run: func(r *askedRun) { r.beginPrompt("go", nil, "m1", at); r.delivered([]jobevents.ChildResult{update}) }, prompted: true},
+		"a prompt": {run: func(r *askedRun) { r.beginPrompt("go", nil, "m1", at) }, prompted: true},
+		"a prompt then an update": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{update}, false)
+		}, prompted: true},
 		"a prompt then a report": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
-			r.delivered([]jobevents.ChildResult{report("lead-a")})
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 		}},
 		"a second begin is ignored": {run: func(r *askedRun) {
 			r.beginWake()
 			r.beginPrompt("continue", nil, "m2", at)
-			r.delivered([]jobevents.ChildResult{report("lead-a")})
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 		}, from: "lead-a"},
 		"a wake by one lead's reports": {run: func(r *askedRun) {
 			r.beginWake()
-			r.delivered([]jobevents.ChildResult{report("lead-a"), report("lead-a")})
-			r.delivered([]jobevents.ChildResult{report("lead-a"), update})
+			r.delivered([]jobevents.ChildResult{report("lead-a"), report("lead-a")}, false)
+			r.delivered([]jobevents.ChildResult{report("lead-a"), update}, false)
 		}, from: "lead-a"},
 		"a wake by a question": {run: func(r *askedRun) {
 			r.beginWake()
-			r.delivered([]jobevents.ChildResult{question})
-			r.delivered([]jobevents.ChildResult{report("lead-a")})
+			r.delivered([]jobevents.ChildResult{question}, false)
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 		}},
 		"a wake by a report and a question": {run: func(r *askedRun) {
 			r.beginWake()
-			r.delivered([]jobevents.ChildResult{report("lead-a"), question})
+			r.delivered([]jobevents.ChildResult{report("lead-a"), question}, false)
 		}},
 		"a wake that hears a second lead": {run: func(r *askedRun) {
 			r.beginWake()
-			r.delivered([]jobevents.ChildResult{report("lead-a")})
-			r.delivered([]jobevents.ChildResult{report("lead-b")})
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+			r.delivered([]jobevents.ChildResult{report("lead-b")}, false)
 		}},
 		"a wake by a job's notice": {run: func(r *askedRun) {
 			r.beginWake()
-			r.delivered(nil)
-			r.delivered([]jobevents.ChildResult{report("lead-a")})
+			r.delivered(nil, true)
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 		}},
-		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}) }},
+		"a prompt then a closed lead's notice": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{closed("lead-a")}, false)
+		}, prompted: true},
+		"a wake by a job and a closed lead's notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{closed("lead-a")}, true)
+		}},
+		"a wake by a report and a job": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, true)
+		}},
+		"a wake by a report beside a closed lead's notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{closed("lead-b"), report("lead-a")}, false)
+		}, from: "lead-a"},
+		"a wake by a report that hears a job later": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+			r.delivered(nil, true)
+		}, from: "lead-a"},
+		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -273,7 +329,7 @@ func TestAskedRunRules(t *testing.T) {
 	var none *askedRun
 	none.beginPrompt("go", nil, "m1", at)
 	none.beginWake()
-	none.delivered([]jobevents.ChildResult{report("lead-a")})
+	none.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 	asked, from := none.forLead()
 	require.Nil(t, asked, "a run from before the capture asks nothing")
 	require.Empty(t, from)
@@ -322,7 +378,7 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 	woken := func(source string) *askedRun {
 		r := &askedRun{}
 		r.beginWake()
-		r.delivered([]jobevents.ChildResult{{Kind: jobevents.ResultChild, Source: source}})
+		r.delivered([]jobevents.ChildResult{{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree}}, false)
 		return r
 	}
 	tests := map[string]struct {
