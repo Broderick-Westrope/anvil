@@ -289,6 +289,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         })
         .w_full()
         .min_h(32.0)
+        .flex_wrap()
         .gap(10.0)
         .items_center()
         .child(row().key(part("caret")).w(14.0).child(icon(caret, 14.0).color(p.ink3)));
