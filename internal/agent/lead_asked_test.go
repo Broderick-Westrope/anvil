@@ -154,7 +154,7 @@ func TestAnAnswerRunsLeadsAreAskedTheAnswer(t *testing.T) {
 	}, got[0].asked)
 }
 
-func TestAnAnswersQuestionIsCutToItsFirstCharacters(t *testing.T) {
+func TestAnAnswersQuestionIsCutToItsFirstLinesStart(t *testing.T) {
 	t.Parallel()
 	question := strings.Repeat("Point ferry at v0.1.1? ", 30)
 	r := &askedRun{answer: &askAnswer{ask: session.LeadQuestion{Body: question + "\n\nThe tag is cut."}, text: "Yes"}}
@@ -163,7 +163,7 @@ func TestAnAnswersQuestionIsCutToItsFirstCharacters(t *testing.T) {
 
 	asked, _ := r.forLead()
 	require.NotNil(t, asked)
-	require.Equal(t, cutChars(question, askedMaxChars), asked.Question)
+	require.Equal(t, question[:200]+"...", asked.Question)
 }
 
 func TestARunThatHeardAReportBeforeStartingALeadAsksNothing(t *testing.T) {
