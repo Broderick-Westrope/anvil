@@ -437,7 +437,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
     (
         "Writing",
         &[
-            ("Enter", "next list item, or send"),
+            ("Enter", "new line, or next list item"),
             ("Tab ⇧Tab", "nest or un-nest a list item"),
             ("⌘B ⌘I ⌘E", "bold, italic, code"),
             ("⌘K", "link the selection"),
