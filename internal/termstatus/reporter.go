@@ -47,10 +47,11 @@ type Reporter struct {
 	has     bool
 	sawBusy bool // A working/blocked snapshot arrived since the last flush.
 
-	wake chan struct{} // Capacity 1.
-	stop chan struct{}
-	done chan struct{}
-	once sync.Once
+	wake    chan struct{} // Capacity 1.
+	stop    chan struct{}
+	done    chan struct{}
+	started sync.Once
+	closed  sync.Once
 
 	// Owned by the loop goroutine; Close reads them only after <-done.
 	shown       State // As last reported, with Status as sent.
@@ -59,15 +60,14 @@ type Reporter struct {
 	resumedSent bool     // A resume report was ever sent.
 }
 
-// Start begins reporting for cfg through send.
-func Start(cfg Config, send func(string)) *Reporter {
-	return start(cfg, send, time.Now, os.Getpid(), debounceDelay)
+// New returns a Reporter for cfg that collects snapshots until Start.
+func New(cfg Config) *Reporter {
+	return newReporter(cfg, time.Now, os.Getpid(), debounceDelay)
 }
 
-func start(cfg Config, send func(string), now func() time.Time, pid int, debounce time.Duration) *Reporter {
-	r := &Reporter{
+func newReporter(cfg Config, now func() time.Time, pid int, debounce time.Duration) *Reporter {
+	return &Reporter{
 		cfg:      cfg,
-		send:     send,
 		now:      now,
 		pid:      pid,
 		debounce: debounce,
@@ -75,8 +75,18 @@ func start(cfg Config, send func(string), now func() time.Time, pid int, debounc
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
-	go r.loop()
-	return r
+}
+
+// Start begins sending reports through send, the latest snapshot first. It
+// is a no-op on a nil Reporter, after Close, or when already started.
+func (r *Reporter) Start(send func(string)) {
+	if r == nil {
+		return
+	}
+	r.started.Do(func() {
+		r.send = send
+		go r.loop()
+	})
 }
 
 // Update records the latest snapshot. It never blocks, and wakes the sender
@@ -112,7 +122,9 @@ func (r *Reporter) Close(out io.Writer, ended bool) {
 	if r == nil {
 		return
 	}
-	r.once.Do(func() {
+	r.closed.Do(func() {
+		// A Reporter never started has no loop to wait for.
+		r.started.Do(func() { close(r.done) })
 		close(r.stop)
 		<-r.done
 		if !ended {
@@ -125,9 +137,7 @@ func (r *Reporter) Close(out io.Writer, ended bool) {
 		if r.resumedSent {
 			b.WriteString(resumeReport(r.cfg.Token, r.pid, r.now(), nil))
 		}
-		if b.Len() > 0 {
-			_, _ = io.WriteString(out, b.String())
-		}
+		_, _ = io.WriteString(out, b.String())
 	})
 }
 
@@ -145,9 +155,9 @@ func (r *Reporter) loop() {
 			if first {
 				first = false
 				r.flush()
-				continue
+			} else {
+				timer.Reset(r.debounce)
 			}
-			timer.Reset(r.debounce)
 		case <-timer.C:
 			r.flush()
 		}

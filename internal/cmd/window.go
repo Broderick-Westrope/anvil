@@ -21,13 +21,11 @@ import (
 
 type window struct {
 	herdr *herdr.Reporter
-	// statusConfig is set when the window reports to its terminal itself
-	// (termstatus), and status once its program exists.
-	statusConfig *termstatus.Config
-	status       *termstatus.Reporter
-	termination  *terminationWatch
-	tracker      recoveryCloser
-	clean        bool
+	// status is set when the window reports to its terminal itself.
+	status      *termstatus.Reporter
+	termination *terminationWatch
+	tracker     recoveryCloser
+	clean       bool
 }
 
 func openWindow(model *ui.UI, chief bool) *window {
@@ -35,7 +33,7 @@ func openWindow(model *ui.UI, chief bool) *window {
 	if w.herdr != nil {
 		model.SetHerdrHandler(w.herdr.Update)
 	} else if termstatus.Enabled(reload.StartupEnv()) {
-		w.statusConfig = &termstatus.Config{Chief: chief, Token: reload.StartupResumeToken()}
+		w.status = termstatus.New(termstatus.Config{Chief: chief, Token: reload.StartupResumeToken()})
 		model.SetHerdrHandler(w.reportStatus)
 	}
 	tracker, err := recovery.NewTracker(filepath.Join(config.GlobalDataDir(), "recovery"))
@@ -57,11 +55,7 @@ func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)
 		tea.WithContext(ctx),
 		tea.WithFilter(inputFilter.Filter),
 	)
-	if w.statusConfig != nil {
-		w.status = termstatus.Start(*w.statusConfig, func(report string) {
-			program.Send(tea.RawMsg{Msg: report})
-		})
-	}
+	w.status.Start(func(report string) { program.Send(tea.RawMsg{Msg: report}) })
 	start(program)
 	releaseIdleMemory(ctx)
 	return program.Run()
@@ -111,8 +105,7 @@ func (w *window) exitedCleanly(ctx context.Context) bool {
 	return w.clean
 }
 
-// reportStatus passes the model's snapshot to the terminal. It runs on the
-// UI goroutine, which starts only after run sets w.status.
+// reportStatus passes the model's snapshot to the terminal.
 func (w *window) reportStatus(s herdr.State) {
 	w.status.Update(termstatus.State{
 		Status:       termstatus.Status(s.Status),

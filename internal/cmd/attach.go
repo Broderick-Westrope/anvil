@@ -94,7 +94,7 @@ func runAttached(cmd *cobra.Command, ep api.Endpoint, run attachedRun) error {
 	}
 
 	model := ui.New(common.DefaultCommon(ws), sessionID, run.continueLast)
-	win := openWindow(model, false)
+	win := openWindow(model, slices.Contains(ep.ChiefSessionIDs, sessionID))
 	defer win.close()
 	restoreStartupHandoff(sessionID, ws, model, submitParkedToHost(ctx, client, ws.ActiveSkillByName))
 

@@ -125,6 +125,31 @@ func TestAWindowTracksItsSessionsForRecoveryWhenItCan(t *testing.T) {
 	}
 }
 
+func TestAWindowReportsToItsTerminalOnlyOutsideHerdr(t *testing.T) {
+	tests := map[string]struct {
+		herdrEnv string
+		want     bool
+	}{
+		"a plain terminal": {want: true},
+		// HERDR_PANE_ID is unset, so no herdr reporter starts either.
+		"a herdr pane": {herdrEnv: "1"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := branchfixture.New(t)
+			t.Setenv("HERDR_ENV", tc.herdrEnv)
+			t.Setenv("HERDR_PANE_ID", "")
+			t.Setenv(herdr.EnvReporting, "")
+
+			w := openWindow(ui.New(common.DefaultCommon(f.Workspace), "", false), false)
+			defer w.close()
+
+			require.Nil(t, w.herdr)
+			require.Equal(t, tc.want, w.status != nil)
+		})
+	}
+}
+
 type plainModel struct{}
 
 func (plainModel) Init() tea.Cmd                       { return nil }

@@ -97,9 +97,17 @@ func TestStatusReport(t *testing.T) {
 			state: State{Status: StatusBlocked, Message: "Permission required: bash"},
 			want:  map[string]string{"state": "blocked", "app": "anvil", "kind": "permission", "msg": "Permission required: bash"},
 		},
-		"long title cut on a rune": {
+		"long title cut between runes": {
 			state: State{Status: StatusIdle, SessionTitle: long},
 			want:  map[string]string{"state": "idle", "app": "anvil", "title": strings.Repeat("é", 96)},
+		},
+		"long title cut inside a rune drops it": {
+			state: State{Status: StatusIdle, SessionTitle: "a" + long},
+			want:  map[string]string{"state": "idle", "app": "anvil", "title": "a" + strings.Repeat("é", 95)},
+		},
+		"title exactly at the cap": {
+			state: State{Status: StatusIdle, SessionTitle: strings.Repeat("ab", 96)},
+			want:  map[string]string{"state": "idle", "app": "anvil", "title": strings.Repeat("ab", 96)},
 		},
 	}
 	for name, tc := range tests {
@@ -129,6 +137,11 @@ func TestEnabled(t *testing.T) {
 			require.Equal(t, tc.want, Enabled(tc.env))
 		})
 	}
+}
+
+func TestDebounceDelay(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 150*time.Millisecond, debounceDelay, "long enough to fold a short run's flicker, short enough to feel live")
 }
 
 // sink collects what a Reporter sends.
@@ -187,7 +200,9 @@ const testDebounce = 50 * time.Millisecond
 
 func startTest(cfg Config) (*Reporter, *sink) {
 	out := &sink{}
-	return start(cfg, out.send, time.Now, 4242, testDebounce), out
+	r := newReporter(cfg, time.Now, 4242, testDebounce)
+	r.Start(out.send)
+	return r, out
 }
 
 // settle lets the debounce fire and the loop go idle.
@@ -278,6 +293,58 @@ func TestReporterIdenticalUpdatesReportOnce(t *testing.T) {
 		settle()
 
 		require.Equal(t, []string{"working"}, statuses(out.reports(t)))
+	})
+}
+
+func TestReporterSendsNothingWhenASnapshotChangesBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, out := startTest(Config{})
+		defer r.Close(&bytes.Buffer{}, false)
+
+		r.Update(State{Status: StatusIdle, SessionTitle: "Tidepool sync"})
+		synctest.Wait()
+		out.reports(t)
+		r.Update(State{Status: StatusIdle, SessionTitle: "Tidepool"})
+		r.Update(State{Status: StatusIdle, SessionTitle: "Tidepool sync"})
+		settle()
+
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		require.Empty(t, out.writes)
+	})
+}
+
+func TestReporterSendsTheLatestSnapshotOnceStarted(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newReporter(Config{}, time.Now, 4242, testDebounce)
+		defer r.Close(&bytes.Buffer{}, false)
+		r.Update(State{Status: StatusWorking})
+		r.Update(State{Status: StatusBlocked, Message: "Permission required: bash"})
+
+		out := &sink{}
+		r.Start(out.send)
+		synctest.Wait()
+
+		require.Equal(t, []string{"blocked"}, statuses(out.reports(t)))
+	})
+}
+
+func TestReporterClosedBeforeStartSendsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newReporter(Config{Token: specToken}, time.Now, 4242, testDebounce)
+		r.Update(State{Status: StatusIdle, SessionID: "s1"})
+		var closed bytes.Buffer
+		r.Close(&closed, true)
+
+		out := &sink{}
+		r.Start(out.send)
+		synctest.Wait()
+
+		require.Empty(t, closed.String())
+		require.Empty(t, out.reports(t))
 	})
 }
 
@@ -384,5 +451,6 @@ func TestNilReporterIsSafe(t *testing.T) {
 	t.Parallel()
 	var r *Reporter
 	r.Update(State{Status: StatusWorking})
+	r.Start(func(string) { t.Error("a nil Reporter sent a report") })
 	r.Close(&bytes.Buffer{}, true)
 }
