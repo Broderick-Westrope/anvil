@@ -6,7 +6,7 @@ use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
 use super::fit::prose;
-use crate::api::{Permission, Question};
+use crate::api::{Lead, Permission, Question};
 use crate::app::State;
 use crate::copy;
 use crate::links;
@@ -129,6 +129,13 @@ pub(super) fn subtitle(content: String, p: &Palette) -> El {
     prose(text(content).key("focus-subtitle").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).pb(8.0)
 }
 
+/// What Brodie asked that started `lead` ([`model::asked_line`]), under its label; none when
+/// the host doesn't say.
+pub(super) fn asked(lead: &Lead, p: &Palette) -> Option<El> {
+    let line = model::asked_line(lead);
+    (!line.is_empty()).then(|| prose(text(line).key("focus-asked").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).pb(8.0))
+}
+
 /// The mock's kvline: `name <b>value</b>` pairs under the title.
 pub(super) fn kvline(name: &str, value: &str, p: &Palette) -> El {
     let line = format!("{name} {value}");
@@ -157,6 +164,7 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));
     }
+    out = out.children(s.model.lead(&q.lead_id).and_then(|lead| asked(lead, p)));
     if !rest.is_empty() {
         out = out.child(message(s, &rest, p).mt(28.0));
     }

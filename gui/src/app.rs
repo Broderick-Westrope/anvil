@@ -1796,6 +1796,39 @@ mod tests {
     }
 
     #[test]
+    fn each_card_says_what_brodie_asked_beside_the_label() {
+        let asked_of = |target: Target| {
+            let rt = runtime(Some(target));
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text)
+        };
+        assert_eq!(
+            asked_of(Target::Question(41)).as_deref(),
+            Some("You answered 'Make the deploy gate retry flaky e2e runs?': Yes, but keep it bounded"),
+            "the question card"
+        );
+        assert_eq!(
+            asked_of(Target::Lead("lead-lint".into())).as_deref(),
+            Some("You asked: Add a lint rule so every deploy gate names an owner, as a warning until January")
+        );
+        assert_eq!(
+            asked_of(Target::Lead("lead-decay".into())).as_deref(),
+            Some("You asked: Get tidepool's tides current before the ferry milestone via @tidepool-sync"),
+            "the failed card"
+        );
+        assert_eq!(asked_of(Target::Lead("lead-sse".into())), None, "a lead with no asked shows none");
+
+        let rt = runtime(None);
+        let help = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.help);
+        assert_eq!(
+            help("row-lead-lead-lint").as_deref(),
+            Some(
+                "@tally-lint · Add lint rules for deploy-gate owners · You asked: Add a lint rule so every deploy gate names an owner, as a warning until January"
+            )
+        );
+        assert_eq!(help("row-lead-lead-sse").as_deref(), Some("@anvil-serve-sse · serve: SSE event stream for the GUI"));
+    }
+
+    #[test]
     fn every_row_kind_shows_one_status_line_under_its_handle() {
         let mut rt = runtime_at((1440.0, 1400.0), None);
         kinds(&mut rt.state, Some(Target::Question(41)));

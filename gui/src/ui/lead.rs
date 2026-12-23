@@ -6,7 +6,7 @@ use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::fit::{clipped, prose};
-use super::sheet::{kind_line, kvline, section, title};
+use super::sheet::{asked, kind_line, kvline, section, title};
 use crate::api::Lead;
 use crate::app::{Mode, State};
 use crate::model;
@@ -31,7 +31,8 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
         .key("focus-lead")
         .w_full()
         .child(kind_line(&theme::X_CIRCLE, "Error", &model::lead_handle(lead), 0.0, p))
-        .child(title(model::label(lead), p));
+        .child(title(model::label(lead), p))
+        .children(asked(lead, p));
     if !lead.result.trim().is_empty() {
         out = out.child(section("The failure", p)).child(failure(&lead.result, p));
     }

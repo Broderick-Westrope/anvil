@@ -326,7 +326,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
         return shape
             .h(28.0)
             .items_center()
-            .help(tip(&[&item.handle, &item.status, &item.label]))
+            .help(tip(&[&item.handle, &item.status, &item.label, &item.asked]))
             .child(glyph)
             .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
             .child(if item.text.is_empty() { el().key(part("status")) } else { status })
@@ -377,7 +377,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     };
     let vertical = if tight { 8.0 } else { 12.0 };
     shape
-        .help(tip(&[&item.handle, &item.label]))
+        .help(tip(&[&item.handle, &item.label, &item.asked]))
         .items_start()
         .py(vertical)
         .child(glyph.pt(2.0))

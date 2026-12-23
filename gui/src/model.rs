@@ -556,6 +556,9 @@ pub struct Item {
     pub text: String,
     /// The asking or listed lead's label, for the row's tooltip; the sheet shows it as its title.
     pub label: String,
+    /// What Brodie asked that started the lead ([`asked_line`]), for the row's tooltip after its
+    /// label; empty when the host doesn't say.
+    pub asked: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
     /// A working or stopped lead's tool or state, shown before its label in the row's tooltip;
@@ -577,6 +580,7 @@ impl Item {
             meta: String::new(),
             text,
             label: String::new(),
+            asked: String::new(),
             command: String::new(),
             status: String::new(),
             changes: 0,
@@ -628,6 +632,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
             item.label = model.lead(&q.lead_id).map(label).unwrap_or_default();
+            item.asked = model.lead(&q.lead_id).map(asked_line).unwrap_or_default();
             asks.push((q.lead_id.clone(), item));
         }
     }
@@ -639,6 +644,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         item.command = first_line(&p.input);
         item.unseen = lead.is_some_and(|l| l.unseen);
         item.label = lead.map(label).unwrap_or_default();
+        item.asked = lead.map(asked_line).unwrap_or_default();
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
     asks.retain(|(_, item)| !hidden.contains(&item.target));
@@ -656,6 +662,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             let mut item =
                 Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), String::new(), since);
             item.label = label(lead);
+            item.asked = asked_line(lead);
             item.unseen = lead.unseen;
             item
         };
@@ -861,6 +868,21 @@ fn waiting_status(waiting_on: &str) -> String {
 /// A lead's `@handle`, as its row shows it.
 pub fn lead_handle(lead: &Lead) -> String {
     handle(&lead.handle, &lead.session_id)
+}
+
+/// What Brodie asked that started `lead`, beside its label on its cards and in its row's
+/// tooltip: "You asked: <first line>", or "You answered '<question>': <first line>" for his
+/// answer to a chief ask, ending "via @x" when the chief inherited it from lead x's report.
+/// Empty when the host doesn't say.
+pub fn asked_line(lead: &Lead) -> String {
+    let Some(asked) = &lead.asked else { return String::new() };
+    let first = first_line(&asked.text);
+    let mut line =
+        if asked.question.is_empty() { format!("You asked: {first}") } else { format!("You answered '{}': {first}", asked.question) };
+    if !asked.via.is_empty() {
+        line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
+    }
+    line
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -1278,6 +1300,57 @@ mod tests {
         assert_eq!(row("@waits").0, "");
         assert_eq!(row("@quiet").0, "idle");
         assert_eq!(row("@busy"), (String::new(), "busy label".into()));
+    }
+
+    #[test]
+    fn a_lead_says_what_brodie_asked_that_started_it() {
+        let asked = |value: Value| {
+            let lead: Lead = serde_json::from_value(json!({"session_id": "l", "asked": value})).unwrap();
+            asked_line(&lead)
+        };
+        assert_eq!(
+            asked(json!({"kind": "prompt", "text": "\n  Ship tally's CSV export \nand its docs\nAttached: spec.png"})),
+            "You asked: Ship tally's CSV export"
+        );
+        assert_eq!(
+            asked(json!({"kind": "answer", "question": "Point ferry at v0.1.1?", "text": "Yes\nafter CI"})),
+            "You answered 'Point ferry at v0.1.1?': Yes"
+        );
+        assert_eq!(asked(json!({"kind": "inherited", "text": "Ship it", "via": "tidepool-sync"})), "You asked: Ship it via @tidepool-sync");
+        assert_eq!(
+            asked(json!({"kind": "inherited", "question": "Tag it?", "text": "Yes", "via": "tidepool-sync"})),
+            "You answered 'Tag it?': Yes via @tidepool-sync"
+        );
+        assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
+        let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
+        assert_eq!(asked_line(&none), "");
+    }
+
+    #[test]
+    fn every_row_naming_a_lead_carries_what_brodie_asked_for_its_tooltip() {
+        let mut model = two_hosts();
+        let asked = json!({"kind": "prompt", "text": "Ship it"});
+        for (id, state) in [("asker", "working"), ("finished", "done"), ("broke", "error"), ("unasked", "done")] {
+            let mut data = json!({"session_id": id, "handle": id, "label": format!("{id} label"), "chief_session_id": "c-topics", "display_state": state});
+            if id != "unasked" {
+                data["asked"] = asked.clone();
+            }
+            model.apply_event("chief", event("lead.changed", &format!("lead:{id}"), data));
+        }
+        model.apply_event(
+            "chief",
+            event(
+                "lead_question.changed",
+                "question:1",
+                json!({"question_id": 1, "lead_id": "asker", "chief_id": "c-topics", "state": "open", "body": "Tag it?", "updated_at": 1}),
+            ),
+        );
+        let rows: BTreeMap<String, String> =
+            queue(&model, &BTreeSet::new()).into_iter().flat_map(|g| g.items).map(|item| (item.handle, item.asked)).collect();
+        assert_eq!(rows["@asker"], "You asked: Ship it", "the question's row");
+        assert_eq!(rows["@finished"], "You asked: Ship it");
+        assert_eq!(rows["@broke"], "You asked: Ship it");
+        assert_eq!(rows["@unasked"], "");
     }
 
     #[test]

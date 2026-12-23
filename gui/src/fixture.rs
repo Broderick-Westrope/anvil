@@ -46,6 +46,7 @@ const TEXT_FIELDS: &[&str] = &[
     "description",
     "summary",
     "input",
+    "question",
 ];
 
 thread_local! {
@@ -121,6 +122,7 @@ fn lint_lead(result: &str) -> serde_json::Value {
         "session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint",
         "label": "Add lint rules for deploy-gate owners", "display_state": "done", "state_since": ago(14), "unseen": true,
         "result": result,
+        "asked": {"kind": "prompt", "text": "Add a lint rule so every deploy gate names an owner, as a warning until January", "at": ago(62), "chief_message_id": "msg-chief-lint"},
         "created_at": ago(61), "cost": 2.41,
         "changes": [{
             "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/tally-lint", "branch": "lint-rules",
@@ -160,6 +162,7 @@ pub fn model() -> Model {
                     "session_id": "lead-retry", "chief_session_id": "chief-topics", "handle": "pipeline-retry",
                     "label": "Stop flaky e2e tests blocking the deploy gate", "display_state": "working", "state_since": ago(52),
                     "created_at": ago(74), "current_activity": {"tool": "bash"}, "cost": 1.12,
+                    "asked": {"kind": "answer", "question": "Make the deploy gate retry flaky e2e runs?", "text": "Yes, but keep it bounded", "at": ago(75)},
                     "questions": [{
                         "question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
                         "handle": "pipeline-retry", "created_at": ago(52), "updated_at": ago(50),
@@ -212,6 +215,7 @@ pub fn model() -> Model {
                     "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "tide-decay",
                     "label": "Apply the daily tide decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
                     "cost": 0.87,
+                    "asked": {"kind": "inherited", "text": "Get tidepool's tides current before the ferry milestone", "at": ago(90), "via": "tidepool-sync"},
                     "result": "go test ./tides/decay/... failed to build\n\n$ go test ./tides/decay/...\n# tidepool/tides/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\ttidepool/tides/decay [build failed]\nexit status 1"
                 },
                 {
