@@ -164,8 +164,15 @@ mod tests {
     fn the_panel_switches_the_reading_column() {
         let mut rt = runtime((2560.0, 1440.0));
         cmd(&mut rt, ',');
+        let checked = |rt: &rune::Runtime<State>, label: &str| {
+            let tree = rt.accessibility_tree();
+            let node = tree.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some(label));
+            node.unwrap_or_else(|| panic!("no {label}")).toggled() == Some(rune::a11y::Toggled::True)
+        };
+        assert!(checked(&rt, "Normal") && !checked(&rt, "Full width"), "the chosen segment reads checked");
         click(&mut rt, "settings-column-full");
         assert_eq!(rt.state.column, Column::Full);
+        assert!(!checked(&rt, "Normal") && checked(&rt, "Full width"));
         assert!(rt.state.actions.notice().is_none(), "the panel shows it, so nothing toasts");
         click(&mut rt, "settings-column-normal");
         assert_eq!(rt.state.column, Column::Normal);

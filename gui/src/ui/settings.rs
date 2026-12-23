@@ -130,6 +130,7 @@ fn column_control(s: &State, p: &Palette) -> El {
             .key(key.to_string())
             .role("radio")
             .label(words.to_string())
+            .checked(on)
             .h(24.0)
             .px(10.0)
             .items_center()
