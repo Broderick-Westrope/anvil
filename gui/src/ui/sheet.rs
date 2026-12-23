@@ -32,8 +32,8 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::SHEET_GUTTER, s)
-                .px(theme::SHEET_GUTTER)
+            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.zoom), s)
+                .px(theme::sheet_gutter(s.zoom))
                 .pt(40.0)
                 .pb(56.0)
                 .instant_changes()

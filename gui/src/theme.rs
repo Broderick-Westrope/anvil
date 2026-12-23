@@ -63,8 +63,23 @@ pub fn palette() -> Palette {
     }
 }
 
-/// The queue column's width for a window `width` wide, as the mock's breakpoints set it.
-pub fn queue_width(width: f32) -> f32 {
+/// The narrowest the queue column gets under large text, in view points: the top bar's wordmark,
+/// search and cost (`ui::bar_fit`'s ~175pt) beside the traffic lights, and a row's handle
+/// beside its 44pt age, still fit.
+pub const QUEUE_MIN: f32 = 240.0;
+/// The narrowest the chief's overlay gets under large text, in view points, so a reply still
+/// reads as lines rather than a few words each, and the composer keeps its buttons; it covers
+/// the sheet only while open.
+pub const CHIEF_MIN: f32 = 280.0;
+
+/// The queue column's width in view points for a window `width` view points wide at `zoom`: the
+/// mock's breakpoints set it in window points, so it keeps its window size as the text zooms,
+/// down to `QUEUE_MIN`.
+pub fn queue_width(width: f32, zoom: f32) -> f32 {
+    (queue_window_width(width * zoom) / zoom).max(QUEUE_MIN)
+}
+
+fn queue_window_width(width: f32) -> f32 {
     if width >= 1800.0 {
         336.0
     } else if width < 1360.0 {
@@ -74,8 +89,13 @@ pub fn queue_width(width: f32) -> f32 {
     }
 }
 
-/// The chief pane's width for a window `width` wide, as the mock's breakpoints set it.
-pub fn chief_width(width: f32) -> f32 {
+/// The chief pane's width in view points for a window `width` view points wide at `zoom`, as
+/// `queue_width` does it, down to `CHIEF_MIN`.
+pub fn chief_width(width: f32, zoom: f32) -> f32 {
+    (chief_window_width(width * zoom) / zoom).max(CHIEF_MIN)
+}
+
+fn chief_window_width(width: f32) -> f32 {
     if width >= 1800.0 {
         420.0
     } else if width < 1360.0 {
@@ -90,11 +110,22 @@ pub fn chief_width(width: f32) -> f32 {
 pub const SHEET_MEASURE: f32 = 720.0;
 /// Home's conversation column at its widest, the mock's `.dhome` measure.
 pub const HOME_MEASURE: f32 = 760.0;
-/// A sheet's and its dock's side padding around the column, as the mock's `.fscroll`.
+/// A sheet's and its dock's side padding around the column, as the mock's `.fscroll`, in window
+/// points (`sheet_gutter`).
 pub const SHEET_GUTTER: f32 = 56.0;
 
-/// The collapsed chief rail's width.
+/// The collapsed chief rail's width in window points (`rail_width`).
 pub const RAIL_WIDTH: f32 = 44.0;
+
+/// `SHEET_GUTTER` in view points at `zoom`, so the gutters don't grow with the text.
+pub fn sheet_gutter(zoom: f32) -> f32 {
+    SHEET_GUTTER / zoom
+}
+
+/// `RAIL_WIDTH` in view points at `zoom`.
+pub fn rail_width(zoom: f32) -> f32 {
+    RAIL_WIDTH / zoom
+}
 /// The top bar's height, which is also the window's titlebar band.
 pub const TOP_BAR: f32 = 48.0;
 

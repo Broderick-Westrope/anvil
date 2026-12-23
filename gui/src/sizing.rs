@@ -322,6 +322,57 @@ mod tests {
         rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"))
     }
 
+    /// A runtime on `lead-lint`'s sheet at `zoom` in a `size` window, the chief open or not.
+    fn sheet_at(size: (f32, f32), zoom: f32, chief: bool) -> rune::Runtime<State> {
+        let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            s.select(Some(crate::model::Target::Lead("lead-lint".into())));
+            s.zoom = zoom;
+            s.chief_open = chief;
+        });
+        rt.frame(0.0);
+        rt.frame(5.0);
+        rt
+    }
+
+    #[test]
+    fn the_queue_rail_gutters_and_chief_keep_their_window_size_under_zoom() {
+        let close = |a: f32, b: f32| (a - b).abs() < 0.5;
+        for zoom in [1.0, 1.1, 1.25] {
+            let rt = sheet_at((1440.0, 900.0), zoom, true);
+            let window = |key: &str| rect_of(&rt, key)[2] * zoom;
+            assert!(close(window("queue"), 316.0), "queue {} window points at {zoom}x", window("queue"));
+            assert!(close(window("chief-rail"), theme::RAIL_WIDTH), "rail {} at {zoom}x", window("chief-rail"));
+            assert!(close(window("chief-pane"), 380.0), "chief {} at {zoom}x", window("chief-pane"));
+        }
+        for zoom in [1.0, 1.1] {
+            let rt = sheet_at((1100.0, 900.0), zoom, false);
+            let gutter = (rect_of(&rt, "focus-lead")[0] - rect_of(&rt, "focus")[0]) * zoom;
+            assert!(close(gutter, theme::SHEET_GUTTER), "gutter {gutter} at {zoom}x, where the column fills the pane");
+        }
+        let rt = sheet_at((2560.0, 1440.0), 0.8, true);
+        assert!(close(rect_of(&rt, "queue")[2] * 0.8, 336.0), "zoomed out, the queue keeps its window size too");
+    }
+
+    #[test]
+    fn under_large_text_the_queue_and_chief_stop_at_their_floors() {
+        for zoom in [1.5, 1.75, 2.0] {
+            let rt = sheet_at((1440.0, 900.0), zoom, true);
+            let (queue, chief) = (rect_of(&rt, "queue")[2], rect_of(&rt, "chief-pane")[2]);
+            assert!((queue - theme::QUEUE_MIN).abs() < 0.01, "queue {queue} at {zoom}x");
+            assert!((chief - theme::CHIEF_MIN).abs() < 0.01, "chief {chief} at {zoom}x");
+        }
+    }
+
+    #[test]
+    fn at_one_and_a_half_times_the_sheet_column_gets_the_room_the_chrome_gave_back() {
+        let rt = sheet_at((1440.0, 900.0), 1.5, false);
+        let (pane, column) = (rect_of(&rt, "focus"), rect_of(&rt, "focus-lead"));
+        assert!(column[2] > 600.0, "the column was 516 view points with the chrome zoomed; now {}", column[2]);
+        assert!((column[2] - (pane[2] - 2.0 * theme::SHEET_GUTTER / 1.5)).abs() < 0.5, "it fills the pane: {column:?} in {pane:?}");
+    }
+
     #[test]
     fn the_text_size_zooms_the_whole_window() {
         let mut rt = runtime();

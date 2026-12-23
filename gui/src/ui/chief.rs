@@ -27,13 +27,13 @@ fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
-pub fn rail(p: &Palette) -> El {
+pub fn rail(s: &State, p: &Palette) -> El {
     let word =
         text("Chief").font(sans(12.5, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink).w(32.0).absolute(-8.0, 9.0).rotate(FRAC_PI_2);
     col()
         .key("chief-rail")
         .label("Chief")
-        .w(theme::RAIL_WIDTH)
+        .w(theme::rail_width(s.zoom))
         .h_full()
         .pt(12.0)
         .gap(16.0)
@@ -409,7 +409,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
     let (view, within, right) = match &offer.source {
         Source::Reply(line) => (cx.layout("chief-msgs")?, Some(cx.window_layout(&format!("chief-line-{line}"))?), width),
         Source::Sheet(target) => {
-            let right = if s.chief_open { width - theme::chief_width(width) } else { width };
+            let right = if s.chief_open { width - theme::chief_width(width, s.zoom) } else { width };
             (cx.layout(&super::sheet_scroll_key(target))?, None, right)
         }
     };

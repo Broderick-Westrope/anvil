@@ -37,16 +37,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             col()
                 .key("queue")
-                .w(theme::queue_width(width))
+                .w(theme::queue_width(width, s.zoom))
                 .h_full()
-                .child(top_bar(s, inset, theme::queue_width(width), &p))
+                .child(top_bar(s, inset, theme::queue_width(width, s.zoom), &p))
                 .child(queue_list(s, &p))
                 .children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
-        .children(s.selected.is_some().then(|| chief::rail(&p)));
+        .children(s.selected.is_some().then(|| chief::rail(s, &p)));
     window
-        .children(chief::overlay(s, theme::chief_width(width), &p))
+        .children(chief::overlay(s, theme::chief_width(width, s.zoom), &p))
         .children(chief::quote_button(s, cx, width, &p))
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
@@ -448,7 +448,7 @@ mod tests {
 
     /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app.
     fn beside_traffic_lights(window: f32) -> f32 {
-        theme::queue_width(window) - (76.0 + 12.0)
+        theme::queue_width(window, 1.0) - (76.0 + 12.0)
     }
 
     #[test]
@@ -462,6 +462,6 @@ mod tests {
         assert_eq!(bar_fit(usual, Some("123.45"), 12), (false, false));
         assert_eq!(bar_fit(narrow, Some("0.00"), 0), (false, false));
         assert_eq!(bar_fit(narrow, None, 0), (true, false), "with no cost yet the hint has room");
-        assert_eq!(bar_fit(theme::queue_width(1280.0) - 20.0, Some("499.99"), 120), (false, true), "without traffic lights it fits");
+        assert_eq!(bar_fit(theme::queue_width(1280.0, 1.0) - 20.0, Some("499.99"), 120), (false, true), "without traffic lights it fits");
     }
 }
