@@ -222,7 +222,7 @@ func (s *Server) turnSubmit(ctx context.Context, call *callContext, p turnSubmit
 	}
 	input := apiconv.FromQueuedInput(p.Input)
 	if call.caller.agent {
-		input = input.Untyped()
+		input.Untyped = true
 	}
 	return s.turns.submit(ctx, p.SessionID, p.Prompt, input)
 }

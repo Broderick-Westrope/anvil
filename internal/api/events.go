@@ -400,6 +400,9 @@ type QueuedInput struct {
 	// Forwarded marks a message the user sent a stopped lead, which goes
 	// to the chief headed "About <handle>: ".
 	Forwarded bool `json:"forwarded,omitempty"`
+	// Untyped marks a prompt the user didn't type, such as one an agent or
+	// Anvil wrote, which no lead its run starts says the user asked.
+	Untyped bool `json:"untyped,omitempty"`
 }
 
 // QueuedItem is one entry of a session's queue.

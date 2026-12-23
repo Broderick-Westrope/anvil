@@ -156,7 +156,7 @@ func (q *queueControls) attachedParked() map[string][]reload.ParkedItem {
 	out := make(map[string][]reload.ParkedItem, len(q.parked))
 	for id, items := range q.parked {
 		for _, input := range items {
-			item := reload.ParkedItem{Text: input.Text, Skills: input.Skills}
+			item := reload.ParkedItem{Text: input.Text, Skills: input.Skills, Untyped: input.Untyped, Forwarded: input.Forwarded}
 			for _, a := range input.Attachments {
 				item.Attachments = append(item.Attachments, reload.Attachment(a))
 			}

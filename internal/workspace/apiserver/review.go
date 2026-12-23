@@ -65,7 +65,7 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 	if p.OwnerOnly {
 		return api.ReviewResult{}, notOwner
 	}
-	ticket, err := s.turns.submit(ctx, chief, text, agent.QueuedInput{Text: text}.Untyped())
+	ticket, err := s.turns.submit(ctx, chief, text, agent.QueuedInput{Text: text, Untyped: true})
 	if err != nil {
 		return api.ReviewResult{}, err
 	}

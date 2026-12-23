@@ -288,6 +288,8 @@ func (w *uiTestWorkspace) CreateSession(_ context.Context, title string) (sessio
 	return s, nil
 }
 
+func (*uiTestWorkspace) InitializePrompt() (string, error) { return "Initialize tally", nil }
+
 func (w *uiTestWorkspace) AgentRun(_ context.Context, _ string, prompt string, input agent.QueuedInput) error {
 	w.runs = append(w.runs, prompt)
 	w.inputs = append(w.inputs, input)

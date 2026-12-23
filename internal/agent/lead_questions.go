@@ -248,7 +248,7 @@ func (c *coordinator) AnswerChiefAsk(ctx context.Context, id int64, text string)
 	}
 	prompt := fmt.Sprintf("About @chief (answer to ask q%d): %s\n\n%s", q.ID, firstLine(q.Body), text)
 	answer := askAnswer{ask: q, text: text}
-	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), q.ChiefSessionID, prompt, QueuedInput{Text: prompt, answers: &answer})
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), q.ChiefSessionID, prompt, QueuedInput{Text: prompt, answers: &answer, Untyped: true})
 	if err != nil {
 		return "", err
 	}

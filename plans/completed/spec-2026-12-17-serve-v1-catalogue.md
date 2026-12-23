@@ -50,7 +50,7 @@ Each method has one fate:
 
 | Workspace method | Fate | Wire | Access |
 |---|---|---|---|
-| `AgentRun` | call | `turn.submit {session_id, prompt, input}` → `{disposition, turn_id}` **spike**. The Go client waits for `turn.finished` to keep `AgentRun`'s blocking shape, and returns `ErrRestarting`, neither success nor failure, for outcome `restarting` or when a resync to a new epoch finds the turn neither busy nor resumed (hosts design §5). `input.forwarded` (since 23 Dec) marks a message the user sent a stopped lead, forwarded to the chief headed `About <handle>: `; a lead the run starts keeps it as `asked` without that prefix | agent |
+| `AgentRun` | call | `turn.submit {session_id, prompt, input}` → `{disposition, turn_id}` **spike**. The Go client waits for `turn.finished` to keep `AgentRun`'s blocking shape, and returns `ErrRestarting`, neither success nor failure, for outcome `restarting` or when a resync to a new epoch finds the turn neither busy nor resumed (hosts design §5). `input.forwarded` (since 23 Dec) marks a message the user sent a stopped lead, forwarded to the chief headed `About <handle>: `; a lead the run starts keeps it as `asked` without that prefix. `input.untyped` (since 23 Dec) marks a prompt the user didn't type (an agent's, a review, `/init`, his answer to a chief ask, whose ask doesn't cross the wire), which no lead the run starts keeps as `asked`; the server sets it on an agent's submit and on every queued answer | agent |
 | `AgentCancel` | call | `turn.cancel {session_id}` **spike** | agent |
 | `AgentIsBusy` | entity | `instance.busy` | read |
 | `AgentIsSessionBusy` | entity | `busy.busy` **reshaped** (the spike's `session.busy` gains turn fields, see Entities) | read |

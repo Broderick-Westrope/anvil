@@ -110,11 +110,13 @@ func withoutBlankLines(s string) string {
 	}
 }
 
-// beginPrompt records the user's prompt, sent as messageID, as what
-// started the run, unless something already did or the user didn't type it: as
-// typed when known, else with its skills and commands collapsed to their
-// names, and without the quotes heading it or, on a forward, its prefix.
-// A prompt with nothing written but those records nothing.
+// beginPrompt records the user's answer, or prompt, sent as messageID, as
+// what started the run, unless something already did. An answer's prompt is
+// untyped, as Anvil headed it, so its answer is kept apart; any other
+// untyped prompt records nothing. A prompt is kept as typed when known, else
+// with its skills and commands collapsed to their names, and without the
+// quotes heading it or, on a forward, its prefix. A prompt with nothing
+// written but those records nothing.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -125,14 +127,14 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
-	if r.untyped {
-		return
-	}
 	if r.answer != nil {
 		r.origin = &session.LeadAsked{
 			Kind: session.LeadAskedAnswer, Question: firstLine(r.answer.ask.Body), Text: cutChars(r.answer.text, askedMaxChars),
 			At: at.UnixMilli(), ChiefMessageID: messageID,
 		}
+		return
+	}
+	if r.untyped {
 		return
 	}
 	typed := prompt

@@ -316,7 +316,7 @@ func TestAReviewSentToTheChiefIsMarkedUntyped(t *testing.T) {
 	require.Equal(t, chief.ID, got.SessionID)
 	in := <-rec.inputs
 	require.Contains(t, in.Text, "name it after the domain")
-	require.Equal(t, agent.QueuedInput{Text: in.Text}.Untyped(), in, "the user didn't type the review's prompt")
+	require.Equal(t, agent.QueuedInput{Text: in.Text, Untyped: true}, in, "the user didn't type the review's prompt")
 }
 
 type recordingLeadCaller struct {

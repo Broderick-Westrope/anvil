@@ -29,31 +29,12 @@ type QueuedInput struct {
 	// answers, on the send of the user's answer to a chief ask, is that
 	// ask and answer, which the leads its run starts were asked.
 	answers *askAnswer
-	// untyped is set on a prompt the user didn't type, such as one an
-	// agent wrote, which no lead its run starts was asked by the user.
-	untyped bool
-	// forwarded is set on a message the user sent a stopped lead, which
+	// Untyped is set on a prompt the user didn't type, such as one an agent
+	// or Anvil wrote, which no lead its run starts was asked by the user.
+	Untyped bool
+	// Forwarded is set on a message the user sent a stopped lead, which
 	// went to the chief headed "About <handle>: ".
-	forwarded bool
-}
-
-// Untyped returns in marked as not typed by the user: written by an agent,
-// or by Anvil on the user's behalf.
-func (in QueuedInput) Untyped() QueuedInput {
-	in.untyped = true
-	return in
-}
-
-// AsForward returns in marked as a message the user sent a stopped lead,
-// forwarded to the chief headed "About <handle>: ".
-func (in QueuedInput) AsForward() QueuedInput {
-	in.forwarded = true
-	return in
-}
-
-// Forwarded says whether in is marked as a forward (AsForward).
-func (in QueuedInput) Forwarded() bool {
-	return in.forwarded
+	Forwarded bool
 }
 
 // QueuedItem is one of the user's prompts waiting in a session's queue.

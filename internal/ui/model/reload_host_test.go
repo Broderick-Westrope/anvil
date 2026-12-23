@@ -148,6 +148,22 @@ func TestAWindowFollowingItsHostCarriesItsParkedItemsWithTheirFiles(t *testing.T
 	}}, h.Parked)
 }
 
+func TestAWindowFollowingItsHostCarriesItsParkedPromptsMarks(t *testing.T) {
+	t.Parallel()
+	f := newHostReloadFixture(t)
+	f.u.reloadOps.clientChanged = func(string) bool { return true }
+	f.u.queue.parked["sess-1"] = []agent.QueuedInput{{Text: "About tally-lint: go on", Forwarded: true}, {Text: "Initialize tally", Untyped: true}}
+
+	msgs := f.pump(func() tea.Msg { return HostRebuiltMsg{} })
+
+	require.True(t, hasQuit(msgs))
+	h, err := reload.Load(f.dir, f.u.ReloadRequest().HandoffPath)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]reload.ParkedItem{"sess-1": {
+		{Text: "About tally-lint: go on", Forwarded: true}, {Text: "Initialize tally", Untyped: true},
+	}}, h.Parked)
+}
+
 func TestAWindowFollowingItsHostCarriesThePromptsARestartRefused(t *testing.T) {
 	t.Parallel()
 	f := newHostReloadFixture(t)

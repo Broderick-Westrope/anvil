@@ -826,6 +826,24 @@ func TestHandoffSkipsParkedItemsThatWereOnlyFiles(t *testing.T) {
 	require.Equal(t, map[string][]reload.ParkedItem{"s": {{Text: "kept"}}}, handoffParked(parked))
 }
 
+func TestAReloadHandoffKeepsAParkedPromptsMarks(t *testing.T) {
+	t.Parallel()
+	parked := map[string][]agent.QueuedInput{"s": {
+		{Text: "About tally-lint: also the docs", Forwarded: true},
+		{Text: "Initialize tally", Untyped: true},
+	}}
+	want := map[string][]reload.ParkedItem{"s": {
+		{Text: "About tally-lint: also the docs", Forwarded: true},
+		{Text: "Initialize tally", Untyped: true},
+	}}
+	require.Equal(t, want, handoffParked(parked))
+
+	u := newTestUI()
+	u.SetReloadHandoff("", want, "Reloaded", nil)
+	cmdMsgs(u.applyReloadHandoff())
+	require.Equal(t, parked["s"], u.queue.Parked("s"))
+}
+
 func TestAReloadHandoffLeavesQueuedPromptsToTheDrain(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)

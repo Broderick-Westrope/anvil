@@ -177,7 +177,7 @@ type steerForwardFailedMsg struct {
 // any prompt to the chief, since the chief is who resumes leads. Text the
 // chief window doesn't send stays in, or comes back to, the draft.
 func (f *subagentSteer) forwardToChief(child, text string) tea.Cmd {
-	cmd, consumed := f.host.SubmitInputOr(agent.QueuedInput{Text: "About " + f.lead.Handle + ": " + text}.AsForward(), func(reason string) tea.Msg {
+	cmd, consumed := f.host.SubmitInputOr(agent.QueuedInput{Text: "About " + f.lead.Handle + ": " + text, Forwarded: true}, func(reason string) tea.Msg {
 		return steerForwardFailedMsg{child: child, text: text, reason: reason}
 	})
 	if consumed {

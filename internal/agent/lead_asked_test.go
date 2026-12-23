@@ -652,6 +652,21 @@ func TestTheUsersAnswerCarriesTheAskIntoItsRun(t *testing.T) {
 	require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes", At: 3, ChiefMessageID: "msg-1"}, asked)
 }
 
+func TestAnAnswerIsQueuedAsNotTypedSinceItsAskCantCrossTheWire(t *testing.T) {
+	t.Parallel()
+	f := newLeadQuestionFixture(t)
+	id := f.fileAsk(t, "Point ferry at v0.1.1?", "")
+	f.c.admission.startDrain()
+
+	_, err := f.c.AnswerChiefAsk(t.Context(), id, "Yes")
+	require.NoError(t, err)
+
+	items := f.c.QueuedItems(f.chief.ID)
+	require.Len(t, items, 1)
+	require.True(t, items[0].Input.Untyped, "its text is headed for the chief, not as typed")
+	f.c.admission.endDrain()
+}
+
 // submittedRun submits prompt with input to a chief's coordinator and
 // returns the call its run got.
 func submittedRun(t *testing.T, prompt string, input QueuedInput) SessionAgentCall {
@@ -760,7 +775,7 @@ func TestAPromptWithNothingTypedIsAskedItsRenderedTextCollapsed(t *testing.T) {
 
 func TestAnAgentWrittenPromptAsksNothing(t *testing.T) {
 	t.Parallel()
-	call := submittedRun(t, "Ship tally", QueuedInput{Text: "Ship tally"}.Untyped())
+	call := submittedRun(t, "Ship tally", QueuedInput{Text: "Ship tally", Untyped: true})
 
 	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 
@@ -880,11 +895,7 @@ func TestAForwardedPromptIsAskedWithoutItsPrefix(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			input := QueuedInput{Text: tc.prompt}
-			if tc.forwarded {
-				input = input.AsForward()
-			}
-			call := submittedRun(t, tc.prompt, input)
+			call := submittedRun(t, tc.prompt, QueuedInput{Text: tc.prompt, Forwarded: tc.forwarded})
 
 			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 

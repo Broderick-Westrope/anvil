@@ -141,7 +141,7 @@ func (m *UI) applyReloadHandoff() tea.Cmd {
 		parked := make(map[string][]agent.QueuedInput, len(h.parked))
 		for _, id := range slices.Sorted(maps.Keys(h.parked)) {
 			for _, item := range h.parked[id] {
-				input := agent.QueuedInput{Text: item.Text, Skills: item.Skills}
+				input := agent.QueuedInput{Text: item.Text, Skills: item.Skills, Untyped: item.Untyped, Forwarded: item.Forwarded}
 				for _, a := range item.Attachments {
 					input.Attachments = append(input.Attachments, message.Attachment(a))
 				}
@@ -246,7 +246,7 @@ func (m *UI) trackSend(fn func() tea.Msg) tea.Cmd {
 func (m *UI) handleSendDone(msg sendDoneMsg) tea.Cmd {
 	var cmd tea.Cmd
 	if send, ok := msg.inner.(sendMessageMsg); ok {
-		cmd = m.sendMessage(send.Content, send.Attachments...)
+		cmd = m.sendInput(send.Content, send.input())
 	} else if resent, ok := msg.inner.(carriedResentMsg); ok {
 		cmd = m.settleCarriedResend(resent)
 	} else if inner := msg.inner; inner != nil {
@@ -501,7 +501,7 @@ func handoffParked(parked map[string][]agent.QueuedInput) map[string][]reload.Pa
 			if input.Text == "" {
 				continue
 			}
-			out[id] = append(out[id], reload.ParkedItem{Text: input.Text, Skills: input.Skills})
+			out[id] = append(out[id], reload.ParkedItem{Text: input.Text, Skills: input.Skills, Untyped: input.Untyped, Forwarded: input.Forwarded})
 		}
 	}
 	return out
