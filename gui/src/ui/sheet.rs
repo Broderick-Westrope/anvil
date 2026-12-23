@@ -202,7 +202,7 @@ pub(super) fn markdown(s: &State, source: &str, size: f32, line: f32, p: &Palett
 }
 
 /// How `rendered` draws a body: its font, whether its line breaks are kept (typed text), its
-/// text, muted and link inks, the gap after a paragraph, how a link looks, whether a bare `#N`
+/// text, muted, strong (the text's when `None`) and link inks, the gap after a paragraph, how a link looks, whether a bare `#N`
 /// links, and whether the body is a selection of its own or left to a parent's group.
 #[derive(Clone, Copy)]
 pub(super) struct Look {
@@ -210,6 +210,7 @@ pub(super) struct Look {
     typed: bool,
     ink: rune::Color,
     muted: rune::Color,
+    strong: Option<rune::Color>,
     link: rune::Color,
     gap: f32,
     link_look: fn(&str, &Palette) -> (Span, LinkPaint),
@@ -219,12 +220,24 @@ pub(super) struct Look {
 
 impl Look {
     pub(super) fn page(body: rune::TextStyle, typed: bool, p: &Palette) -> Look {
-        Look { body, typed, ink: p.ink, muted: p.ink2, link: p.accent, gap: 12.0, link_look, bare_prs: false, own_selection: true }
+        Look {
+            body,
+            typed,
+            ink: p.ink,
+            muted: p.ink2,
+            strong: None,
+            link: p.accent,
+            gap: 12.0,
+            link_look,
+            bare_prs: false,
+            own_selection: true,
+        }
     }
 
-    /// Typed [`Look::page`] in the quiet ink of a note beside the main text, paragraphs closer.
+    /// Typed [`Look::page`] in the quiet ink of a note beside the main text, its strong words
+    /// (a lead-in such as `**Unsure:**`) a step brighter, paragraphs closer.
     pub(super) fn muted(body: rune::TextStyle, p: &Palette) -> Look {
-        Look { ink: p.ink3, muted: p.ink3, gap: 8.0, ..Look::page(body, true, p) }
+        Look { ink: p.ink3, muted: p.ink3, strong: Some(p.ink2), gap: 8.0, ..Look::page(body, true, p) }
     }
 
     /// A Today item's: the item's own ink for text and links, paragraphs flush, bare `#N`
@@ -235,6 +248,7 @@ impl Look {
             typed: false,
             ink,
             muted: p.ink3,
+            strong: None,
             link: ink,
             gap: 0.0,
             link_look: today_link_look,
@@ -261,6 +275,10 @@ pub(super) fn rendered(s: &State, source: &str, look: Look, p: &Palette) -> El {
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
+    let style = match look.strong {
+        Some(strong) => style.strong_color(strong),
+        None => style,
+    };
     let copy_look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
     let (palette, bare_prs) = (*p, look.bare_prs);
     let linking = s.linking();
