@@ -63,8 +63,10 @@ pub fn palette() -> Palette {
     }
 }
 
+/// The queue column's narrowest, in view points: room for the top bar beside the traffic lights.
 pub const QUEUE_MIN: f32 = 272.0;
 
+/// The queue column's width in view points: the mock's breakpoints in window points.
 pub fn queue_width(view_width: f32, zoom: f32) -> f32 {
     (queue_window_width(view_width * zoom) / zoom).max(QUEUE_MIN)
 }
@@ -79,6 +81,7 @@ fn queue_window_width(window_width: f32) -> f32 {
     }
 }
 
+/// The chief pane's width in view points: the mock's breakpoints on the view width.
 pub fn chief_width(view_width: f32) -> f32 {
     if view_width >= 1800.0 {
         420.0
@@ -94,12 +97,12 @@ pub fn chief_width(view_width: f32) -> f32 {
 pub const SHEET_MEASURE: f32 = 720.0;
 /// Home's conversation column at its widest, the mock's `.dhome` measure.
 pub const HOME_MEASURE: f32 = 760.0;
-/// A sheet's and its dock's side padding around the column, as the mock's `.fscroll`.
+/// A sheet's and its dock's side padding around the column, as the mock's `.fscroll`, in window
+/// points.
 pub const SHEET_GUTTER: f32 = 56.0;
-
+/// Home's side padding around its conversation and composer, in window points.
 pub const HOME_GUTTER: f32 = 24.0;
-
-/// The collapsed chief rail's width.
+/// The collapsed chief rail's width, in window points.
 pub const RAIL_WIDTH: f32 = 44.0;
 
 pub fn sheet_gutter(zoom: f32) -> f32 {
