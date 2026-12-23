@@ -28,6 +28,9 @@ pub enum Update {
     /// `message.list` for a lead's session came back, slimmed on the worker: its messages and
     /// cursor, or none when the read failed.
     Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
+    /// `message.list_user` for a lead's brief came back: its first line, or none when the read
+    /// failed.
+    Brief { lead: String, line: Option<String> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
     /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
@@ -142,6 +145,7 @@ impl Model {
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
             Update::Sent { .. }
             | Update::Messages { .. }
+            | Update::Brief { .. }
             | Update::Session { .. }
             | Update::ChiefLines { .. }
             | Update::Chief { .. }
@@ -891,6 +895,16 @@ pub fn asked_line(lead: &Lead) -> String {
     line
 }
 
+/// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say,
+/// "Brief: <brief>" from the lead's first message as read for its card. Empty when neither is
+/// known.
+pub fn asked_or_brief(lead: &Lead, brief: Option<&str>) -> String {
+    if lead.asked.is_some() {
+        return asked_line(lead);
+    }
+    brief.filter(|brief| !brief.is_empty()).map(|brief| format!("Brief: {brief}")).unwrap_or_default()
+}
+
 pub fn label(lead: &Lead) -> String {
     [&lead.label, &lead.title].into_iter().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| short(&lead.session_id).to_string())
 }
@@ -1337,6 +1351,20 @@ mod tests {
         assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
         let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
         assert_eq!(asked_line(&none), "");
+    }
+
+    #[test]
+    fn a_lead_with_no_asked_shows_its_brief_instead() {
+        let lead = |asked: Value| -> Lead { serde_json::from_value(json!({"session_id": "l", "asked": asked})).unwrap() };
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("Fix the ferry timetable")), "Brief: Fix the ferry timetable");
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("")), "", "an empty brief says nothing");
+        assert_eq!(asked_or_brief(&lead(Value::Null), None), "", "a brief not read yet");
+        assert_eq!(asked_or_brief(&lead(json!({"kind": "prompt", "text": "Ship it"})), Some("Fix it")), "You asked: Ship it");
+        assert_eq!(
+            asked_or_brief(&lead(json!({"kind": "guessed", "text": "Ship it"})), Some("Fix it")),
+            "",
+            "only a lead with no asked shows its brief"
+        );
     }
 
     #[test]

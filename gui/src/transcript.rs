@@ -111,6 +111,16 @@ pub fn slim(message: &Message) -> SlimMessage {
     out
 }
 
+/// A lead's brief: the first line of the first message in its session that isn't a notice, from
+/// `message.list_user`'s messages; runs on a worker thread.
+pub fn brief(messages: &[Message]) -> String {
+    let ordinary = |m: &&Message| m.role == "user" && (m.message_type.is_empty() || m.message_type == "message");
+    let Some(first) = messages.iter().filter(ordinary).min_by_key(|m| m.created_at) else { return String::new() };
+    let text: Vec<&str> =
+        first.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None }).collect();
+    readable::first_line(&text.join("\n"))
+}
+
 /// What the session stream says that the sheet cares about, decoded on the worker thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionNews {
@@ -632,6 +642,23 @@ mod tests {
 
     fn event(kind: &str, data: Value) -> StreamMsg {
         StreamMsg::Event(Event { kind: kind.into(), data, ..Event::default() })
+    }
+
+    #[test]
+    fn a_brief_is_the_first_line_of_the_leads_first_message() {
+        let messages: Vec<Message> = serde_json::from_value(json!([
+            {"id": "m4", "role": "user", "session_id": "l", "created_at": 50, "parts": [{"type": "text", "data": {"text": "Carry on"}}]},
+            {"id": "m3", "role": "user", "session_id": "l", "created_at": 5, "message_type": "job_event",
+                "parts": [{"type": "text", "data": {"text": "A notice"}}]},
+            {"id": "m2", "role": "assistant", "session_id": "l", "created_at": 2, "parts": [{"type": "text", "data": {"text": "On it"}}]},
+            {"id": "m1", "role": "user", "session_id": "l", "created_at": 3, "message_type": "message",
+                "parts": [{"type": "text", "data": {"text": "\n  Fix the ferry timetable \nthen its docs"}}]}
+        ]))
+        .unwrap();
+        assert_eq!(brief(&messages), "Fix the ferry timetable", "message.list_user lists newest first");
+        assert_eq!(brief(&messages[..1]), "Carry on");
+        assert_eq!(brief(&messages[1..3]), "", "a notice or a reply isn't a brief");
+        assert_eq!(brief(&[]), "");
     }
 
     #[test]

@@ -5,10 +5,10 @@
 use serde_json::{Value, json};
 
 use crate::actions::{Action, Call, Read, SendKind};
-use crate::api::LeadMessageResult;
+use crate::api::{Lead, LeadMessageResult};
 use crate::app::{State, now_ms};
 use crate::live::Stream;
-use crate::model::Target;
+use crate::model::{self, Target};
 use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
 /// How long a selection holds before it reads or follows anything, seconds: moving
@@ -34,6 +34,41 @@ impl State {
         let lead = self.model.lead(id)?;
         matches!(lead.display_state.as_str(), "working" | "waiting" | "idle" | "interrupted")
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
+    }
+
+    /// The lead a card is about: a lead's own, or the asking lead's for a question.
+    pub fn card_lead(&self, target: &Target) -> Option<&Lead> {
+        match target {
+            Target::Lead(id) => self.model.lead(id),
+            Target::Question(id) => self.model.lead(&self.model.question(*id)?.lead_id),
+            _ => None,
+        }
+    }
+
+    /// What Brodie asked that started `lead`, or its brief when the host doesn't say
+    /// ([`model::asked_or_brief`]).
+    pub fn asked_line(&self, lead: &Lead) -> String {
+        model::asked_or_brief(lead, self.briefs.get(&lead.session_id).and_then(Option::as_deref))
+    }
+
+    /// Reads the brief of the selected card's lead once the selection has held, when the host
+    /// doesn't say what Brodie asked and it hasn't been read: one read per lead per run.
+    pub fn read_brief(&mut self) {
+        let Some(target) = &self.selected else { return };
+        let Some(lead) = self.card_lead(target).filter(|lead| lead.asked.is_none()).map(|lead| lead.session_id.clone()) else { return };
+        if self.briefs.contains_key(&lead) || !self.dwelt() {
+            return;
+        }
+        let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
+        self.actions
+            .read(Call { socket, method: "message.list_user".into(), params: json!({"session_id": lead}) }, Read::Brief(lead.clone()));
+        self.briefs.insert(lead, None);
+    }
+
+    /// A lead's brief came back; a failed read leaves it empty rather than trying again.
+    pub fn brief_arrived(&mut self, lead: String, line: Option<String>) -> bool {
+        self.briefs.insert(lead, Some(line.unwrap_or_default()));
+        true
     }
 
     fn unfollow(&mut self) {

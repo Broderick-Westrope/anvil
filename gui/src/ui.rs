@@ -283,6 +283,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);
+    let asked = s.card_lead(&item.target).map(|lead| s.asked_line(lead)).unwrap_or_else(|| item.asked.clone());
     // Rune matches an unkeyed child by its place among its parent's children and animates it
     // from the rect of whatever held that place last frame. Every child here is keyed from the
     // row's key, and selected and unselected rows have the same children (the join corners are
@@ -326,7 +327,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
         return shape
             .h(28.0)
             .items_center()
-            .help(tip(&[&item.handle, &item.status, &item.label, &item.asked]))
+            .help(tip(&[&item.handle, &item.status, &item.label, &asked]))
             .child(glyph)
             .child(text(item.handle.clone()).key(part("handle")).font(sans(13.0, 500.0)).color(handle_ink).truncate().min_w(0.0))
             .child(if item.text.is_empty() { el().key(part("status")) } else { status })
@@ -377,7 +378,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     };
     let vertical = if tight { 8.0 } else { 12.0 };
     shape
-        .help(tip(&[&item.handle, &item.label, &item.asked]))
+        .help(tip(&[&item.handle, &item.label, &asked]))
         .items_start()
         .py(vertical)
         .child(glyph.pt(2.0))

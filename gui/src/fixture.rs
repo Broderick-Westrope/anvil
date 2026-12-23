@@ -4,6 +4,7 @@
 //! takes.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
@@ -92,6 +93,15 @@ fn lengthen(value: &mut Value) {
 /// `text`, stretched while [`stretched`] runs.
 fn stretch_text(text: &str) -> String {
     if STRETCHING.get() { format!("{text} {LONG_TOKEN}") } else { text.to_string() }
+}
+
+/// The briefs read for the leads whose host doesn't say what Brodie asked: the done
+/// `lead-sse` and `lead-alerts`, whose question is open.
+pub fn briefs() -> BTreeMap<String, Option<String>> {
+    [("lead-sse", "Add an SSE event stream to anvil serve for the GUI"), ("lead-alerts", "Pick how studio-site escalates unacked pages")]
+        .into_iter()
+        .map(|(lead, brief)| (lead.to_string(), Some(stretch_text(brief))))
+        .collect()
 }
 
 fn event(kind: &str, key: String, data: Value) -> crate::api::Event {

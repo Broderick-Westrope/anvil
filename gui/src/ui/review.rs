@@ -53,6 +53,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 /// Memoised on what it shows, so a report's paths are checked once rather than every frame.
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, unnamed: &'static str, p: &Palette) -> El {
     let (label, handle) = (model::label(lead), model::lead_handle(lead));
+    let asked_line = s.asked_line(lead);
     let prs: Vec<_> = lead
         .changes
         .iter()
@@ -63,7 +64,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
         lead.result.clone(),
         s.linking().version,
         label.clone(),
-        model::asked_line(lead),
+        asked_line.clone(),
         handle.clone(),
         format!("{:.2}", lead.cost),
         named,
@@ -74,7 +75,8 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
         let word = if reading.named || !reading.items.is_empty() { named } else { unnamed };
-        let mut out = col().w_full().child(kind_line(&theme::DONE, word, &handle, 0.0, p)).child(title(label, p)).children(asked(lead, p));
+        let mut out =
+            col().w_full().child(kind_line(&theme::DONE, word, &handle, 0.0, p)).child(title(label, p)).children(asked(asked_line, p));
         if shows_cost(lead.cost) {
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }

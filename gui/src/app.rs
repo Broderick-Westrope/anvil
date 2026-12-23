@@ -81,6 +81,9 @@ pub struct State {
     pub transcript: Option<Transcript>,
     /// The selected lead's session stream, and where such streams come from.
     pub follower: Option<Follow>,
+    /// Each lead's brief as read for its card, the first line of its first message, shown when
+    /// the host doesn't say what Brodie asked; none while the read is out, empty when it failed.
+    pub briefs: BTreeMap<String, Option<String>>,
     pub sessions: Sessions,
     /// When the selection last changed, on the window clock.
     pub chosen_at: f64,
@@ -195,6 +198,7 @@ impl State {
             usage_asked: None,
             transcript: None,
             follower: None,
+            briefs: BTreeMap::new(),
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
             presence: home::Presence { input_at: now, ..home::Presence::default() },
@@ -256,6 +260,7 @@ impl State {
     pub fn fixture() -> State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
         s.transcript = Some(fixture::gate_transcript());
+        s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
@@ -279,6 +284,7 @@ impl State {
                     true
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
+                Update::Brief { lead, line } => self.brief_arrived(lead, line),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -368,6 +374,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         s.revealed = s.selected.clone();
     }
     s.follow_selected();
+    s.read_brief();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {
@@ -1815,7 +1822,16 @@ mod tests {
             Some("You asked: Get tidepool's tides current before the ferry milestone via @tidepool-sync"),
             "the failed card"
         );
-        assert_eq!(asked_of(Target::Lead("lead-sse".into())), None, "a lead with no asked shows none");
+        assert_eq!(
+            asked_of(Target::Lead("lead-sse".into())).as_deref(),
+            Some("Brief: Add an SSE event stream to anvil serve for the GUI"),
+            "a lead with no asked shows its brief"
+        );
+        assert_eq!(
+            asked_of(Target::Question(57)).as_deref(),
+            Some("Brief: Pick how studio-site escalates unacked pages"),
+            "a question card's lead with no asked"
+        );
 
         let rt = runtime(None);
         let help = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.help);
@@ -1825,7 +1841,51 @@ mod tests {
                 "@tally-lint · Add lint rules for deploy-gate owners · You asked: Add a lint rule so every deploy gate names an owner, as a warning until January"
             )
         );
-        assert_eq!(help("row-lead-lead-sse").as_deref(), Some("@anvil-serve-sse · serve: SSE event stream for the GUI"));
+        assert_eq!(
+            help("row-lead-lead-sse").as_deref(),
+            Some("@anvil-serve-sse · serve: SSE event stream for the GUI · Brief: Add an SSE event stream to anvil serve for the GUI")
+        );
+        assert_eq!(
+            help("row-lead-lead-docs").as_deref(),
+            Some("@serve-docs · Document the serve contract's v1 writes"),
+            "a brief not read"
+        );
+    }
+
+    #[test]
+    fn a_card_whose_lead_has_no_asked_reads_its_brief_once_the_selection_holds() {
+        let briefs = |rt: &rune::Runtime<State>| -> Vec<serde_json::Value> {
+            rt.state.actions.reads().iter().filter(|c| c.method == "message.list_user").map(|c| c.params.clone()).collect()
+        };
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-sse".into()))));
+        rt.frame(0.0);
+        assert!(briefs(&rt).is_empty(), "nothing read before the selection holds");
+        rt.frame(crate::focus::DWELL + 0.05);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(briefs(&rt), vec![json!({"session_id": "lead-sse"})], "read once");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-sse".into(), Some("Stream serve events".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Stream serve events"));
+
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt)[1..], [json!({"session_id": "lead-alerts"})], "a question card reads its lead's");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-alerts".into(), None);
+        });
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-lint".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 2, "a lead with an asked reads nothing, and a failed read isn't repeated");
+        assert!(rt.find("focus-asked").is_none(), "a failed read shows nothing");
     }
 
     #[test]
