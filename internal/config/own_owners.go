@@ -22,7 +22,8 @@ func loadTrustedOwnGitHubOwners(paths []string) ([]string, error) {
 		return nil, nil
 	}
 	var owners []string
-	if err := json.Unmarshal([]byte(value.Raw), &owners); err != nil {
+	err = json.Unmarshal([]byte(value.Raw), &owners)
+	if err != nil {
 		return nil, fmt.Errorf("options.own_github_owners must be a list of names: %w", err)
 	}
 	return owners, nil
