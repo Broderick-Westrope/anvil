@@ -27,13 +27,13 @@ fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
-pub fn rail(p: &Palette) -> El {
+pub fn rail(s: &State, p: &Palette) -> El {
     let word =
         text("Chief").font(sans(12.5, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink).w(32.0).absolute(-8.0, 9.0).rotate(FRAC_PI_2);
     col()
         .key("chief-rail")
         .label("Chief")
-        .w(theme::RAIL_WIDTH)
+        .w(theme::RAIL_WIDTH / s.view_zoom())
         .h_full()
         .pt(12.0)
         .gap(16.0)
@@ -96,10 +96,10 @@ pub fn home(s: &State, p: &Palette) -> El {
         row()
             .key("chief-compose")
             .w_full()
-            .px(24.0)
+            .px(gutter(s))
             .pb(16.0)
             .justify_center()
-            .child(col().w_full().max_w(theme::HOME_MEASURE).child(composer(s, p))),
+            .child(super::measured(col().w_full(), theme::HOME_MEASURE, 0.0, s).child(composer(s, p))),
     )
 }
 
@@ -107,11 +107,15 @@ pub fn home(s: &State, p: &Palette) -> El {
 /// a wide list pads by it on both sides, and its compactions reach into that padding.
 const HANG: f32 = 18.0;
 
+fn gutter(s: &State) -> f32 {
+    (theme::HOME_GUTTER / s.view_zoom()).max(HANG)
+}
+
 fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
     let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
     if wide {
-        list = list.px(HANG).max_w(theme::HOME_MEASURE + 2.0 * HANG);
+        list = super::measured(list.px(HANG), theme::HOME_MEASURE, HANG, s);
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
@@ -192,7 +196,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     list = list.child(el().key("chief-end").h(1.0));
     let scroll = col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom());
     if wide {
-        return scroll.items_center().px(24.0 - HANG).child(list);
+        return scroll.items_center().px(gutter(s) - HANG).child(list);
     }
     scroll.child(list)
 }

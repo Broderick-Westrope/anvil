@@ -30,13 +30,19 @@ pub fn search(hint: bool, p: &Palette) -> El {
     button.child(text("⌘K").key("search/keys").font(sans(11.5, 500.0).lh(18.0)).color(p.ink3).group_color(p.ink2).px(4.0))
 }
 
-/// The mock's `.modal`: a card on the page colour with its light edge and deep shadow.
-fn modal(key: &str, label: &str, w: f32, x: f32, y: f32, p: &Palette) -> El {
+/// The window's room below a modal card or popover, so one that would run past it scrolls instead.
+pub(super) const MODAL_FOOT: f32 = 24.0;
+
+/// The mock's `.modal`: a card on the page colour with its light edge and deep shadow, its top at
+/// 12% of the window's `height` and no taller than the window leaves it.
+pub(super) fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El {
+    let y = height * 0.12;
     col()
         .key(key.to_string())
         .role("dialog")
         .label(label.to_string())
         .w(w)
+        .max_h(height - y - MODAL_FOOT)
         .absolute(x, y)
         .fill(p.page)
         .radius(16.0)
@@ -44,7 +50,7 @@ fn modal(key: &str, label: &str, w: f32, x: f32, y: f32, p: &Palette) -> El {
         .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
 }
 
-fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
+pub(super) fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
     el().key(key.to_string()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(p.scrim).on_press(close)
 }
 
@@ -105,7 +111,8 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
         .on_edit(|s: &mut State| &mut s.palette.query)
         .on_input_key(|s: &mut State, ev, tx: &mut Tx| s.palette_key(ev, tx));
     let input = row().key("palette-in").w_full().h(56.0).px(20.0).gap(12.0).items_center().child(lead).child(field);
-    let mut list = col().key("palette-list").w_full().max_h(340.0).scroll(rune::ScrollSpec::default()).pt(4.0).px(8.0).pb(8.0);
+    let mut list =
+        col().key("palette-list").w_full().max_h(340.0).shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).pt(4.0).px(8.0).pb(8.0);
     if entries.is_empty() {
         list = list.child(
             row()
@@ -135,7 +142,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
         .child(hint("palette-foot/steer", "@h", " steer a lead"))
         .child(el().grow(1.0))
         .child(hint("palette-foot/run", "↵", " run"));
-    let card = modal("palette", "Command palette", w, (width - w) / 2.0, height * 0.12, p)
+    let card = modal("palette", "Command palette", w, (width - w) / 2.0, height, p)
         .on_press(|s: &mut State| s.palette.query.focused = true)
         .instant_changes()
         .child(input)
@@ -145,7 +152,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
 }
 
 /// The mock's `.k`: a key on a faint chip.
-fn chip(key: String, label: &str, p: &Palette) -> El {
+pub(super) fn chip(key: String, label: &str, p: &Palette) -> El {
     row()
         .key(key)
         .h(18.0)
@@ -200,12 +207,12 @@ pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> 
         }
         body = body.child(line);
     }
-    let card = modal("keys", "Keys", w, (width - w) / 2.0, height * 0.12, p)
+    let card = modal("keys", "Keys", w, (width - w) / 2.0, height, p)
         .on_press(|_: &mut State| {})
         .pt(28.0)
         .px(32.0)
         .pb(32.0)
         .child(head)
-        .child(body);
+        .child(col().key("keys-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(body));
     Some([scrim("keys-scrim", p, |s: &mut State| s.keys_open = false), card])
 }

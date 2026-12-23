@@ -385,9 +385,10 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
     };
     row()
         .w_full()
+        .flex_wrap()
         .gap(20.0)
         .items_center()
-        .child(clipped(rich(line, vec![Span::new(0, "Steer".len()).bold().color(p.ink)]).font(sans(13.5, 400.0)).color(p.ink2)))
+        .child(clipped(rich(line, vec![Span::new(0, "Steer".len()).bold().color(p.ink)]).font(sans(13.5, 400.0)).color(p.ink2)).shrink())
         .child(row().gap(14.0).items_center().child(step("queued", true)).child(match state {
             ReceiptState::Queued => step("delivered", false),
             ReceiptState::Delivered => step("delivered at next tool boundary", true),

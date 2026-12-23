@@ -13,7 +13,7 @@ use crate::app::State;
 use crate::chat::{self, Entry, Line, Role};
 use crate::home::Seen;
 
-const APP_ID: &str = "io.github.broderick-westrope.anvil";
+pub(crate) const APP_ID: &str = "io.github.broderick-westrope.anvil";
 const READ_KEY: &str = "chief_read";
 const ASKS_SEEN_KEY: &str = "asks_seen";
 const ASKS_MET_KEY: &str = "asks_met";
@@ -132,7 +132,7 @@ fn save_ids(key: &'static str, ids: &BTreeSet<i64>) {
     }
 }
 
-fn write_pref(key: &'static str, raw: String) {
+pub(crate) fn write_pref(key: &'static str, raw: String) {
     static WRITER: OnceLock<Option<Sender<(&'static str, String)>>> = OnceLock::new();
     let writer = WRITER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<(&'static str, String)>();

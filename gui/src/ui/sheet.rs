@@ -1,5 +1,5 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
-//! at its foot and the toast over it.
+//! at its foot.
 
 use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
@@ -24,18 +24,16 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
         None => None,
     };
-    let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
+    let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);
     if s.selected.is_none() {
-        pane = pane.mr(8.0).child(super::chief::home(s, p));
+        pane = pane.mr(theme::PANE_INSET).child(super::chief::home(s, p));
     }
     pane = match body {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = col()
-                .w_full()
-                .max_w(theme::SHEET_MEASURE + 2.0 * theme::SHEET_GUTTER)
-                .px(theme::SHEET_GUTTER)
+            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom()), s)
+                .px(theme::sheet_gutter(s.view_zoom()))
                 .pt(40.0)
                 .pb(56.0)
                 .instant_changes()
@@ -58,12 +56,6 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     };
     if let Some(bar) = dock::bar(s, p) {
         pane = pane.child(bar);
-    }
-    let toasts = s.actions.toasts();
-    if !toasts.is_empty() {
-        let stack = col().pin(Some(0.0), Some(60.0), Some(0.0), None).gap(8.0).px(24.0);
-        let line = |toast: &crate::actions::Toast| row().w_full().justify_center().child(dock::toast(toast, s.clock, p));
-        pane = pane.child(stack.children(toasts.iter().map(line)));
     }
     pane
 }

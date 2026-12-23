@@ -3,7 +3,7 @@
 
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::fit::{clipped, flowing, prose};
+use super::fit::{flowing, prose};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
@@ -61,10 +61,8 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     }?;
     Some(
         col().key("dock").instant_changes().w_full().items_center().child(el().w_full().h(1.0).fill(p.line)).child(
-            content
-                .w_full()
-                .max_w(theme::SHEET_MEASURE + 2.0 * theme::SHEET_GUTTER)
-                .px(theme::SHEET_GUTTER)
+            super::measured(content.w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom()), s)
+                .px(theme::sheet_gutter(s.view_zoom()))
                 .pt(14.0)
                 .pb(16.0)
                 .min_h(68.0)
@@ -81,12 +79,14 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     }
     if q.is_ask() && mode == Mode::Proposal {
         return row()
-            .child(clipped(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3)).pr(16.0))
+            .flex_wrap()
+            .justify_end()
+            .child(flowing(text("Your answer goes to the chief").key("dock-cue").font(sans(13.0, 400.0)).color(p.ink3)).grow(1.0).pr(16.0))
             .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
             .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
             .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
     }
-    let mut out = row().child(el().grow(1.0));
+    let mut out = row().flex_wrap().justify_end();
     if mode == Mode::Proposal {
         return out
             .child(button("dock-edit", "Edit", "e", Look::Plain, p, |s, _| s.edit()))
@@ -136,6 +136,8 @@ fn reply_bar(s: &State, p: &Palette) -> El {
             p,
         ));
     row()
+        .flex_wrap()
+        .justify_end()
         .items_end()
         .gap(6.0)
         .child(field)
@@ -145,7 +147,7 @@ fn reply_bar(s: &State, p: &Palette) -> El {
 
 /// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
 fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
-    let out = row().child(el().grow(1.0));
+    let out = row().flex_wrap().justify_end();
     Some(match lead.display_state.as_str() {
         "error" => out
             .child(if leads::CLOSE_FAILED {
@@ -244,14 +246,12 @@ fn permission_bar(s: &State, p: &Palette) -> El {
         col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(
             text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3).truncate(),
         );
-    row().child(followup).child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx))).child(button(
-        "dock-allow",
-        "Allow once",
-        "y",
-        Look::Primary,
-        p,
-        |s, tx| s.allow(tx),
-    ))
+    row()
+        .flex_wrap()
+        .justify_end()
+        .child(followup)
+        .child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx)))
+        .child(button("dock-allow", "Allow once", "y", Look::Primary, p, |s, tx| s.allow(tx)))
 }
 
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false
@@ -307,9 +307,31 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-/// A toast, over the top of the focus sheet: what was sent and, while the send is held, Undo
-/// and a bar that drains as the hold runs out.
-pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
+const TOAST_TOP: f32 = 60.0;
+
+/// The toasts, over the top of the focus pane, which is inset `left` from the left edge of the
+/// window's `width` and `right` from its right edge, and above the chief's overlay and the
+/// palette's: what was sent and, while the send is held, Undo (live over the Settings panel's
+/// modal) and a bar that drains as the hold runs out.
+pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Option<El> {
+    let toasts = s.actions.toasts();
+    if toasts.is_empty() {
+        return None;
+    }
+    let pad = 24.0;
+    let room = width - left - right - 2.0 * pad;
+    let line = |toast: &Toast| row().w_full().justify_center().child(toast_card(toast, s.clock, room, p));
+    Some(
+        col()
+            .pin(Some(left), Some(theme::PANE_INSET + TOAST_TOP), Some(right), None)
+            .gap(8.0)
+            .px(pad)
+            .raise()
+            .children(toasts.iter().map(line)),
+    )
+}
+
+fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
     let mut line = String::new();
     let mut spans = Vec::new();
     for (part, ink) in &toast.parts {
@@ -321,12 +343,15 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
             Ink::Quiet => spans.push(Span::new(start, line.len()).color(p.page.alpha(0.62))),
         }
     }
+    let words = rich(line, spans).font(sans(13.5, 400.0)).color(p.page);
+    let held = toast.undo.is_some();
     let mut body = row()
-        .key(if toast.undo.is_some() { "toast" } else { "toast-notice" })
+        .key(if held { "toast" } else { "toast-notice" })
         .label(toast.text())
-        .h(44.0)
-        .min_w(280.0)
-        .max_w(720.0)
+        .min_h(44.0)
+        .child(prose(words).grow(1.0).min_w(0.0).py(12.0))
+        .min_w(280.0f32.min(room))
+        .max_w(720.0f32.min(room))
         .pl(18.0)
         .pr(8.0)
         .gap(12.0)
@@ -334,15 +359,15 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
         .radius(12.0)
         .fill(p.ink)
         .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
-        .child(clipped(rich(line, spans).font(sans(13.5, 400.0)).color(p.page)));
-    if toast.undo.is_some() {
+        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55));
+    if held {
         let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
         body = body
             .child(
                 row()
                     .key("toast-undo")
                     .label("Undo")
+                    .modal_exempt(true)
                     .h(30.0)
                     .px(12.0)
                     .gap(8.0)

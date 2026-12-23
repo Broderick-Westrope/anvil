@@ -155,15 +155,28 @@ pub struct State {
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
     pub compactions_open: BTreeSet<String>,
-    /// The ⌘K palette, and whether the keys overlay is open.
+    /// The ⌘K palette, and whether the keys overlay and the Settings panel are open.
     pub palette: Pal,
     pub keys_open: bool,
+    pub settings_open: bool,
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
     pub alerts: Alerts,
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
+    /// The chosen text size, which prefs, toasts and the palette go by.
+    pub zoom: f32,
+    /// The zoom the view last laid out at (`sizing::effective_zoom`), which Rune doesn't hand
+    /// back: chrome that keeps its window size divides by it, and the view's width times it is
+    /// the window's.
+    view_zoom: std::cell::Cell<f32>,
+    /// The window's width in window points at the last layout; unbounded until the first.
+    window_width: std::cell::Cell<f32>,
+    pub column: crate::sizing::Column,
+    /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
+    /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
+    pub saves_sizes: bool,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -241,9 +254,15 @@ impl State {
             compactions_open: BTreeSet::new(),
             palette: Pal::default(),
             keys_open: false,
+            settings_open: false,
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
+            zoom: 1.0,
+            view_zoom: std::cell::Cell::new(1.0),
+            window_width: std::cell::Cell::new(f32::INFINITY),
+            column: crate::sizing::Column::Normal,
+            saves_sizes: false,
         }
     }
 
@@ -252,7 +271,26 @@ impl State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
         (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
+        (s.zoom, s.column) = crate::sizing::saved();
+        s.saves_sizes = true;
         s
+    }
+
+    /// The zoom the view last laid out at.
+    pub fn view_zoom(&self) -> f32 {
+        self.view_zoom.get()
+    }
+
+    /// The window's width in window points at the last layout.
+    pub fn window_width(&self) -> f32 {
+        self.window_width.get()
+    }
+
+    /// Records the zoom the view lays out at and the window's width, from the view, which can
+    /// only read `State`.
+    pub fn laid_out_at(&self, zoom: f32, window_width: f32) {
+        self.view_zoom.set(zoom);
+        self.window_width.set(window_width);
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
@@ -680,7 +718,15 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.open_keys();
             }),
+            ("settings", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.toggle_settings();
+            }),
             ("home", |s| scene(s, None)),
+            ("zoomed", |s| {
+                scene(s, None);
+                s.zoom = 1.5;
+            }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
             ("home-attachments", |s| {
@@ -748,7 +794,16 @@ pub fn hooks(app: App<State>) -> App<State> {
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
         .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
+            if s.size_key(ev, tx) {
+                return true;
+            }
             let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;
+            if only_cmd && ev.is_command(',') {
+                if !tx.key_repeat() {
+                    s.toggle_settings();
+                }
+                return true;
+            }
             let cmd_k = only_cmd && ev.is_command('k');
             if cmd_k && s.link_in_field(tx.focused()) {
                 return true;
@@ -2083,12 +2138,57 @@ mod tests {
         }
     }
 
-    /// The window sizes layouts must hold at: the default, and 960pt, stricter than the
-    /// default at 1.5x text zoom, since the queue column keeps its width.
-    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (960.0, 900.0)];
+    /// Runs `check` at each window size and chosen text size layouts must hold at, one test each so
+    /// the runner spreads them over its threads; 1100pt at 2x lays out at its effective zoom,
+    /// 1100/640.
+    macro_rules! at_each_size {
+        ($check:ident) => {
+            mod $check {
+                #[test]
+                fn at_1440x900_1x() {
+                    super::$check((1440.0, 900.0), 1.0)
+                }
+                #[test]
+                fn at_1440x900_1_5x() {
+                    super::$check((1440.0, 900.0), 1.5)
+                }
+                #[test]
+                fn at_1440x900_1_75x() {
+                    super::$check((1440.0, 900.0), 1.75)
+                }
+                #[test]
+                fn at_1440x900_2x() {
+                    super::$check((1440.0, 900.0), 2.0)
+                }
+                #[test]
+                fn at_1280x800_2x() {
+                    super::$check((1280.0, 800.0), 2.0)
+                }
+                #[test]
+                fn at_1512x982_2x() {
+                    super::$check((1512.0, 982.0), 2.0)
+                }
+                #[test]
+                fn at_960x900_1x() {
+                    super::$check((960.0, 900.0), 1.0)
+                }
+                #[test]
+                fn at_1100x800_2x() {
+                    super::$check((1100.0, 800.0), 2.0)
+                }
+            }
+        };
+    }
 
-    /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
-    /// Rune doesn't check: a vertical scroll viewport's children wider than it.
+    /// How far past its paragraph rune-kit's Markdown lets an inline code span run at some
+    /// widths despite `wrap_anywhere`: a few points, more with spaces in it. A long word that
+    /// didn't wrap, such as `fixture::LONG_TOKEN`, runs far further.
+    const INLINE_CODE_OVERSHOOT: f32 = 6.0;
+
+    /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, and the
+    /// inline code overshoot in the paragraphs of question 57 and handled answer 20 (no more than
+    /// `INLINE_CODE_OVERSHOOT`), plus what Rune doesn't check: a vertical scroll viewport's
+    /// children wider than it.
     fn unexpected_overflow(rt: &rune::Runtime<State>) -> Vec<String> {
         let elements = rt.elements();
         let by_path: BTreeMap<&str, &rune::ElementInfo> = elements.iter().map(|e| (e.path.as_str(), e)).collect();
@@ -2098,32 +2198,41 @@ mod tests {
             (viewport.scroll_axes == [false, true] && over > 1.0)
                 .then(|| format!("overflow: {} {over:.1}pt past its scroll viewport", e.path))
         });
+        let inline_code = |w: &rune::OverflowWarning| {
+            w.kind == rune::OverflowKind::UnbreakableWord
+                && w.overflow_pt < INLINE_CODE_OVERSHOOT
+                && (w.path.ends_with("focus-scroll-question-57/#0/focus-question/focus-message/focus-message-body/b0")
+                    || w.path
+                        .ends_with("focus-scroll-handled-20/#0/focus-handled/handled-answer/#!handled-answer%2Ftext/handled-answer-md/b0"))
+        };
         rt.overflow_warnings()
             .into_iter()
-            .filter(|w| !w.path.ends_with("chief-rail/#1/#0"))
+            .filter(|w| !w.path.ends_with("chief-rail/#1/#0") && !inline_code(w))
             .map(|w| w.message)
             .chain(past_viewports)
             .collect()
     }
 
-    #[test]
-    fn every_scene_lays_out_inside_its_parents() {
+    fn every_scene_lays_out_inside_its_parents(size: (f32, f32), zoom: f32) {
         let mut clipped = Vec::new();
-        for size in SIZES {
-            for (name, setup) in spec().scenes {
-                let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| setup(s));
-                rt.window_focus(true);
-                rt.frame(0.0);
-                rt.frame(5.0);
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
-            }
+        for (name, setup) in spec().scenes {
+            let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
+            rt.update(|s: &mut State, _: &mut Tx| {
+                setup(s);
+                s.zoom = zoom;
+            });
+            rt.window_focus(true);
+            rt.frame(0.0);
+            rt.frame(5.0);
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
 
-    #[test]
-    fn long_words_wrap_or_truncate_inside_their_boxes() {
+    at_each_size!(every_scene_lays_out_inside_its_parents);
+
+    fn long_words_wrap_or_truncate_inside_their_boxes(size: (f32, f32), zoom: f32) {
         type Scene = (&'static str, fn(&mut State));
         let extras: [Scene; 2] = [
             ("waiting-sheet", |s| kinds(s, Some(Target::Lead("lead-tidepool".into())))),
@@ -2135,19 +2244,23 @@ mod tests {
             }),
         ];
         let mut clipped = Vec::new();
-        for size in SIZES {
-            for &(name, setup) in spec().scenes.iter().chain(&extras) {
-                let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| fixture::stretched(|| setup(s)));
-                rt.window_focus(true);
-                rt.frame(0.0);
-                rt.frame(5.0);
-                if name != "empty" {
-                    assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
-                }
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+        for &(name, setup) in spec().scenes.iter().chain(&extras) {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+            rt.update(|s: &mut State, _: &mut Tx| {
+                fixture::stretched(|| setup(s));
+                s.zoom = zoom;
+            });
+            rt.window_focus(true);
+            rt.frame(0.0);
+            rt.frame(5.0);
+            if name != "empty" {
+                assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
             }
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
     }
+
+    at_each_size!(long_words_wrap_or_truncate_inside_their_boxes);
 }

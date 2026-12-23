@@ -331,6 +331,9 @@ impl State {
             }
             return true;
         }
+        if self.settings_open {
+            return self.settings_key(ev, tx);
+        }
         if self.keys_open {
             if ev.key == Key::Escape || ev.key == Key::Text("?".into()) {
                 self.keys_open = false;
@@ -448,6 +451,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
         "Chief and app",
         &[("c", "discuss this item with the chief"), ("\\", "show or hide the chief"), ("⌘K", "search and commands"), ("?", "this list")],
     ),
+    ("View", &[("⌘= ⌘-", "increase or decrease text size"), ("⌘0", "reset text size"), ("⌘,", "settings")]),
 ];
 
 impl State {
@@ -515,7 +519,12 @@ mod tests {
         assert_eq!(printable, handled_keys());
         let named: BTreeSet<&str> = listed.iter().copied().filter(|k| k.chars().count() > 1).collect();
         let writing = ["Enter", "Tab", "⇧Tab", "⌘B", "⌘I", "⌘E"];
-        assert_eq!(named, BTreeSet::from_iter(["esc", "⌘↵", "⌘K"].into_iter().chain(writing)), "each tested below or in compose");
+        let view = ["⌘=", "⌘-", "⌘0", "⌘,"];
+        assert_eq!(
+            named,
+            BTreeSet::from_iter(["esc", "⌘↵", "⌘K"].into_iter().chain(writing).chain(view)),
+            "each tested below or in compose"
+        );
 
         let mut s = State::fixture();
         s.select(Some(Target::Question(41)));
@@ -533,6 +542,12 @@ mod tests {
         rt.key(KeyEvent { key: Key::Command('k'), mods: Mods { cmd: true, ..Mods::default() } });
         rt.frame(1.0 / 60.0);
         assert!(rt.state.palette.open, "⌘K opens the palette");
+        let cmd = Mods { cmd: true, ..Mods::default() };
+        for (key, want) in [('=', 1.1), ('-', 1.0), ('=', 1.1), ('0', 1.0)] {
+            rt.key(KeyEvent { key: Key::Command(key), mods: cmd });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.zoom, want, "⌘{key}");
+        }
     }
 
     #[test]

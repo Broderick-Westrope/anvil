@@ -8,6 +8,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use crate::app::{Dock, Mode, State};
 use crate::leads::STEERABLE;
 use crate::model::{self, ChangeLook, GroupKind, Kind, Target};
+use crate::sizing::Column;
 
 /// The most leads and commands a plain query lists.
 const LEADS: usize = 8;
@@ -37,10 +38,16 @@ pub enum Command {
     Cost,
     Undo,
     Keys,
+    Settings,
+    IncreaseTextSize,
+    DecreaseTextSize,
+    ResetTextSize,
+    FullColumn,
+    NormalColumn,
 }
 
 impl Command {
-    pub const ALL: [Command; 9] = [
+    pub const ALL: [Command; 15] = [
         Command::NextNeeding,
         Command::OpenPr,
         Command::Revu,
@@ -50,6 +57,12 @@ impl Command {
         Command::Cost,
         Command::Undo,
         Command::Keys,
+        Command::Settings,
+        Command::IncreaseTextSize,
+        Command::DecreaseTextSize,
+        Command::ResetTextSize,
+        Command::FullColumn,
+        Command::NormalColumn,
     ];
 
     pub fn title(self) -> &'static str {
@@ -63,6 +76,12 @@ impl Command {
             Command::Cost => "Open cost today",
             Command::Undo => "Undo the last send",
             Command::Keys => "Show keys",
+            Command::Settings => "Settings",
+            Command::IncreaseTextSize => "Increase text size",
+            Command::DecreaseTextSize => "Decrease text size",
+            Command::ResetTextSize => "Reset text size",
+            Command::FullColumn => "Full-width column",
+            Command::NormalColumn => "Normal column",
         }
     }
 
@@ -77,6 +96,11 @@ impl Command {
             Command::Cost => "",
             Command::Undo => "z",
             Command::Keys => "?",
+            Command::Settings => "⌘,",
+            Command::IncreaseTextSize => "⌘=",
+            Command::DecreaseTextSize => "⌘-",
+            Command::ResetTextSize => "⌘0",
+            Command::FullColumn | Command::NormalColumn => "",
         }
     }
 }
@@ -206,7 +230,12 @@ impl State {
                 Command::Revu => change.is_some_and(|c| !c.worktree.is_empty()),
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
-                Command::Home | Command::NextNeeding | Command::Keys => true,
+                Command::Home | Command::NextNeeding | Command::Keys | Command::Settings => true,
+                Command::IncreaseTextSize => self.zoom < crate::sizing::ZOOM_MAX,
+                Command::DecreaseTextSize => self.zoom > crate::sizing::ZOOM_MIN,
+                Command::ResetTextSize => self.zoom != 1.0,
+                Command::FullColumn => self.column == Column::Normal,
+                Command::NormalColumn => self.column == Column::Full,
             })
             .collect()
     }
@@ -234,7 +263,7 @@ impl State {
         let q = query.trim_start();
         if let Some(rest) = q.strip_prefix('>') {
             let rest = rest.trim();
-            return self.commands().into_iter().filter(|c| fuzzy(c.title(), rest)).map(command_entry).collect();
+            return self.matching_commands(rest).into_iter().map(command_entry).collect();
         }
         if let Some(rest) = q.strip_prefix('@') {
             return self.at_entries(rest);
@@ -251,8 +280,16 @@ impl State {
             hint: String::new(),
             pick: Pick::Jump(row.item.target),
         });
-        let commands = self.commands().into_iter().filter(|c| !s.is_empty() && fuzzy(c.title(), s)).take(COMMANDS).map(command_entry);
-        leads.chain(commands).collect()
+        let commands = if s.is_empty() { Vec::new() } else { self.matching_commands(s) };
+        leads.chain(commands.into_iter().take(COMMANDS).map(command_entry)).collect()
+    }
+
+    /// The commands that do something now and match `query`, those whose title holds it first.
+    fn matching_commands(&self, query: &str) -> Vec<Command> {
+        let mut commands: Vec<Command> = self.commands().into_iter().filter(|c| fuzzy(c.title(), query)).collect();
+        let q = query.to_lowercase();
+        commands.sort_by_key(|c| !c.title().to_lowercase().contains(&q));
+        commands
     }
 
     /// `@handle`: the leads whose handle holds it, each completing to `@handle `; `@handle text`
@@ -318,22 +355,28 @@ impl State {
             return;
         }
         self.close_overlays();
+        self.blur_fields();
+        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
+        self.palette.query.focused = true;
+    }
+
+    /// Takes focus from the dock's fields and the composer, as an overlay opens over them.
+    pub(crate) fn blur_fields(&mut self) {
         self.dock.answer.focused = false;
         self.dock.followup.focused = false;
         self.dock.steer.focused = false;
         self.composer.focused = false;
-        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
-        self.palette.query.focused = true;
     }
 
     pub fn close_palette(&mut self) {
         self.palette = Pal::default();
     }
 
-    /// Closes the palette, the keys overlay and the cost popover.
+    /// Closes the palette, the keys overlay, the Settings panel and the cost popover.
     pub fn close_overlays(&mut self) {
         self.close_palette();
         self.keys_open = false;
+        self.settings_open = false;
         self.cost_open = false;
     }
 
@@ -423,6 +466,12 @@ impl State {
             }
             Command::Undo => self.undo(tx),
             Command::Keys => self.open_keys(),
+            Command::Settings => self.toggle_settings(),
+            Command::IncreaseTextSize => self.step_zoom(1),
+            Command::DecreaseTextSize => self.step_zoom(-1),
+            Command::ResetTextSize => self.reset_zoom(),
+            Command::FullColumn => self.set_column(Column::Full),
+            Command::NormalColumn => self.set_column(Column::Normal),
         }
     }
 
@@ -507,8 +556,44 @@ mod tests {
         assert!(retry.iter().all(|p| matches!(p, Pick::Jump(_))), "no command matches");
         assert!(!picks(&s, "chief").contains(&Pick::Run(Command::ToggleChief)), "home is the chief: nothing to show or hide");
         let next = s.palette_entries("next");
-        let last = next.last().unwrap();
-        assert_eq!((last.title.as_str(), last.hint.as_str()), ("Next that needs you", "n"));
+        let first = next.iter().find(|e| matches!(e.pick, Pick::Run(_))).unwrap();
+        assert_eq!((first.title.as_str(), first.hint.as_str()), ("Next that needs you", "n"), "a title holding the query first");
+    }
+
+    #[test]
+    fn the_palette_sizes_the_text_and_the_column() {
+        let mut rt = runtime(None);
+        let text: Vec<(String, String)> = rt.state.palette_entries("text size").into_iter().map(|e| (e.title, e.hint)).collect();
+        let want = [("Increase text size", "⌘="), ("Decrease text size", "⌘-")];
+        assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Reset text size at 100%");
+        let titles = |s: &State| -> Vec<String> { s.palette_entries("text size").into_iter().map(|e| e.title).collect() };
+        rt.state.zoom = crate::sizing::ZOOM_MAX;
+        assert_eq!(titles(&rt.state), ["Decrease text size", "Reset text size"], "no Increase text size at the largest");
+        rt.state.zoom = crate::sizing::ZOOM_MIN;
+        assert_eq!(titles(&rt.state), ["Increase text size", "Reset text size"], "no Decrease text size at the smallest");
+        rt.state.zoom = 1.0;
+        let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
+            rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
+        };
+        assert_eq!(column(&rt), [("Full-width column".to_string(), String::new())], "one command, for the state it leads to");
+        open(&mut rt);
+        typed(&mut rt, ">increase");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.zoom, 1.1);
+        let mut tx = Tx::default();
+        rt.state.run_command(Command::IncreaseTextSize, &mut tx);
+        rt.state.run_command(Command::DecreaseTextSize, &mut tx);
+        rt.state.run_command(Command::DecreaseTextSize, &mut tx);
+        assert_eq!(rt.state.zoom, 1.0);
+        rt.state.run_command(Command::IncreaseTextSize, &mut tx);
+        rt.state.run_command(Command::ResetTextSize, &mut tx);
+        assert_eq!(rt.state.zoom, 1.0);
+        rt.state.run_command(Command::FullColumn, &mut tx);
+        assert_eq!(rt.state.column, crate::sizing::Column::Full);
+        assert_eq!(column(&rt), [("Normal column".to_string(), String::new())]);
+        rt.state.run_command(Command::NormalColumn, &mut tx);
+        assert_eq!(rt.state.column, crate::sizing::Column::Normal);
     }
 
     #[test]

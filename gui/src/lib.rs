@@ -30,6 +30,8 @@ pub mod readable;
 pub mod reading;
 pub mod refs;
 pub mod review;
+pub mod settings;
+pub mod sizing;
 pub mod theme;
 pub mod today;
 pub mod transcript;

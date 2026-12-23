@@ -289,7 +289,7 @@ impl State {
 
     /// Something covers the sheet, so nothing on it counts as seen.
     pub fn overlay_open(&self) -> bool {
-        self.cost_open || self.palette.open || self.keys_open
+        self.cost_open || self.palette.open || self.keys_open || self.settings_open
     }
 
     /// The selected row's sheet doesn't skip its dot unless Brodie is looking at it.
@@ -908,16 +908,19 @@ mod headless {
         step(&mut rt, 1.0);
         assert_eq!(marks(&rt).last().map(String::as_str), Some("lead-prune"));
 
-        let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
-        rt.state.cost_open = true;
-        step(&mut rt, 3.0);
-        assert!(marks(&rt).is_empty(), "nothing counts while an overlay covers the sheet");
-        rt.state.cost_open = false;
-        rt.frame(1.0 / 60.0);
-        step(&mut rt, 0.9);
-        assert!(marks(&rt).is_empty(), "the second starts again once it closes");
-        step(&mut rt, 0.2);
-        assert_eq!(marks(&rt), ["lead-lint"]);
+        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.cost_open, |s| &mut s.settings_open];
+        for overlay in overlays {
+            let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
+            *overlay(&mut rt.state) = true;
+            step(&mut rt, 3.0);
+            assert!(marks(&rt).is_empty(), "nothing counts while an overlay covers the sheet");
+            *overlay(&mut rt.state) = false;
+            rt.frame(1.0 / 60.0);
+            step(&mut rt, 0.9);
+            assert!(marks(&rt).is_empty(), "the second starts again once it closes");
+            step(&mut rt, 0.2);
+            assert_eq!(marks(&rt), ["lead-lint"]);
+        }
     }
 
     #[test]

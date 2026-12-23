@@ -11,6 +11,7 @@ mod home;
 mod lead;
 mod palette;
 mod review;
+mod settings;
 mod sheet;
 mod today;
 
@@ -22,9 +23,15 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let window_width = cx.window_width() * s.view_zoom();
+    let zoom = crate::sizing::effective_zoom(s.zoom, window_width);
+    s.laid_out_at(zoom, window_width);
+    cx.zoom(zoom);
+    cx.titlebar_height(theme::TOP_BAR * zoom);
     let p = theme::palette();
     let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;
+    let queue = theme::queue_width(width, zoom);
     let window = row()
         .w_full()
         .h_full()
@@ -34,22 +41,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_drop_files(|s: &mut State, files, tx| s.drop_files(files, tx))
         .on_drop_hover(|s: &mut State, over, _| s.drop_over = over)
         .child(
-            col()
-                .key("queue")
-                .w(theme::queue_width(width))
-                .h_full()
-                .child(top_bar(s, inset, theme::queue_width(width), &p))
-                .child(queue_list(s, &p))
-                .children(hosts_footer(s, &p)),
+            col().key("queue").w(queue).h_full().child(top_bar(s, inset, queue, &p)).child(queue_list(s, &p)).children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
-        .children(s.selected.is_some().then(|| chief::rail(&p)));
+        .children(s.selected.is_some().then(|| chief::rail(s, &p)));
     window
         .children(chief::overlay(s, theme::chief_width(width), &p))
         .children(chief::quote_button(s, cx, width, &p))
-        .children(cost::popover(s, &p).into_iter().flatten())
+        .children(cost::popover(s, height, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
+        .children(settings::panel(s, width, height, &p).into_iter().flatten())
+        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { theme::PANE_INSET }, &p))
+}
+
+pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
+    match s.column {
+        crate::sizing::Column::Normal => column.max_w(normal_width(measure, pad)),
+        crate::sizing::Column::Full => column,
+    }
+}
+
+fn normal_width(measure: f32, pad: f32) -> f32 {
+    measure + 2.0 * pad
 }
 
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
@@ -85,12 +99,18 @@ const BAR_HINT: f32 = 33.0;
 /// first, so the bar never runs past the queue column where the traffic lights take the most
 /// room.
 fn bar_fit(room: f32, amount: Option<&str>, unread: usize) -> (bool, bool) {
-    let count = if unread > 0 { unread.to_string().len() + 1 } else { 0 };
-    let cost = amount.map_or(0, |amount| amount.len() + 1);
-    let base = BAR_FIXED + BAR_CHAR * (cost + count) as f32;
+    let base = bar_base(amount, unread);
     let word = amount.is_some() && room >= base + BAR_WORD;
     let hint = room >= base + if amount.is_some() { BAR_WORD } else { 0.0 } + BAR_HINT;
     (hint, word)
+}
+
+/// The top bar's width right of the wordmark's start with search's `⌘K` and cost's "today"
+/// dropped.
+fn bar_base(amount: Option<&str>, unread: usize) -> f32 {
+    let count = if unread > 0 { unread.to_string().len() + 1 } else { 0 };
+    let cost = amount.map_or(0, |amount| amount.len() + 1);
+    BAR_FIXED + BAR_CHAR * (cost + count) as f32
 }
 
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
@@ -434,17 +454,31 @@ fn hosts_footer(s: &State, p: &Palette) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use super::bar_fit;
+    use super::{bar_base, bar_fit};
     use crate::theme;
 
-    /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app.
-    fn beside_traffic_lights(window: f32) -> f32 {
-        theme::queue_width(window) - (76.0 + 12.0)
+    /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app
+    /// in a `window` points wide at `zoom`, where Rune gives the view the traffic lights' 76
+    /// window points over the zoom.
+    fn beside_traffic_lights(window: f32, zoom: f32) -> f32 {
+        theme::queue_width(window / zoom, zoom) - (76.0 / zoom + 12.0)
+    }
+
+    #[test]
+    fn at_every_text_size_the_top_bar_fits_beside_the_traffic_lights() {
+        for zoom in crate::sizing::ZOOMS {
+            for window in [1100.0, 1200.0, 1280.0, 1440.0, 1512.0, 1800.0, 2560.0] {
+                let room = beside_traffic_lights(window, crate::sizing::effective_zoom(zoom, window));
+                let base = bar_base(Some("14.12"), 2);
+                assert!(room >= base, "{room} view points beside the traffic lights in a {window}pt window at {zoom}x, want {base}");
+            }
+        }
     }
 
     #[test]
     fn the_top_bar_drops_the_hint_then_the_word_as_its_room_runs_out() {
-        let (wide, usual, narrow) = (beside_traffic_lights(2300.0), beside_traffic_lights(1600.0), beside_traffic_lights(1280.0));
+        let (wide, usual, narrow) =
+            (beside_traffic_lights(2300.0, 1.0), beside_traffic_lights(1600.0, 1.0), beside_traffic_lights(1280.0, 1.0));
         assert_eq!(bar_fit(wide, Some("14.12"), 0), (true, true), "home in a wide window shows both, as measured");
         assert_eq!(bar_fit(wide, Some("14.12"), 1), (false, true), "an unread count drops the hint first");
         assert_eq!(bar_fit(wide, Some("499.99"), 12), (false, true));
@@ -453,6 +487,6 @@ mod tests {
         assert_eq!(bar_fit(usual, Some("123.45"), 12), (false, false));
         assert_eq!(bar_fit(narrow, Some("0.00"), 0), (false, false));
         assert_eq!(bar_fit(narrow, None, 0), (true, false), "with no cost yet the hint has room");
-        assert_eq!(bar_fit(theme::queue_width(1280.0) - 20.0, Some("499.99"), 120), (false, true), "without traffic lights it fits");
+        assert_eq!(bar_fit(theme::queue_width(1280.0, 1.0) - 20.0, Some("499.99"), 120), (false, true), "without traffic lights it fits");
     }
 }
