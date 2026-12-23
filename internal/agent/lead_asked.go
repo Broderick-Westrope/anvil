@@ -175,18 +175,16 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	r.heard = true
 }
 
-// carried records the sources of a notice that carried results the run's
-// branch missed, ok when it had them. Their reports don't say which child
-// sent them.
-func (r *askedRun) carried(sources message.NoticeSourcesContent, ok bool) {
+// carried records a notice that carried results the run's branch missed.
+// It doesn't say which child sent each report, or whether it woke the
+// run, so the run may be acting on any of them.
+func (r *askedRun) carried() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !ok || slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.Kind == message.NoticeSourceResult }) {
-		r.unsure = true
-	}
+	r.unsure = true
 }
 
 // forLead returns what a lead the run starts now was asked: the prompt or

@@ -404,22 +404,14 @@ func TestAskedRunRules(t *testing.T) {
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 			r.delivered(nil, true)
 		}},
-		"a prompt then a carried report": {run: func(r *askedRun) {
+		"a prompt then a carried notice, even a job's alone": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
+			r.carried()
 		}},
-		"a prompt then a carried notice with no sources": {run: func(r *askedRun) {
-			r.beginPrompt("go", nil, "m1", at)
-			r.carried(message.NoticeSourcesContent{}, false)
-		}},
-		"a prompt then a carried job": {run: func(r *askedRun) {
-			r.beginPrompt("go", nil, "m1", at)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}}}, true)
-		}, prompted: true},
 		"a wake by one lead's report, then a carried report": {run: func(r *askedRun) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}, {ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
+			r.carried()
 		}},
 		"a prompt then a notice with no source": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
@@ -453,7 +445,7 @@ func TestAskedRunRules(t *testing.T) {
 	none.beginPrompt("go", nil, "m1", at)
 	none.beginWake()
 	none.delivered([]jobevents.ChildResult{report("lead-a")}, false)
-	none.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
+	none.carried()
 	asked, from := none.forLead()
 	require.Nil(t, asked, "a nil run asks nothing")
 	require.Empty(t, from)
