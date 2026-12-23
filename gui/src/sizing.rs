@@ -573,10 +573,12 @@ mod tests {
                 assert!(r[0] >= pane[0] - 0.5 && r[0] + r[2] <= pane[0] + pane[2] + 0.5, "{key} {r:?} leaves {pane:?} at {window}pt");
             }
             let elements = rt.elements();
-            let texts: Vec<_> = elements.iter().filter(|e| e.path.contains("/toast-notice/") && e.text_size.is_some()).collect();
-            assert!(!texts.is_empty(), "the notice has its text");
-            for e in texts {
-                assert!(!e.text_cut, "the notice's {:?} is cut at {window}pt", e.text);
+            for card in ["toast", "toast-notice"] {
+                let texts: Vec<_> = elements.iter().filter(|e| e.path.contains(&format!("/{card}/")) && e.text_size.is_some()).collect();
+                assert!(!texts.is_empty(), "the {card} has its text");
+                for e in texts {
+                    assert!(!e.text_cut, "the {card}'s {:?} is cut at {window}pt", e.text);
+                }
             }
         }
     }

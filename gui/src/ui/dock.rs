@@ -345,9 +345,11 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
     }
     let words = rich(line, spans).font(sans(13.5, 400.0)).color(p.page);
     let held = toast.undo.is_some();
-    let mut body = row().key(if held { "toast" } else { "toast-notice" }).label(toast.text());
-    body = if held { body.h(44.0).child(clipped(words)) } else { body.min_h(44.0).py(12.0).child(prose(words).grow(1.0).min_w(0.0)) };
-    body = body
+    let mut body = row()
+        .key(if held { "toast" } else { "toast-notice" })
+        .label(toast.text())
+        .min_h(44.0)
+        .child(prose(words).grow(1.0).min_w(0.0).py(12.0))
         .min_w(280.0f32.min(room))
         .max_w(720.0f32.min(room))
         .pl(18.0)
