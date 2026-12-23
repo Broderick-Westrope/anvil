@@ -75,8 +75,12 @@ fn cost_row(name: &str, label: &str, cost: f64, look: (bool, bool), p: &Palette)
         .child(text(usd(cost)).font(sans(13.0, 400.0)).color(p.ink).min_w(48.0))
 }
 
-/// The popover under the button, over a scrim that closes it on a click outside.
-pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
+/// The popover's top, just under the button.
+const TOP: f32 = 44.0;
+
+/// The popover under the button, over a scrim that closes it on a click outside, no taller than
+/// the window's `height` leaves it: its list scrolls instead.
+pub fn popover(s: &State, height: f32, p: &Palette) -> Option<[El; 2]> {
     if !s.cost_open {
         return None;
     }
@@ -106,7 +110,8 @@ pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
         .role("dialog")
         .label("Cost today")
         .w(340.0)
-        .absolute(8.0, 44.0)
+        .max_h(height - TOP - super::palette::MODAL_FOOT)
+        .absolute(8.0, TOP)
         .pt(16.0)
         .px(8.0)
         .pb(8.0)
@@ -116,7 +121,7 @@ pub fn popover(s: &State, p: &Palette) -> Option<[El; 2]> {
         .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
         .on_press(|_: &mut State| {})
         .child(head)
-        .child(col().w_full().max_h(320.0).scroll(ScrollSpec::default()).child(rows))
+        .child(col().key("cost-list").w_full().max_h(320.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(rows))
         .child(el().h(1.0).mx(4.0).mt(8.0).fill(p.line))
         .child(total);
     let scrim = el().key("cost-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(|s: &mut State| s.cost_open = false);

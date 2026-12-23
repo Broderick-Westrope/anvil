@@ -30,8 +30,8 @@ pub fn search(hint: bool, p: &Palette) -> El {
     button.child(text("⌘K").key("search/keys").font(sans(11.5, 500.0).lh(18.0)).color(p.ink3).group_color(p.ink2).px(4.0))
 }
 
-/// The window's room below a modal card, so a card that would run past it scrolls instead.
-const MODAL_FOOT: f32 = 24.0;
+/// The window's room below a modal card or popover, so one that would run past it scrolls instead.
+pub(super) const MODAL_FOOT: f32 = 24.0;
 
 /// The mock's `.modal`: a card on the page colour with its light edge and deep shadow, its top at
 /// 12% of the window's `height` and no taller than the window leaves it.

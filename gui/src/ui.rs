@@ -46,7 +46,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     window
         .children(chief::overlay(s, theme::chief_width(width), &p))
         .children(chief::quote_button(s, cx, width, &p))
-        .children(cost::popover(s, &p).into_iter().flatten())
+        .children(cost::popover(s, height, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
         .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { 8.0 }, &p))

@@ -624,6 +624,30 @@ mod tests {
     }
 
     #[test]
+    fn at_twice_the_text_size_a_long_cost_popover_stops_at_the_windows_foot_and_scrolls() {
+        use crate::api::{ChiefUsage, LeadUsage, UsageSummary};
+        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "cost").expect("a cost scene");
+        let mut rt = hooks(App::new(spec())).headless_runtime((1280.0, 800.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            setup(s);
+            let leads = (0..30)
+                .map(|i| LeadUsage { session_id: format!("lead-{i}"), cost: 1.0, handle: format!("lead-{i}"), label: "A lead".into() })
+                .collect();
+            let chief = ChiefUsage { chief_session_id: "chief-topics".into(), cost: 30.0, own_cost: 0.0, leads };
+            s.model.apply(crate::model::Update::Usage(UsageSummary { from: 0, to: 0, chiefs: vec![chief] }));
+            s.zoom = 2.0;
+        });
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let (card, list) = (rect_of(&rt, "cost-popover"), rect_of(&rt, "cost-list"));
+        let foot = 800.0 / rt.zoom();
+        assert!(card[1] + card[3] <= foot + 0.5, "the popover {card:?} runs past the window's foot at {foot}");
+        assert!(list[1] + list[3] <= card[1] + card[3] + 0.5, "the list {list:?} runs past its card {card:?}");
+        assert!(list[3] > 40.0, "the list keeps some rows: {list:?}");
+    }
+
+    #[test]
     fn the_titlebar_band_zooms_with_the_top_bar_so_the_traffic_lights_stay_centred() {
         for zoom in [0.8, 1.0, 1.5, 2.0] {
             let rt = sheet_at((1440.0, 900.0), zoom, false);
