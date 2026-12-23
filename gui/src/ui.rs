@@ -22,12 +22,14 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    cx.zoom(s.zoom);
-    cx.titlebar_height(theme::TOP_BAR * s.zoom);
+    let zoom = crate::sizing::effective_zoom(s.zoom, cx.window_width() * s.view_zoom.get());
+    s.view_zoom.set(zoom);
+    cx.zoom(zoom);
+    cx.titlebar_height(theme::TOP_BAR * zoom);
     let p = theme::palette();
     let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;
-    let queue = theme::queue_width(width, s.zoom);
+    let queue = theme::queue_width(width, zoom);
     let window = row()
         .w_full()
         .h_full()
@@ -47,7 +49,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
-        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / s.zoom } else { 8.0 }, &p))
+        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { 8.0 }, &p))
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
@@ -59,7 +61,7 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
 
 pub(crate) fn widest_normal_pane(s: &State) -> f32 {
     match s.selected {
-        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.zoom)),
+        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom.get())),
         None => normal_width(theme::HOME_MEASURE, chief::gutter(s)),
     }
 }
@@ -468,8 +470,8 @@ mod tests {
     #[test]
     fn at_every_text_size_the_top_bar_fits_beside_the_traffic_lights() {
         for zoom in crate::sizing::ZOOMS {
-            for window in [1280.0, 1440.0, 1512.0, 1800.0, 2560.0] {
-                let room = beside_traffic_lights(window, zoom);
+            for window in [1100.0, 1200.0, 1280.0, 1440.0, 1512.0, 1800.0, 2560.0] {
+                let room = beside_traffic_lights(window, crate::sizing::effective_zoom(zoom, window));
                 let base = bar_base(Some("14.12"), 2);
                 assert!(room >= base, "{room} view points beside the traffic lights in a {window}pt window at {zoom}x, want {base}");
             }

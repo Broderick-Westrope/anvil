@@ -9,6 +9,19 @@ pub const ZOOMS: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 pub const ZOOM_MIN: f32 = ZOOMS[0];
 pub const ZOOM_MAX: f32 = ZOOMS[ZOOMS.len() - 1];
 
+/// The narrowest view the window lays out in, in view points: the narrowest the overflow tests
+/// hold at (1280 window points at 2x). A narrower window zooms less than the chosen size.
+pub const VIEW_MIN: f32 = 640.0;
+
+/// The zoom the window lays out at: the `chosen` one, less where a `window_width` window would
+/// leave the view narrower than `VIEW_MIN`, though never below 1 for that. The ratio is floored
+/// to 1/1024ths, so the window width `ui::view` works back from the last zoom gives that zoom
+/// again rather than one a rounding error off, which Rune would lay the window out again for.
+pub fn effective_zoom(chosen: f32, window_width: f32) -> f32 {
+    let fits = ((window_width / VIEW_MIN) * 1024.0 + 1e-3).floor() / 1024.0;
+    chosen.min(fits.max(1.0))
+}
+
 /// The reading columns' width (a sheet and its dock, home's conversation and composer).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Column {
@@ -423,6 +436,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_too_narrow_for_the_chosen_size_zooms_only_down_to_a_640_point_view() {
+        for (window, chosen, want) in [
+            (1100.0, 2.0, 1100.0 / 640.0),
+            (1100.0, 1.5, 1.5),
+            (1280.0, 2.0, 2.0),
+            (1440.0, 2.0, 2.0),
+            (600.0, 1.5, 1.0),
+            (600.0, 0.8, 0.8),
+        ] {
+            let rt = sheet_at((window, 800.0), chosen, false);
+            assert_eq!(rt.zoom(), want, "a {window}pt window at {chosen}x");
+            assert_eq!(rt.state.zoom, chosen, "the chosen size stays");
+        }
+    }
+
+    #[test]
     fn the_queue_rail_and_gutters_keep_their_window_size_under_zoom() {
         let close = |a: f32, b: f32| (a - b).abs() < 0.5;
         for zoom in [1.0, 1.1, 1.25] {
@@ -506,7 +535,7 @@ mod tests {
                 rt.frame(5.0);
                 let elements = rt.elements();
                 let Some(dock) = elements.iter().find(|e| e.key.as_deref() == Some("dock")).map(|e| e.rect) else { continue };
-                let gutter = theme::sheet_gutter(zoom);
+                let gutter = theme::sheet_gutter(super::effective_zoom(zoom, window));
                 let (left, right) = (dock[0] + gutter - 0.5, dock[0] + dock[2] - gutter + 0.5);
                 for e in &elements {
                     let key = e.key.as_deref().unwrap_or_default();

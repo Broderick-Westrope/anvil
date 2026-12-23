@@ -161,7 +161,12 @@ pub struct State {
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
+    /// The chosen text size, which prefs, toasts and the palette go by.
     pub zoom: f32,
+    /// The zoom the view last laid out at (`sizing::effective_zoom`), which Rune doesn't hand
+    /// back: chrome that keeps its window size divides by it, and the view's width times it is
+    /// the window's.
+    pub view_zoom: std::cell::Cell<f32>,
     pub column: crate::sizing::Column,
     /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
     /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
@@ -246,6 +251,7 @@ impl State {
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
             zoom: 1.0,
+            view_zoom: std::cell::Cell::new(1.0),
             column: crate::sizing::Column::Normal,
             saves_sizes: false,
         }
@@ -1908,7 +1914,9 @@ mod tests {
         }
     }
 
-    const SIZES: [((f32, f32), f32); 7] = [
+    /// The window sizes and chosen text sizes layouts must hold at; 1100pt at 2x lays out at its
+    /// effective zoom, 1100/640.
+    const SIZES: [((f32, f32), f32); 8] = [
         ((1440.0, 900.0), 1.0),
         ((1440.0, 900.0), 1.5),
         ((1440.0, 900.0), 1.75),
@@ -1916,6 +1924,7 @@ mod tests {
         ((1280.0, 800.0), 2.0),
         ((1512.0, 982.0), 2.0),
         ((960.0, 900.0), 1.0),
+        ((1100.0, 800.0), 2.0),
     ];
 
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, and the
@@ -1958,7 +1967,7 @@ mod tests {
                 rt.window_focus(true);
                 rt.frame(0.0);
                 rt.frame(5.0);
-                assert_eq!(rt.zoom(), zoom);
+                assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
                 clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
             }
         }
@@ -1991,7 +2000,7 @@ mod tests {
                 if name != "empty" {
                     assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
                 }
-                assert_eq!(rt.zoom(), zoom);
+                assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
                 clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
             }
         }
