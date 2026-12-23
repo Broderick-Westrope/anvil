@@ -110,7 +110,8 @@ func (r *askedRun) beginWake() {
 // delivered records the notices one delivery brought the run, and
 // whether it carried job events. A call's notice counts as a report unless
 // it's aside, a closed or waiting lead's: the chief may redo a cancelled or
-// interrupted call's work.
+// interrupted call's work. A waking update, a watch's or a lead's job
+// notice, comes from no lead the run can name.
 func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if r == nil {
 		return
@@ -130,6 +131,8 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 			}
 		case res.Kind == jobevents.ResultQuestion:
 			r.questioned = true
+		case res.Kind == jobevents.ResultUpdate && res.Wake != jobevents.WakeNever:
+			r.unnamedReport = true
 		}
 	}
 	if r.wake && !r.heard {

@@ -283,7 +283,8 @@ func TestAskedRunRules(t *testing.T) {
 		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever}
 	}
 	question := jobevents.ChildResult{Kind: jobevents.ResultQuestion, Source: "lead-a"}
-	update := jobevents.ChildResult{Kind: jobevents.ResultUpdate, Source: "lead-b"}
+	update := jobevents.ChildResult{Kind: jobevents.ResultUpdate, Source: "lead-b", Wake: jobevents.WakeNever}
+	watch := jobevents.ChildResult{Kind: jobevents.ResultUpdate, Source: "tally-ci", Wake: jobevents.WakeFree}
 	at := time.UnixMilli(5000)
 	tests := map[string]struct {
 		run      func(r *askedRun)
@@ -295,6 +296,14 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginPrompt("go", nil, "m1", at)
 			r.delivered([]jobevents.ChildResult{update}, false)
 		}, prompted: true},
+		"a prompt then a waking watch update": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{watch}, false)
+		}},
+		"a wake by a watch and one report": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{watch, report("lead-a")}, false)
+		}},
 		"a prompt then a report": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
