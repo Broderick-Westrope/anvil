@@ -96,6 +96,12 @@ impl State {
         true
     }
 
+    /// Forgets the briefs of leads neither the model nor home holds any more.
+    pub fn prune_briefs(&mut self) {
+        let (model, home) = (&self.model, &self.home);
+        self.briefs.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
+    }
+
     fn unfollow(&mut self) {
         if let Some(follow) = self.follower.take() {
             self.sessions.close(follow);

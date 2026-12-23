@@ -352,6 +352,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.meet_asks();
     s.notify_new();
     s.prune_reviews();
+    s.prune_briefs();
     if s.data_dir.is_some() {
         let now = now_ms();
         changed |= now / 60_000 != s.now / 60_000;
@@ -1934,6 +1935,19 @@ mod tests {
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
         assert_eq!(briefs(&rt).len(), 1, "a permission's card draws no asked, so reads no brief");
+    }
+
+    #[test]
+    fn briefs_of_leads_that_left_are_forgotten() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            for lead in ["lead-muninn", "lead-gone"] {
+                s.briefs.insert(lead.into(), crate::focus::Brief::Found("Fix it".into()));
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        let kept: Vec<&str> = rt.state.briefs.keys().map(String::as_str).collect();
+        assert_eq!(kept, ["lead-alerts", "lead-muninn", "lead-sse"], "an open or closed lead's stays");
     }
 
     #[test]
