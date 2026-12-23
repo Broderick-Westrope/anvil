@@ -924,6 +924,11 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 		"a discussed ask":             {prompt: "About @chief (ask q61): Point ferry at v0.1.1?\n\nYes", want: "Yes"},
 		"a discussed item alone":      {prompt: "About @ferry-sync (report): ship it", want: ""},
 		"a snippet with brackets":     {prompt: "About @tally-lint (done): Fix (the) bug\n\nmine", want: "mine"},
+		"a comparison, not a quote":   {prompt: ">=1.22 is required, bump go.mod\nthen tidy", want: ">=1.22 is required, bump go.mod\nthen tidy"},
+		"a quote under spaces":        {prompt: "   \n> Fixed.\n\nmine", want: "mine"},
+		"spaces between heading and quote": {
+			prompt: "About @tally-lint (report):\n \t\n> Fixed.\n  \nmine", want: "mine",
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

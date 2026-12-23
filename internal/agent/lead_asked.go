@@ -72,20 +72,41 @@ var quoteHeading = regexp.MustCompile(`^About @[a-z0-9][a-z0-9-]* \([^)\n]*\):(?
 var replyHeading = regexp.MustCompile(`^You wrote:(?:\n|$)`)
 
 // withoutQuotes returns prompt without the quotes that head it, headed or
-// bare, in any order.
+// bare, in any order. A quote line is ">" or starts "> ", as the GUI writes
+// them, so ">=1.22" is the user's own words.
 func withoutQuotes(prompt string) string {
 	for {
-		rest := strings.TrimLeft(prompt, "\n")
+		rest := withoutBlankLines(prompt)
 		if quoteHeading.MatchString(rest) || replyHeading.MatchString(rest) {
 			_, rest, _ = strings.Cut(rest, "\n")
-			rest = strings.TrimLeft(rest, "\n")
-		} else if !strings.HasPrefix(rest, ">") {
+			rest = withoutBlankLines(rest)
+		} else if !startsQuoteLine(rest) {
 			return rest
 		}
-		for strings.HasPrefix(rest, ">") {
+		for startsQuoteLine(rest) {
 			_, rest, _ = strings.Cut(rest, "\n")
 		}
 		prompt = rest
+	}
+}
+
+func startsQuoteLine(s string) bool {
+	line, _, _ := strings.Cut(s, "\n")
+	return line == ">" || strings.HasPrefix(line, "> ")
+}
+
+// withoutBlankLines returns s without the lines of only whitespace that
+// head it.
+func withoutBlankLines(s string) string {
+	for {
+		line, rest, found := strings.Cut(s, "\n")
+		if strings.TrimSpace(line) != "" {
+			return s
+		}
+		if !found {
+			return ""
+		}
+		s = rest
 	}
 }
 
