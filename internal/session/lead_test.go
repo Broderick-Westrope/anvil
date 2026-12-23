@@ -251,10 +251,10 @@ func TestAnAskedOfAKindItDoesntKnowReadsAsNone(t *testing.T) {
 	tests := map[string]struct {
 		stored string
 	}{
-		"an unknown kind": {stored: `{"kind":"inherited","text":"Ship ferry","at":5,"via":"tidepool-sync"}`},
-		"a kind it doesn't know":       {stored: `{"kind":"guessed","text":"Ship ferry","at":5}`},
-		"no kind":                      {stored: `{"text":"Ship ferry","at":5}`},
-		"not JSON":                     {stored: `Ship ferry`},
+		"an inherited kind":      {stored: `{"kind":"inherited","text":"Ship ferry","at":5,"via":"tidepool-sync"}`},
+		"a kind it doesn't know": {stored: `{"kind":"guessed","text":"Ship ferry","at":5}`},
+		"no kind":                {stored: `{"text":"Ship ferry","at":5}`},
+		"not JSON":               {stored: `Ship ferry`},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
