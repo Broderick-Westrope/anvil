@@ -112,11 +112,14 @@ fn pref_values(zoom: f32, column: Column) -> [(&'static str, String); 2] {
 
 impl State {
     fn save_sizes(&self) {
-        if self.data_dir.is_some() {
-            for (key, raw) in pref_values(self.zoom, self.column) {
-                crate::unread::write_pref(key, raw);
-            }
+        for (key, raw) in self.sizes_to_save().into_iter().flatten() {
+            crate::unread::write_pref(key, raw);
         }
+    }
+
+    /// The prefs a size change writes: the live app's, never a fixture's, which has no data dir.
+    fn sizes_to_save(&self) -> Option<[(&'static str, String); 2]> {
+        self.data_dir.is_some().then(|| pref_values(self.zoom, self.column))
     }
 }
 
@@ -367,10 +370,14 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_starts_at_the_default_sizes() {
-        let s = State::fixture();
+    fn the_fixture_starts_at_the_default_sizes_and_never_saves_a_change() {
+        let mut s = State::fixture();
         assert_eq!((s.zoom, s.column), (1.0, Column::Normal));
-        assert!(s.data_dir.is_none(), "so a size change is never saved");
+        s.step_zoom(1);
+        s.set_column(Column::Full, &mut rune::Tx::default());
+        assert_eq!(s.sizes_to_save(), None, "a fixture writes no prefs");
+        s.data_dir = Some(std::path::PathBuf::from("/nonexistent"));
+        assert_eq!(s.sizes_to_save(), Some(super::pref_values(1.1, Column::Full)), "the live app does");
     }
 
     #[test]
