@@ -7,7 +7,7 @@ use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich,
 use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
-use super::shell::{Look, card, small_button};
+use super::shell::{ButtonLook, card, small_button};
 use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model;
@@ -335,9 +335,9 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
         .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3).truncate())
         .child(el().grow(1.0));
     if cancel {
-        foot = foot.child(small_button("steer-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)));
+        foot = foot.child(small_button("steer-cancel", "Cancel", "esc", ButtonLook::Plain, p, |s, tx| s.back(tx)));
     } else {
-        foot = foot.child(small_button("steer-now", "Steer now", "⌘↵", Look::Primary, p, |s, tx| s.send_steer(tx)));
+        foot = foot.child(small_button("steer-now", "Steer now", "⌘↵", ButtonLook::Primary, p, |s, tx| s.send_steer(tx)));
     }
     card(col().key("steerbox").w_full(), p).child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field)).child(foot)
 }

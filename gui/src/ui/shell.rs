@@ -7,7 +7,7 @@ use crate::app::State;
 use crate::theme::{self, Palette, sans};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Look {
+pub(super) enum ButtonLook {
     Plain,
     /// Opens another app: its text lights on hover, never a fill, since the click hands focus
     /// away and the hover outlives the pointer.
@@ -17,8 +17,8 @@ pub(super) enum Look {
 }
 
 /// The dock's `.btn`. It sits at the window's foot, so its key shows above it.
-pub(super) fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let primary = look == Look::Primary;
+pub(super) fn button(key: &str, label: &str, hint: &str, look: ButtonLook, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let primary = look == ButtonLook::Primary;
     shape(key, label, hint, look, p, on)
         .h(36.0)
         .px(if primary { 18.0 } else { 14.0 })
@@ -28,19 +28,26 @@ pub(super) fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette
 }
 
 /// The mock's `.btn.sm`, in a box's foot.
-pub(super) fn small_button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+pub(super) fn small_button(
+    key: &str,
+    label: &str,
+    hint: &str,
+    look: ButtonLook,
+    p: &Palette,
+    on: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
     shape(key, label, hint, look, p, on)
         .h(30.0)
-        .px(if look == Look::Primary { 14.0 } else { 12.0 })
+        .px(if look == ButtonLook::Primary { 14.0 } else { 12.0 })
         .child(text(label.to_string()).font(sans(13.0, 550.0)).color(ink(look, p)).group_color(lit(look, p)))
 }
 
-fn shape(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn shape(key: &str, label: &str, hint: &str, look: ButtonLook, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let (fill, hover) = match look {
-        Look::Primary => (p.ink, p.ink2),
-        Look::Plain => (Color::TRANSPARENT, p.hover),
-        Look::Launch => (Color::TRANSPARENT, Color::TRANSPARENT),
-        Look::Danger => (Color::TRANSPARENT, p.bad.alpha(0.11)),
+        ButtonLook::Primary => (p.ink, p.ink2),
+        ButtonLook::Plain => (Color::TRANSPARENT, p.hover),
+        ButtonLook::Launch => (Color::TRANSPARENT, Color::TRANSPARENT),
+        ButtonLook::Danger => (Color::TRANSPARENT, p.bad.alpha(0.11)),
     };
     row()
         .key(key.to_string())
@@ -55,19 +62,19 @@ fn shape(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl F
         .on_press(super::guard(on))
 }
 
-fn ink(look: Look, p: &Palette) -> Color {
+fn ink(look: ButtonLook, p: &Palette) -> Color {
     match look {
-        Look::Primary => p.page,
-        Look::Plain => p.ink,
-        Look::Launch | Look::Danger => p.ink2,
+        ButtonLook::Primary => p.page,
+        ButtonLook::Plain => p.ink,
+        ButtonLook::Launch | ButtonLook::Danger => p.ink2,
     }
 }
 
 /// A label's ink while its button is hovered.
-fn lit(look: Look, p: &Palette) -> Color {
+fn lit(look: ButtonLook, p: &Palette) -> Color {
     match look {
-        Look::Danger => p.bad,
-        Look::Launch => p.ink,
+        ButtonLook::Danger => p.bad,
+        ButtonLook::Launch => p.ink,
         _ => ink(look, p),
     }
 }
