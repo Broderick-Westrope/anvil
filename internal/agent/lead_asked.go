@@ -32,7 +32,8 @@ type askedRun struct {
 	// lead's report.
 	wokeByReport bool
 	questioned   bool
-	deliveries   int
+	// heard is set once a notice has reached the run.
+	heard bool
 	// reporters are the child sessions whose reports reached the run.
 	reporters []string
 }
@@ -102,10 +103,10 @@ func (r *askedRun) delivered(results []jobevents.ChildResult) {
 			r.questioned = true
 		}
 	}
-	if r.wake && r.deliveries == 0 {
+	if r.wake && !r.heard {
 		r.wokeByReport = reported
 	}
-	r.deliveries++
+	r.heard = true
 }
 
 // forLead returns what a lead the run starts now was asked: the prompt or
@@ -145,10 +146,7 @@ func askedText(prompt string, attachments []message.Attachment) string {
 
 func cutChars(s string, n int) string {
 	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-	return string(runes[:n])
+	return string(runes[:min(len(runes), n)])
 }
 
 // leadAsked returns what the user asked that led the chief's run in ctx to
