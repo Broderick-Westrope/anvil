@@ -256,7 +256,7 @@ func TestApplyStartupHandoffInvalid(t *testing.T) {
 	require.Zero(t, model.calls)
 }
 
-// TestExecResumeUsesStartupEnv mutates the package-level execAnvil, so it
+// TestExecResumeUsesReplacementEnv mutates the package-level execAnvil, so it
 // can't run in parallel.
 func TestExecResumeUsesReplacementEnv(t *testing.T) {
 	t.Setenv(reload.EnvHandoff, "/tmp/should-not-pass")

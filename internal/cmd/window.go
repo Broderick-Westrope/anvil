@@ -125,7 +125,7 @@ func (w *window) reportStatus(s herdr.State) {
 
 func (w *window) stopReporting() {
 	w.herdr.Close()
-	w.status.Close(io.Discard, false)
+	w.status.Close(os.Stdout, true)
 }
 
 func (w *window) close() {

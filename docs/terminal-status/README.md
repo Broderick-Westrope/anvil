@@ -38,22 +38,44 @@ Rex only reopens commands you trust. Add rules for Anvil to
 `~/.config/rex/init.lua`:
 
 ```lua
+local anvil_kept = {
+  ["--data-dir"] = { "keep", values = 1 }, ["-D"] = { "keep", values = 1 },
+  ["--debug"] = "keep", ["-d"] = "keep",
+  ["--standalone"] = "keep",
+  ["--yolo"] = { "keep", values = "optional" },
+  ["-y"] = { "keep", values = "optional" },
+}
+
+local session_flags = {
+  ["--session"] = { "drop", values = 1 }, ["-s"] = { "drop", values = 1 },
+  ["--there"] = "drop",
+  ["--continue"] = "drop", ["-C"] = "drop",
+  ["--cwd"] = { "drop", values = 1 }, ["-c"] = { "drop", values = 1 },
+}
+for flag, rule in pairs(anvil_kept) do session_flags[flag] = rule end
+
+local chief_flags = { ["--fresh"] = "drop" }
+for flag, rule in pairs(anvil_kept) do chief_flags[flag] = rule end
+
 rex.set("resume.trust.anvil-session", {
-  command = { "anvil", "--session", rex.match.uuid },
-  flags = { ["--there"] = "keep" },
+  command = { "anvil", "--session", rex.match.uuid, "--there" },
+  flags = session_flags,
 })
 rex.set("resume.trust.anvil-chief", {
   command = { "anvil", "--chief" },
+  flags = chief_flags,
 })
 ```
 
 Then run `rex config check` and `rex config reload`. Until then Rex lists
 Anvil's records as untrusted (`untrusted_reason: no_rule`).
 
+- Rex checks the flags the window was started with against the rule:
+  those marked `keep` are added to the command it reopens, so a window
+  started with `--yolo=false` or `--data-dir` comes back with them, and a
+  flag the rule doesn't list stops it resuming (`flag_not_listed`).
 - The command names `anvil`, not a path, so Rex finds it on your shell's
   `PATH` and an upgrade that moves the binary still resumes.
-- Flags such as `--data-dir` or `--yolo` aren't carried, as in the resume
-  hint Anvil prints on exit.
 
 ## The Resume Token
 

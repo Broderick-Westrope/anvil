@@ -130,6 +130,22 @@ func TestReporterSwitchingAwayFromARunShowsIdle(t *testing.T) {
 	})
 }
 
+func TestReporterFirstRunOfANewSessionShowsDone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, out := startTest(Config{})
+		defer r.Close(&bytes.Buffer{}, false)
+
+		r.Update(State{Status: StatusIdle})
+		synctest.Wait()
+		r.Update(State{Status: StatusWorking, SessionID: "s1"})
+		r.Update(State{Status: StatusIdle, SessionID: "s1"})
+		settle()
+
+		require.Equal(t, []string{"idle", "done"}, statuses(out.reports(t)))
+	})
+}
+
 func TestReporterShortRunStillShowsDone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

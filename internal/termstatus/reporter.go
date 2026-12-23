@@ -180,7 +180,7 @@ func (r *Reporter) statusAfter(s State, sawBusy bool) Status {
 	if s.Status != StatusIdle || !r.shownAny {
 		return s.Status
 	}
-	if r.shown.SessionID != s.SessionID {
+	if r.shown.SessionID != "" && r.shown.SessionID != s.SessionID {
 		return StatusIdle
 	}
 	if sawBusy || r.shown.Status != StatusIdle {
