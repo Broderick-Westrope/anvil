@@ -108,6 +108,13 @@ var refusedFlags = []string{
 	"--remove-blocked-by", "--add-blocking", "--remove-blocking", "--body-file", "-F",
 }
 
+// refused reports whether arg is a flag in refusedFlags, the attached form
+// -Fx, or the end of flags, after which gh reads --repo as an argument.
+func refused(arg string) bool {
+	flag, _, _ := strings.Cut(arg, "=")
+	return slices.Contains(refusedFlags, flag) || strings.HasPrefix(arg, "-F") || arg == "--"
+}
+
 // verbRepos reads the repositories a gh pr or issue write's arguments name.
 // It needs --repo or -R: without it gh picks a repository from the
 // directory's git remotes, which the command alone can't show.
@@ -116,8 +123,7 @@ func verbRepos(args []string) ([]Repo, bool) {
 	named := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		flag, _, _ := strings.Cut(arg, "=")
-		if slices.Contains(refusedFlags, flag) || strings.HasPrefix(arg, "-F") || arg == "--" {
+		if refused(arg) {
 			return nil, false
 		}
 		value, isRepoFlag, ok := repoFlag(arg)
