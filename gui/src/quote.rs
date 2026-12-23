@@ -700,6 +700,8 @@ mod tests {
                 escape(&mut rt);
                 assert!(quote_button(&rt).is_some(), "back once it closes");
             }
+            covered(&mut rt, State::toggle_settings);
+            escape(&mut rt);
             covered(&mut rt, State::toggle_palette);
         }
 

@@ -119,9 +119,12 @@ mod tests {
         rt.state.select(None);
         rt.frame(1.0 / 60.0);
         click(&mut rt, "composer-field");
+        press(&mut rt, Key::Text("h".into()));
+        assert_eq!(rt.state.composer.text, "h");
         cmd(&mut rt, ',');
         assert!(rt.state.settings_open, "from the composer");
-        assert_eq!(rt.state.composer.text, "", "typing nothing");
+        press(&mut rt, Key::Text("i".into()));
+        assert_eq!(rt.state.composer.text, "h", "and keys go nowhere behind it");
         cmd(&mut rt, 'k');
         assert!(rt.state.palette.open && !rt.state.settings_open, "⌘K swaps it for the palette");
         cmd(&mut rt, ',');
