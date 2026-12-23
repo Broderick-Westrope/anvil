@@ -1,6 +1,6 @@
 # Leads as Tabs Design Doc
 
-**TL;DR:** In the GUI, a lead becomes a thread Brodie opens and talks to directly: its whole conversation, what he asked that started it, its questions in place, and a composer that steers it while it runs and carries on the conversation when it doesn't. Open leads sit in tabs above the focus pane; the queue stays the triage list. The key decision is that a conversation Brodie has with a lead stays between him and the lead: it doesn't replace the lead's report, and the chief reads it on its next turn instead of being woken by it.
+**TL;DR:** In the GUI, a lead becomes a page Brodie opens and talks to directly: one timeline across every run of it, the artifacts it touched (PRs, commits, files), its whole conversation, what he asked that started it, its questions in place, and a composer that steers it while it runs and carries on the conversation when it doesn't. Open leads sit in tabs above the focus pane; the queue stays the triage list. The key decision is that a conversation Brodie has with a lead stays between him and the lead: it doesn't replace the lead's report, and the chief reads it on its next turn instead of being woken by it.
 
 **Problem:** The GUI is an attention queue over one chief. When a lead asks something or finishes, Brodie has to recall which lead it is, its context and what he asked for originally, and he can't see it in a thread (`notes.md` § T90 in the topics hub, 23 Dec). The lead sheet shows a working lead's last 200 tool calls as trace lines and a done or failed lead's report, never the lead's own words in between; and a message to a lead that isn't running goes to the chief as "About @handle: …", so discussing the work with the agent that holds its context means going through one that doesn't. The TUI can show a lead's full session; the GUI can't (gap list, `tooling/reports/2026-12-23 GUI vs TUI gap list.md`, rank 1).
 
@@ -9,8 +9,8 @@
 **Scope:**
 - In, as five slices, each built and landed before the next:
   - **1a `asked`:** what Brodie asked that led to each lead, on the contract and on the question card, done and failed cards and the queue row's tooltip.
-  - **1b `direct`, server only:** `lead.message {direct}`, a conversation with a lead that never goes to the chief, doesn't wake it and doesn't replace the lead's report; the lead prompt rule. No GUI change: until the thread exists the GUI couldn't show the lead's reply, so its steer box keeps today's routing.
-  - **2 The read-only thread:** a lead's whole conversation in the focus pane under its existing cards, with `message.list` windowing.
+  - **2 The lead page (read-only):** a header about the ask and the run, a timeline across every run of the lead, and the artifacts it touched, in the focus pane under its existing cards; `lead.artifacts` and windowed reads on the contract; every question, row and card links to its lead's page. (Moved ahead of 1b on 23 Dec: Brodie's lead-page idea, below, ranks first for recall, and 1b's server work doesn't depend on it.)
+  - **1b `direct`, server only:** `lead.message {direct}`, a conversation with a lead that never goes to the chief, doesn't wake it and doesn't replace the lead's report; the lead prompt rule. No GUI change until the composer (slice 3).
   - **3 The composer:** send, interrupt and stop from the thread; the steer box and composer switch to `direct` here, with the returned-steer handling.
   - **4 Tabs.**
 - Out, each as its own later doc in this order (prior art report § What to borrow):
@@ -19,12 +19,15 @@
   3. The chief on demand, which searches leads and sessions, starts leads (including from a new tab, his "start leads as tabs"), then goes away. Brodie asked to keep the current chief working until he has tried this shape (`notes.md` § T90).
   4. Grouping several leads per topic in the queue (reflection question 4) and search by original ask, PR or URL.
   5. A board: the prior art found none that helps beyond a list grouped by attention state, which the queue is (report row 13).
+  6. Leads or the chief as Rex blocks (Rex's Block SDK, Mitchell Hashimoto, 21 Dec; prior art report § Rex blocks): another client of the serve contract beside the TUI and GUI. Not planned; the constraint below keeps it cheap.
+  7. From Linear, later: hold-Space peek on queue rows, snooze "until attention is needed", a model-written summary atop long leads, a plan checklist as progress.
 
 **Constraints:**
 - A contract change and the GUI's use of it land in the same PR (`gui/AGENTS.md`). Migrations stay additive and idempotent; prompt changes update the orchestrator cassettes (`AGENTS.md` § Gotchas).
 - The thread follows `gui/AGENTS.md` § Showing a transcript (the TUI's turn fold): not one row per tool call.
 - `tooling-gui-polish` is cleaning up `gui/` at the same time: each slice rebases onto `main` first, avoids files its open PRs touch, and lands before the next starts.
 - Sends follow Brodie's 22 Dec call that a prompt sends on ⌘Enter, not Enter (topics `open.md` § Tonight). Every send to a lead keeps the 5s client-side hold with Undo.
+- Everything the lead page shows comes from the serve contract, not from client-side digging through transcripts, so the TUI, the GUI and a future Rex block client show the same thing for the cost of rendering it. Clients only lay out and fold.
 - The current chief keeps working: what it delegated (Retry, Resume, Request changes on a done lead) keeps today's routing and wakes.
 
 **Design:**
@@ -65,7 +68,13 @@ The GUI shows "You asked: <first line>" (or the answer form, "via @x" when inher
 - `lead.md` gains one rule: when the user, not the chief, messages you, answer him conversationally and ask him your questions in that conversation rather than with `ask_chief`; give the usual report only when the work's state changed.
 - No GUI change in 1b (slice 3 switches the steer box and adds `returned_steers` handling, which the GUI lacks today). Retry, Resume and Request changes keep today's routing (Your call 1).
 
-*2 The thread.* The focus pane for a lead shows: a header (handle, label, state, cost, PR chips, and the full `asked`, which scrolls the chief pane to `chief_message_id` on click); the existing decision, failure or review card, unchanged; then the conversation in turns per the transcript rule, for every lead state, closed included, live while selected. The brief opens collapsed to its first lines. Tool rows read as `readable.rs` words them and open to input and output (bash output, file content, an edit's diff, images); a specialist call is one row that opens to its own session's steps. Brodie's direct messages and answers show as his; the chief's resume prompts as the chief's. Each `ask_chief` call shows its question in place with its state and, while open, the dock's Accept, Edit and Write my own. The thread reads the lead's branch path, windowed: `message.branch_path` gains an additive `before`/`limit` (a tail of the path from a message ID, over `GetBranchPathTail`; `ListNewest` won't do, since it has no cursor, orders by seconds and returns every branch), cut where the turn fold starts a turn (the server applies `chat.FoldTurns`' rule, moved below the UI layer if depguard requires) and keeping each tool result with its call. Tool outputs past a few KB come trimmed, and a new `message.get {id}` fetches one message whole when its row opens.
+*2 The lead page.* Brodie's idea (23 Dec, `notes.md` § T90): "show the leads progress in more detail, across its lifetime if its been reused, and artifacts its touched across the way for easy reference. and questions/rows pertaining to a lead could reference/link the lead or present some of the info so its easy to recall the context". Its shape follows Linear's issue page, where the issue is the durable spine and each agent session sits under it (prior art report § Linear). The focus pane for a lead shows:
+- **Header**: handle, label, state, cost, how many runs, and the full `asked` (from 1a), which scrolls the chief pane to `chief_message_id` on click. Below it, the existing decision, failure or review card, unchanged.
+- **Timeline**: one per lead, across every call (run) of it, oldest first. Each run opens with a marker, "Run 2 · resumed by the chief · 14:02" (or "by you", "retried"), and the first line of what it was resumed with; the brief opens run 1, collapsed to its first lines. Inside a run, turns fold per the transcript rule, agent steps collapsed by default; tool rows read as `readable.rs` words them and open to input and output (bash output, file content, an edit's diff, images); a specialist call is one row that opens to its own steps. Each `ask_chief` call shows its question in place; open, it carries the dock's Accept, Edit and Write my own; answered, it folds to one line ("q12 answered: Yes"). Brodie's messages show as his; the chief's resume prompts as the chief's. Live while selected, for every lead state, closed included.
+- **Touched** (a side column, or under the header when the pane is narrow): PRs first, each a chip with its state, review and checks as the review card has them; then the lead's own commits; then files it wrote or edited, newest first, each opening the file by the existing `paths` rules; then its notes-repo records. Closed and merged items sit behind a count.
+- **Links from everywhere**: every question row, dock, review card and home line names its lead as a link to this page and shows its `asked` (1a), so recall takes one click at most.
+
+Contract: a new read `lead.artifacts {session_id}` returns, for open and closed leads, the PRs (from its changes and the PR links in its reports), its own commits (the reflog-tagged commits `apiserver.commitsIn` already finds), the files its write and edit calls touched across every run, and its recorded changes, each with when it was first touched; it's computed on the host, so no client walks transcripts. The timeline reads the lead's branch path windowed: `message.branch_path` gains an additive `before`/`limit` (a tail of the path from a message ID, over `GetBranchPathTail`; `ListNewest` won't do, since it has no cursor, orders by seconds and returns every branch), cut where the turn fold starts a turn (the server applies `chat.FoldTurns`' rule, moved below the UI layer if depguard requires) and keeping each tool result with its call; each window marks which call (run) each message belongs to, from `subagent_calls`. Tool outputs past a few KB come trimmed, and a new `message.get {id}` fetches one message whole when its row opens.
 
 *3 The composer.* ⌘Enter sends with `direct: true` (steer while running, carry on otherwise); ⌘⇧Enter interrupts the current step; Stop cancels the running call (`subagent.cancel`). The placeholder says which ("Steer @x at its next step", "Message @x; it picks up where it stopped"). The lead sheet's steer box switches to `direct` too. A returned steer (`returned_steers`, taken and acked) comes back into the composer it was sent from with a toast, and the old "returned to the chief" receipt goes.
 
@@ -81,7 +90,10 @@ The GUI shows "You asked: <first line>" (or the answer form, "via @x" when inher
 - 1b ships server-only and the GUI switches with the composer in slice 3: a direct reply would otherwise land where the GUI can't show it.
 - Wake and report classification are one fact (did the call take chief input), recorded at the call's end. Declined: a start-time prefix, which disagrees with the end-time wake when a chief follow-up folds in. Declined too: a new injection kind and a restart-marker column, which the existing steer kind and message ID prefix already cover.
 - `direct` is a flag, and the chief's delegated actions keep today's routing, so the current chief keeps working.
-- Tabs over a split grid: tabs are for working in and the list for triage (report row 1). The thread sits under the existing cards so nothing the sheet does is lost.
+- Tabs over a split grid: tabs are for working in and the list for triage (report row 1). The lead page sits under the existing cards so nothing the sheet does is lost.
+- One timeline across runs with run markers, not a page per run: Linear keeps one issue and marks each agent session in it, and Brodie's "across its lifetime if its been reused". Declined: a run picker, which hides the history he wants to recall.
+- Artifacts computed on the host (`lead.artifacts`), not derived in the GUI from transcripts: closed leads lose `changes` today, a Rex block or the TUI would otherwise repeat the digging, and Linear's lesson is that progress is shown by artifacts ("the clearest way to see whether something is complete or not is to show the diff").
+- The lead page moves ahead of 1b: it serves the recall pain for every lead at once, while direct talk only helps once the composer exists.
 
 **Your calls** (conservative default taken; each is reversible):
 1. Retry, Resume and Request changes on a done lead keep going through the chief (and wake it); only the steer box and the thread composer go direct. Alternative: send them direct too.
@@ -107,6 +119,9 @@ The GUI shows "You asked: <first line>" (or the answer form, "via @x" when inher
 - [ ] 1b: a direct steer refused by a finalising lead returns `queued` within a second and the lead then resumes with it; a steer pending when the lead is stopped comes back to the sending client as a returned steer and the lead stays stopped.
 - [ ] 1b: a chief `task resume` that becomes a follow-up of a direct call wakes the chief when the call ends; a harness retry inside a direct call doesn't; a direct call cut by a host restart resumes without waking the chief.
 - [ ] 1b: `lead.message` without `direct` behaves as before (existing tests unchanged); refusals carry `lead_closed`, `running_elsewhere` or `lead_finishing`.
+- [ ] 2: a lead resumed twice shows one timeline with three run markers, each naming who resumed it and with what.
+- [ ] 2: the Touched column of a closed lead lists its PR with state, its commits and the files it edited across all runs; clicking a file opens it.
+- [ ] 2: a question row, its dock and a home line each link to the lead's page and show its `asked`.
 - [ ] 2: opening a done lead shows its brief, its own text and its tool calls folded per turn; a bash row opens to its output, an edit row to its diff, a specialist row to its steps; Brodie's messages are labelled his; an open question appears where it was asked and can be answered there.
 - [ ] 2: opening a lead with thousands of parts fetches one window, and "Show earlier" fetches the next.
 - [ ] 3: ⌘Enter from the thread or steer box reaches the lead and its reply shows in the thread; ⌘⇧Enter to a running lead interrupts its current step; Stop cancels the call; a returned steer comes back into the composer.
@@ -122,5 +137,7 @@ The GUI shows "You asked: <first line>" (or the answer form, "via @x" when inher
 - `internal/agent/templates/lead.md`: the lead prompt rule.
 - `internal/api/events.go`, `internal/workspace/apiserver/leads.go`, `methods.go`, `internal/workspace/apiconv/errors.go`: the `Lead` entity, `lead.message`, `lead.list`, `message.list`, wire reasons.
 - `gui/AGENTS.md` § Showing a transcript; `gui/src/transcript.rs`, `focus.rs`, `readable.rs`, `leads.rs`, `ui/lead.rs`, `chat.rs`, `compose.rs`.
+- `internal/workspace/apiserver/own_commits.go`, `lead_changes.go`, `changes.go`: a lead's own commits and changes, which `lead.artifacts` builds on.
+- Topics hub `tooling/research_notes/2026-12-23 Linear UI notes.md`: Linear's issue page, inbox and agent sessions, 27 patterns with sources.
 - `plans/completed/design-2026-12-20-gui-v1.md`: the GUI's slices and their reasons.
 - Topics hub `tooling/reports/2026-12-23 Agent UI prior art.md` and `2026-12-23 GUI vs TUI gap list.md`: the evidence.
