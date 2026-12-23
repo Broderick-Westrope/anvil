@@ -1843,7 +1843,8 @@ mod tests {
         }
     }
 
-    /// The window sizes layouts must hold at: the default, and the default at 1.5x text zoom.
+    /// The window sizes layouts must hold at: the default, and 960pt, stricter than the
+    /// default at 1.5x text zoom, since the queue column keeps its width.
     const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (960.0, 900.0)];
 
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
@@ -1874,7 +1875,7 @@ mod tests {
                 rt.update(|s: &mut State, _: &mut Tx| setup(s));
                 rt.window_focus(true);
                 rt.frame(0.0);
-                rt.frame(0.5);
+                rt.frame(5.0);
                 clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
             }
         }
@@ -1900,7 +1901,7 @@ mod tests {
                 rt.update(|s: &mut State, _: &mut Tx| fixture::stretched(|| setup(s)));
                 rt.window_focus(true);
                 rt.frame(0.0);
-                rt.frame(0.5);
+                rt.frame(5.0);
                 if name != "empty" {
                     assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
                 }

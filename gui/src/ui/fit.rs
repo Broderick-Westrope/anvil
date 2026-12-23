@@ -15,5 +15,5 @@ pub fn flowing(el: El) -> El {
 
 /// One line that fills the rest of its row and ends in an ellipsis when it doesn't fit.
 pub fn clipped(el: El) -> El {
-    el.truncate().grow(1.0).min_w(0.0)
+    el.truncate().grow(1.0)
 }
