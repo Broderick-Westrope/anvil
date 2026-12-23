@@ -42,7 +42,7 @@ fn step(at: f32, by: isize) -> f32 {
 impl State {
     /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; true when `ev` was one,
     /// and a repeat of one is taken without changing anything. ⌘⌥= and ⌘⌥- are left to macOS's
-    /// Accessibility Zoom, and ⌘[ ⌘] to back and forward.
+    /// Accessibility Zoom, and ⌘[ ⌘] left free, since the GUI has no back or forward.
     pub fn size_key(&mut self, ev: &KeyEvent, tx: &Tx) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
