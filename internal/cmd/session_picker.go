@@ -87,7 +87,7 @@ func execResume(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return execAnvil(exe, []string{"--session", sessionID, "--there"}, reload.StartupEnv())
+	return execAnvil(exe, []string{"--session", sessionID, "--there"}, append(reload.StartupEnv(), reload.ResumeTokenEnv()...))
 }
 
 // pickerStyles holds the lipgloss styles used by the picker.

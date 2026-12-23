@@ -125,7 +125,7 @@ func reloadAttached(cmd *cobra.Command, req *ui.ReloadRequest, win *window, work
 	return finishReload(req, reloadDeps{
 		out:     cmd.OutOrStdout(),
 		tracker: win.tracker,
-		cleanup: win.herdr.Close,
+		cleanup: win.stopReporting,
 		exec:    execAnvil,
 		workDir: workDir,
 		dataDir: run.dataDir,

@@ -224,7 +224,7 @@ anvil --chief --cwd /path/to/dir
 			return finishReload(req, reloadDeps{
 				out:            cmd.OutOrStdout(),
 				tracker:        win.tracker,
-				cleanup:        func() { win.herdr.Close(); cleanup() },
+				cleanup:        func() { win.stopReporting(); cleanup() },
 				releaseChief:   releaseChief,
 				passChief:      passChief,
 				instanceID:     ws.App().InstanceID(),

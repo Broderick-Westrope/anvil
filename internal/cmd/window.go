@@ -13,21 +13,30 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/herdr"
 	"github.com/Broderick-Westrope/anvil/internal/recovery"
+	"github.com/Broderick-Westrope/anvil/internal/reload"
+	"github.com/Broderick-Westrope/anvil/internal/termstatus"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
 type window struct {
-	herdr       *herdr.Reporter
-	termination *terminationWatch
-	tracker     recoveryCloser
-	clean       bool
+	herdr *herdr.Reporter
+	// statusConfig is set when the window reports to its terminal itself
+	// (termstatus), and status once its program exists.
+	statusConfig *termstatus.Config
+	status       *termstatus.Reporter
+	termination  *terminationWatch
+	tracker      recoveryCloser
+	clean        bool
 }
 
 func openWindow(model *ui.UI, chief bool) *window {
 	w := &window{herdr: startHerdrReporter(chief), termination: watchTermination()}
 	if w.herdr != nil {
 		model.SetHerdrHandler(w.herdr.Update)
+	} else if termstatus.Enabled(reload.StartupEnv()) {
+		w.statusConfig = &termstatus.Config{Chief: chief, Token: reload.StartupResumeToken()}
+		model.SetHerdrHandler(w.reportStatus)
 	}
 	tracker, err := recovery.NewTracker(filepath.Join(config.GlobalDataDir(), "recovery"))
 	if err != nil {
@@ -48,6 +57,11 @@ func (w *window) run(ctx context.Context, model *ui.UI, start func(*tea.Program)
 		tea.WithContext(ctx),
 		tea.WithFilter(inputFilter.Filter),
 	)
+	if w.statusConfig != nil {
+		w.status = termstatus.Start(*w.statusConfig, func(report string) {
+			program.Send(tea.RawMsg{Msg: report})
+		})
+	}
 	start(program)
 	releaseIdleMemory(ctx)
 	return program.Run()
@@ -97,6 +111,24 @@ func (w *window) exitedCleanly(ctx context.Context) bool {
 	return w.clean
 }
 
+// reportStatus passes the model's snapshot to the terminal. It runs on the
+// UI goroutine, which starts only after run sets w.status.
+func (w *window) reportStatus(s herdr.State) {
+	w.status.Update(termstatus.State{
+		Status:       termstatus.Status(s.Status),
+		Message:      s.Message,
+		SessionID:    s.SessionID,
+		SessionTitle: s.SessionTitle,
+	})
+}
+
+// stopReporting stops status reports before a reload replaces the window,
+// leaving what the terminal holds for the replacement to update.
+func (w *window) stopReporting() {
+	w.herdr.Close()
+	w.status.Close(io.Discard, false)
+}
+
 func (w *window) close() {
 	if w.tracker != nil {
 		if err := w.tracker.Close(w.clean); err != nil {
@@ -105,4 +137,5 @@ func (w *window) close() {
 	}
 	w.termination.Stop()
 	w.herdr.Close()
+	w.status.Close(os.Stdout, w.clean)
 }
