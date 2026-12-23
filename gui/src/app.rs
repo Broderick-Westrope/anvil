@@ -1311,16 +1311,60 @@ mod tests {
         typed(&mut rt, "Why staging?");
         assert_eq!(rt.state.selected, Some(Target::Permission("perm-1".into())), "keys type into the field");
         assert!(rt.find("followup-send").is_some());
-        press(&mut rt, Key::Enter, Mods::default());
-        hold_ends(&mut rt);
-        assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty(), "Enter doesn't send");
-        assert_eq!(rt.state.dock.followup.text, "Why staging?");
-        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+        assert!(texts(&rt).iter().any(|t| t == "Sends as deny with your question; the lead will ask again. · ⌘Enter sends"));
+        command_enter(&mut rt);
         hold_ends(&mut rt);
         assert_eq!(
             rt.state.actions.captured(),
             &[call("chief", "permission.answer", json!({"id": "perm-1", "decision": "deny", "reason": "Why staging?"}))]
         );
+    }
+
+    #[test]
+    fn every_send_field_sends_only_on_cmd_enter() {
+        type Open = fn(&mut rune::Runtime<State>, &str);
+        type Case = (&'static str, Option<Target>, fn(&mut State), Open, &'static str);
+        let asks = |s: &mut State| {
+            for ask in fixture::asks() {
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(ask)));
+            }
+        };
+        let click: Open = |rt, field| rt.click(field);
+        let feedback: Open = |rt, _| typed(rt, "r");
+        let cases: [Case; 6] = [
+            ("composer-field", None, |_| {}, click, "turn.submit"),
+            ("steer-field", Some(Target::Lead("lead-gate".into())), |_| {}, click, "lead.message"),
+            ("followup-field", Some(Target::Permission("perm-1".into())), |_| {}, click, "permission.answer"),
+            ("answer-field", Some(Target::Question(62)), asks, click, "question.answer"),
+            ("answer-field", Some(Target::Question(57)), |_| {}, click, "question.answer"),
+            ("feedback-field", Some(Target::Lead("lead-lint".into())), |_| {}, feedback, "lead.message"),
+        ];
+        let modified = [Mods::default(), Mods { shift: true, ..Mods::default() }, Mods { cmd: true, shift: true, ..Mods::default() }];
+        for (field, selected, setup, open, method) in cases {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.update(|s: &mut State, _: &mut Tx| {
+                setup(s);
+                s.select(selected.clone());
+            });
+            rt.frame(0.0);
+            rt.frame(focus::DWELL + 0.05);
+            open(&mut rt, field);
+            rt.frame(1.0 / 60.0);
+            typed(&mut rt, "Ship it");
+            let sent = |rt: &rune::Runtime<State>| {
+                let actions = &rt.state.actions;
+                actions.captured().iter().chain(actions.reads()).filter(|c| c.method == method).count()
+            };
+            for mods in modified {
+                press(&mut rt, Key::Enter, mods);
+                hold_ends(&mut rt);
+                assert!(sent(&rt) == 0 && rt.state.actions.pending().is_empty(), "{field} for {selected:?} sent on {mods:?}");
+            }
+            command_enter(&mut rt);
+            hold_ends(&mut rt);
+            assert_eq!(sent(&rt), 1, "{field} for {selected:?} sends once on ⌘Enter");
+        }
     }
 
     #[test]
