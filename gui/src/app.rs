@@ -255,6 +255,7 @@ impl State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
         (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
+        (s.zoom, s.column) = crate::sizing::saved();
         s
     }
 

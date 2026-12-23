@@ -56,29 +56,31 @@ impl State {
 
     pub fn step_zoom(&mut self, by: isize) {
         self.zoom = step(&ZOOMS, self.zoom, by, zoom_distance);
-        self.said_zoom();
+        self.zoom_changed();
     }
 
     pub fn reset_zoom(&mut self) {
         self.zoom = 1.0;
-        self.said_zoom();
+        self.zoom_changed();
     }
 
-    fn said_zoom(&mut self) {
+    fn zoom_changed(&mut self) {
+        self.save_sizes();
         self.actions.say(format!("Text size {}%", percent(self.zoom)), self.clock);
     }
 
     pub fn step_column(&mut self, by: isize) {
         self.column = step(&COLUMNS, self.column, by, column_distance);
-        self.said_column();
+        self.column_changed();
     }
 
     pub fn reset_column(&mut self) {
         self.column = Some(1.0);
-        self.said_column();
+        self.column_changed();
     }
 
-    fn said_column(&mut self) {
+    fn column_changed(&mut self) {
+        self.save_sizes();
         let words = match self.column {
             Some(k) => format!("Column width {}%", percent(k)),
             None => "Column full width".to_string(),
@@ -91,8 +93,44 @@ fn percent(k: f32) -> i32 {
     (k * 100.0).round() as i32
 }
 
+const ZOOM_KEY: &str = "text_zoom";
+const COLUMN_KEY: &str = "column_width";
+const FULL: &str = "full";
+
+/// The sizes the live app saved, each snapped to its nearest level; the defaults when nothing
+/// readable was saved.
+pub fn saved() -> (f32, Option<f32>) {
+    read(&rune::prefs::Prefs::open(crate::unread::APP_ID))
+}
+
+fn read(prefs: &rune::prefs::Prefs) -> (f32, Option<f32>) {
+    let number = |key: &str| prefs.get::<String>(key).and_then(|raw| raw.parse::<f32>().ok()).filter(|k| k.is_finite());
+    let zoom = number(ZOOM_KEY).map_or(1.0, |k| step(&ZOOMS, k, 0, zoom_distance));
+    let column = match prefs.get::<String>(COLUMN_KEY) {
+        Some(raw) if raw == FULL => None,
+        _ => number(COLUMN_KEY).map_or(Some(1.0), |k| step(&COLUMNS, Some(k), 0, column_distance)),
+    };
+    (zoom, column)
+}
+
+fn pref_values(zoom: f32, column: Option<f32>) -> [(&'static str, String); 2] {
+    [(ZOOM_KEY, zoom.to_string()), (COLUMN_KEY, column.map_or_else(|| FULL.to_string(), |k| k.to_string()))]
+}
+
+impl State {
+    /// Keeps the sizes for the next launch; fixtures and tests, which have no data dir, never do.
+    fn save_sizes(&self) {
+        if self.data_dir.is_some() {
+            for (key, raw) in pref_values(self.zoom, self.column) {
+                crate::unread::write_pref(key, raw);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use rune::prefs::Prefs;
     use rune::{App, Env, Key, KeyEvent, Mods};
 
     use crate::app::{State, hooks, spec};
@@ -236,6 +274,38 @@ mod tests {
         let home = rect_of(&rt, "chief-home");
         let full = rect_of(&rt, "chief-list");
         assert!(full[2] > home[2] - 20.0, "full: {full:?} fills {home:?}");
+    }
+
+    #[test]
+    fn saved_sizes_read_back_as_they_were_written() {
+        for zoom in super::ZOOMS {
+            for column in super::COLUMNS {
+                let mut prefs = Prefs::memory();
+                for (key, raw) in super::pref_values(zoom, column) {
+                    prefs.set(key, &raw).unwrap();
+                }
+                assert_eq!(super::read(&prefs), (zoom, column));
+            }
+        }
+    }
+
+    #[test]
+    fn saved_sizes_off_the_levels_snap_to_the_nearest_and_garbage_reads_as_the_default() {
+        assert_eq!(super::read(&Prefs::memory()), (1.0, Some(1.0)), "nothing saved");
+        let mut prefs = Prefs::memory();
+        prefs.set(super::ZOOM_KEY, "1.3").unwrap();
+        prefs.set(super::COLUMN_KEY, "9").unwrap();
+        assert_eq!(super::read(&prefs), (1.25, Some(1.75)));
+        prefs.set(super::ZOOM_KEY, "big").unwrap();
+        prefs.set(super::COLUMN_KEY, "NaN").unwrap();
+        assert_eq!(super::read(&prefs), (1.0, Some(1.0)));
+    }
+
+    #[test]
+    fn the_fixture_starts_at_the_default_sizes() {
+        let s = State::fixture();
+        assert_eq!((s.zoom, s.column), (1.0, Some(1.0)));
+        assert!(s.data_dir.is_none(), "so a size change is never saved");
     }
 
     fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
