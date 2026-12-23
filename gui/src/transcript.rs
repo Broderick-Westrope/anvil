@@ -115,14 +115,20 @@ pub fn slim(message: &Message) -> SlimMessage {
 const LIST_USER_CAP: usize = 200;
 
 /// A lead's brief: the first line of the first message in its session that isn't a notice, from
-/// `message.list_user`'s messages, newest first; none when the list may have dropped older ones.
+/// `message.list_user`'s messages; none when the list may have dropped older ones, or when the
+/// next such message has the same time (seconds), since then which came first isn't known.
 /// Runs on a worker thread.
 pub fn brief(messages: &[Message]) -> String {
     if messages.len() >= LIST_USER_CAP {
         return String::new();
     }
     let ordinary = |m: &&Message| m.role == "user" && (m.message_type.is_empty() || m.message_type == "message");
-    let Some(first) = messages.iter().rev().filter(ordinary).min_by_key(|m| m.created_at) else { return String::new() };
+    let mut ordinary: Vec<&Message> = messages.iter().filter(ordinary).collect();
+    ordinary.sort_by_key(|m| m.created_at);
+    let [first, rest @ ..] = ordinary.as_slice() else { return String::new() };
+    if rest.first().is_some_and(|next| next.created_at == first.created_at) {
+        return String::new();
+    }
     let text: Vec<&str> =
         first.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None }).collect();
     readable::first_line(&text.join("\n"))
@@ -669,13 +675,25 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_on_equal_times_is_the_older_message_listed_later() {
+    fn a_brief_whose_first_message_shares_its_time_with_the_next_is_none() {
         let messages: Vec<Message> = serde_json::from_value(json!([
+            {"id": "m3", "role": "user", "session_id": "l", "created_at": 9, "parts": [{"type": "text", "data": {"text": "Later"}}]},
             {"id": "m2", "role": "user", "session_id": "l", "created_at": 7, "parts": [{"type": "text", "data": {"text": "Carry on"}}]},
-            {"id": "m1", "role": "user", "session_id": "l", "created_at": 7, "parts": [{"type": "text", "data": {"text": "Fix the ferry timetable"}}]}
+            {"id": "m1", "role": "user", "session_id": "l", "created_at": 7, "parts": [{"type": "text", "data": {"text": "Fix the ferry timetable"}}]},
+            {"id": "m0", "role": "user", "session_id": "l", "created_at": 7, "message_type": "job_event",
+                "parts": [{"type": "text", "data": {"text": "A notice"}}]}
         ]))
         .unwrap();
-        assert_eq!(brief(&messages), "Fix the ferry timetable");
+        assert_eq!(brief(&messages), "", "the list's order doesn't say which came first");
+        assert_eq!(brief(&messages[1..]), "", "in either order");
+        let mut swapped = messages.clone();
+        swapped.swap(1, 2);
+        assert_eq!(brief(&swapped), "");
+        assert_eq!(
+            brief(&[messages[0].clone(), messages[2].clone(), messages[3].clone()]),
+            "Fix the ferry timetable",
+            "a notice at the same time isn't a brief"
+        );
     }
 
     #[test]
