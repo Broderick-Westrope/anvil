@@ -173,17 +173,6 @@ pub enum DisplayState {
 }
 
 impl DisplayState {
-    #[cfg(test)]
-    pub const KNOWN: [DisplayState; 7] = [
-        DisplayState::Working,
-        DisplayState::Error,
-        DisplayState::Done,
-        DisplayState::Waiting,
-        DisplayState::Interrupted,
-        DisplayState::Idle,
-        DisplayState::Closed,
-    ];
-
     /// The wire word; empty for [`DisplayState::Unknown`].
     pub fn as_str(self) -> &'static str {
         match self {
@@ -607,13 +596,23 @@ pub struct Todo {
 mod tests {
     use super::*;
 
+    const KNOWN: [DisplayState; 7] = [
+        DisplayState::Working,
+        DisplayState::Error,
+        DisplayState::Done,
+        DisplayState::Waiting,
+        DisplayState::Interrupted,
+        DisplayState::Idle,
+        DisplayState::Closed,
+    ];
+
     fn state(json: Value) -> DisplayState {
         serde_json::from_value::<Lead>(json).unwrap().display_state
     }
 
     #[test]
     fn a_display_state_reads_its_wire_word_and_an_unknown_one_still_decodes() {
-        for known in DisplayState::KNOWN {
+        for known in KNOWN {
             let word = known.as_str();
             assert_eq!(state(serde_json::json!({"display_state": word})), known, "{word}");
         }
@@ -645,13 +644,13 @@ mod tests {
     fn the_display_states_match_gos_lead_states() {
         let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/session/chief_leads.go")).unwrap();
         let mut words = lead_states(&go);
-        let mut ours: Vec<&str> = DisplayState::KNOWN.iter().map(|s| s.as_str()).collect();
+        let mut ours: Vec<&str> = KNOWN.iter().map(|s| s.as_str()).collect();
         words.sort();
         ours.sort();
         assert_eq!(words, ours);
         for word in words {
             let read = state(serde_json::json!({"display_state": word}));
-            assert!(DisplayState::KNOWN.contains(&read), "{word}");
+            assert!(KNOWN.contains(&read), "{word}");
         }
     }
 }
