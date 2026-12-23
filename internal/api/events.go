@@ -223,6 +223,28 @@ type Lead struct {
 	Changes []LeadChange `json:"changes,omitempty"`
 	// Recorded are its changes in those notes repos, one per worktree.
 	Recorded []LeadChange `json:"recorded,omitempty"`
+	// Asked is what the user asked that led the chief to start it; absent
+	// when that isn't known for sure, and on leads from before it.
+	Asked *LeadAsked `json:"asked,omitempty"`
+}
+
+// LeadAsked is what the user asked that led the chief to start a lead.
+type LeadAsked struct {
+	// Kind is prompt (his prompt to the chief), answer (his answer to a
+	// chief ask) or inherited (what the one lead whose report the chief
+	// acted on was asked, named by Via).
+	Kind string `json:"kind"`
+	// Text is the prompt as typed or the answer, up to 500 characters,
+	// with attachments named on a last line.
+	Text string `json:"text"`
+	// Question is the ask he answered.
+	Question string `json:"question,omitempty"`
+	// At is when the chief's run started, Unix ms.
+	At int64 `json:"at"`
+	// ChiefMessageID is the chief's message holding the prompt or answer.
+	ChiefMessageID string `json:"chief_message_id,omitempty"`
+	// Via is the handle of the lead it was inherited from.
+	Via string `json:"via,omitempty"`
 }
 
 // LeadChange is what a lead changed in one worktree.
