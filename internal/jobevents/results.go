@@ -72,6 +72,11 @@ type ChildResult struct {
 	// lead's, whose work is finished. A waiting lead's, or a cancelled or
 	// interrupted call's, isn't: the parent may act on it or redo its work.
 	Aside bool
+	// Unsteered marks a call's result whose call took nothing from the
+	// user: no message he sent it and no answer of his to its question.
+	// False when that isn't known, as for a call continued after a
+	// restart.
+	Unsteered bool
 
 	// ready is false while the result is reserved but not yet rendered.
 	ready   bool
@@ -91,7 +96,7 @@ func (s *Store) ReserveChildResult(callID, sessionID string) {
 }
 
 // CompleteChildResult fills in the result reserved for done.CallID with
-// done's source, text, wake and aside, and makes it pending.
+// done's source, text, wake, aside and unsteered, and makes it pending.
 func (s *Store) CompleteChildResult(done ChildResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -103,6 +108,7 @@ func (s *Store) CompleteChildResult(done ChildResult) {
 	r.Text = done.Text
 	r.Wake = done.Wake
 	r.Aside = done.Aside
+	r.Unsteered = done.Unsteered
 	r.ready = true
 	s.signalLocked()
 }

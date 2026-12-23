@@ -214,7 +214,7 @@ func TestCompleteChildResultRecordsWhatItReports(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)
 	s.ReserveChildResult("a", "chief")
-	s.CompleteChildResult(ChildResult{CallID: "a", Source: "lead-a", Text: "done", Wake: WakeFree})
+	s.CompleteChildResult(ChildResult{CallID: "a", Source: "lead-a", Text: "done", Wake: WakeFree, Unsteered: true})
 	s.ReserveChildResult("b", "chief")
 	s.CompleteChildResult(ChildResult{CallID: "b", Source: "lead-b", Text: "closed", Aside: true})
 
@@ -224,4 +224,5 @@ func TestCompleteChildResultRecordsWhatItReports(t *testing.T) {
 	require.Equal(t, []string{"done", "closed"}, []string{results[0].Text, results[1].Text})
 	require.Equal(t, []Wake{WakeFree, WakeNever}, []Wake{results[0].Wake, results[1].Wake})
 	require.Equal(t, []bool{false, true}, []bool{results[0].Aside, results[1].Aside})
+	require.Equal(t, []bool{true, false}, []bool{results[0].Unsteered, results[1].Unsteered})
 }

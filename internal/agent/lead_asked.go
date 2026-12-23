@@ -171,8 +171,10 @@ func (r *askedRun) beginWake() {
 // carried job events. Only a call's notice names a lead, and counts as its
 // report unless it's aside (a closed lead's, whose work is finished): the
 // chief may act on a waiting lead's or redo a cancelled call's. Job events, a
-// lead's question, an update (a watch's, or "You answered") and a notice from
-// a child the run can't name have no lead's ask behind them.
+// lead's question, an update (a watch's, or "You answered"), a notice from a
+// child the run can't name, and a report whose call took the user's input
+// (his message or answer, which the lead's ask may no longer cover) have no
+// lead's ask behind them.
 func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if r == nil {
 		return
@@ -186,7 +188,7 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	for _, res := range results {
 		switch {
 		case res.Aside:
-		case res.Kind != jobevents.ResultChild || res.Source == "":
+		case res.Kind != jobevents.ResultChild || res.Source == "" || !res.Unsteered:
 			r.unsure = true
 		default:
 			if !slices.Contains(r.reporters, res.Source) {
@@ -217,7 +219,7 @@ func (r *askedRun) carried() {
 
 // forLead returns what a lead the run starts now was asked: the prompt or
 // answer that started the run, or the session to inherit from, the one
-// lead whose report woke it. Both are empty when that isn't known for
+// lead whose report, from a call that took nothing from the user, woke it. Both are empty when that isn't known for
 // sure: a run that heard a report or a lead's question may be acting on
 // it, and a wake by a job or several leads has no one ask behind it.
 func (r *askedRun) forLead() (*session.LeadAsked, string) {

@@ -411,7 +411,7 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 		state: state, notice: childNotice(tc.handle, entry.AgentType, entry.Description, state, resp.Content),
 		parentID: tc.params.SessionID, childID: child.ID, handle: tc.handle,
 		closeLead: tc.params.closeLead, lastQuestion: tc.params.lastQuestion,
-		waiting: waiting,
+		waiting: waiting, tookUserInput: tc.tookUserInput(),
 	}
 	won, notice, err := c.endBackgroundRow(ctx, tc.id, end)
 	if err != nil {
@@ -425,7 +425,9 @@ func (c *coordinator) finishInBackground(ctx context.Context, tc *taskCall, chil
 	}
 	c.publishCall(tc.id, child.ID, tc.params.SessionID, state)
 	wake, aside := c.endWake(ctx, end)
-	c.jobEvents.CompleteChildResult(jobevents.ChildResult{CallID: tc.id, Source: child.ID, Text: notice, Wake: wake, Aside: aside})
+	c.jobEvents.CompleteChildResult(jobevents.ChildResult{
+		CallID: tc.id, Source: child.ID, Text: notice, Wake: wake, Aside: aside, Unsteered: !end.tookUserInput,
+	})
 }
 
 // stateWake says whether a result in state wakes an idle parent: one the
@@ -490,6 +492,8 @@ type callEnd struct {
 	closeLead    bool
 	lastQuestion int64
 	waiting      bool
+	// tookUserInput is the call's taskCall.tookUserInput.
+	tookUserInput bool
 }
 
 func (b *backgroundCalls) keepUnwritten(callID string, end callEnd) {
@@ -658,7 +662,9 @@ func (c *coordinator) writeUnwritten(ctx context.Context, callID string, end cal
 	if won {
 		c.publishCall(callID, end.childID, end.parentID, end.state)
 		wake, aside := c.endWake(ctx, end)
-		c.jobEvents.AddChildResult(jobevents.ChildResult{CallID: callID, SessionID: end.parentID, Source: end.childID, Text: notice, Wake: wake, Aside: aside})
+		c.jobEvents.AddChildResult(jobevents.ChildResult{
+			CallID: callID, SessionID: end.parentID, Source: end.childID, Text: notice, Wake: wake, Aside: aside, Unsteered: !end.tookUserInput,
+		})
 	}
 }
 

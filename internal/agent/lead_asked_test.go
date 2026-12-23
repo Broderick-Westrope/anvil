@@ -53,7 +53,7 @@ func askedProbe(onCall func(call int)) (fantasy.AgentTool, func() []askedSeen) {
 // of parentID, as a lead's would arrive, and returns the child's session.
 func leadReport(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string) string {
 	t.Helper()
-	return reportNotice(t, env, store, parentID, callID, jobevents.ChildResult{Wake: jobevents.WakeFree})
+	return reportNotice(t, env, store, parentID, callID, jobevents.ChildResult{Wake: jobevents.WakeFree, Unsteered: true})
 }
 
 // reportNotice is leadReport with the notice's wake and aside as in r,
@@ -247,9 +247,11 @@ func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 	tests := map[string]struct {
 		reports int
 		job     bool
+		steered bool
 		inherit bool
 	}{
 		"one lead's report":                  {reports: 1, inherit: true},
+		"one lead's steered report":          {reports: 1, steered: true},
 		"two leads' reports":                 {reports: 2},
 		"a job's notice alone":               {job: true},
 		"a lead's report and a job's notice": {reports: 1, job: true},
@@ -263,7 +265,8 @@ func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 			store, owners := newJobEventsStore()
 			var sources []string
 			for i := range tc.reports {
-				sources = append(sources, leadReport(t, env, store, sess.ID, fmt.Sprintf("msg-%d$$call-%d", i, i)))
+				r := jobevents.ChildResult{Wake: jobevents.WakeFree, Unsteered: !tc.steered}
+				sources = append(sources, reportNotice(t, env, store, sess.ID, fmt.Sprintf("msg-%d$$call-%d", i, i), r))
 			}
 			if tc.job {
 				owners.set("J01", sess.ID)
@@ -289,12 +292,16 @@ func TestAWakeInheritsOnlyFromTheOneLeadThatReported(t *testing.T) {
 func TestAskedRunRules(t *testing.T) {
 	t.Parallel()
 	report := func(source string) jobevents.ChildResult {
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree, Unsteered: true}
+	}
+	// steered is a report whose call took the user's input.
+	steered := func(source string) jobevents.ChildResult {
 		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree}
 	}
 	// quiet is a call's notice that doesn't wake and isn't aside: a
 	// waiting lead's, or a cancelled or interrupted call's.
 	quiet := func(source string) jobevents.ChildResult {
-		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever}
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever, Unsteered: true}
 	}
 	closed := func(source string) jobevents.ChildResult {
 		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever, Aside: true}
@@ -445,6 +452,21 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{report("lead-a"), quiet("")}, false)
 		}},
+		"a wake by a steered report": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{steered("lead-a")}, false)
+		}},
+		"a wake by a report, then the same lead's steered report": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+			r.delivered([]jobevents.ChildResult{steered("lead-a")}, false)
+		}},
+		"a wake by a report beside a closed lead's steered notice": {run: func(r *askedRun) {
+			r.beginWake()
+			closedSteered := closed("lead-b")
+			closedSteered.Unsteered = false
+			r.delivered([]jobevents.ChildResult{closedSteered, report("lead-a")}, false)
+		}, from: "lead-a"},
 		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
 	for name, tc := range tests {
@@ -502,6 +524,96 @@ func TestAContinuationKeepsWhatStartedTheRun(t *testing.T) {
 		"the continuation's own prompt isn't what he asked")
 }
 
+func TestACallTookTheUsersInputOnlyWhenHisMessageOrAnswerReachedIt(t *testing.T) {
+	t.Parallel()
+	deliver := func(l *subagentLease) { l.recordDelivered(l.takePending()...) }
+	tests := map[string]struct {
+		params subAgentParams
+		lease  func(l *subagentLease)
+		want   bool
+	}{
+		"nothing":            {},
+		"resumed by the chief": {params: subAgentParams{Resume: &session.Subagent{Handle: "tally-lint"}}},
+		"the user's steer": {lease: func(l *subagentLease) {
+			require.NoError(t, l.steer("use the v2 API", false, steerSender{}))
+			deliver(l)
+		}, want: true},
+		"the user's interrupting steer": {lease: func(l *subagentLease) {
+			require.NoError(t, l.steer("stop", true, steerSender{}))
+			deliver(l)
+		}, want: true},
+		"a review the user sent": {lease: func(l *subagentLease) {
+			require.NoError(t, l.steer("Review: rename it", false, steerSender{untyped: true}))
+			deliver(l)
+		}, want: true},
+		"the user's answer as a follow-up": {lease: func(l *subagentLease) {
+			require.NoError(t, l.followUpAnswer("The user answered your question q4:\n\nYes", questionDelivery{id: 4}, SteerFromUserAnswer))
+			deliver(l)
+		}, want: true},
+		"the chief's answer as a follow-up": {lease: func(l *subagentLease) {
+			require.NoError(t, l.followUpAnswer("The chief answered your question q4:\n\nYes", questionDelivery{id: 4}, SteerFromChief))
+			deliver(l)
+		}},
+		"the chief's follow-up": {lease: func(l *subagentLease) {
+			require.NoError(t, l.followUp("also the docs"))
+			deliver(l)
+		}},
+		"the user's steer, never delivered": {lease: func(l *subagentLease) {
+			require.NoError(t, l.steer("use the v2 API", false, steerSender{}))
+		}},
+		"resumed with the user's answer": {
+			params: subAgentParams{resumeOptions: resumeOptions{question: questionDelivery{id: 4}, answeredByUser: true}}, want: true,
+		},
+		"resumed with the chief's answer": {params: subAgentParams{resumeOptions: resumeOptions{question: questionDelivery{id: 4}}}},
+		"continued after a restart, which can't tell": {params: subAgentParams{afterRestart: &restartedCall{}}, want: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var leases subagentLeases
+			lease, err := leases.acquire("lead-1", "", "msg$$call", func(error) {})
+			require.NoError(t, err)
+			if tc.lease != nil {
+				tc.lease(lease)
+			}
+			call := &taskCall{lease: lease, params: tc.params}
+
+			require.Equal(t, tc.want, call.tookUserInput())
+		})
+	}
+}
+
+func TestABackgroundCallsReportSaysWhetherItTookTheUsersInput(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		steer     func(l *subagentLease) error
+		unsteered bool
+	}{
+		"no input":              {unsteered: true},
+		"the chief's follow-up": {steer: func(l *subagentLease) error { return l.followUp("also the docs") }, unsteered: true},
+		"the user's steer":      {steer: func(l *subagentLease) error { return l.steer("use the v2 API", false, steerSender{}) }},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, _, parent, store := newBackgroundCoordinator(t)
+			agent := newMockAgent(testProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+				if len(call.Injections) > 0 {
+					call.state.acceptedUserID = "u2"
+				} else if tc.steer != nil {
+					require.NoError(t, tc.steer(call.steering))
+				}
+				return agentResultWithText("done"), nil
+			})
+
+			_, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-1", agent))
+			require.NoError(t, err)
+
+			require.Equal(t, tc.unsteered, queuedResult(t, store, parent.ID).Unsteered)
+		})
+	}
+}
+
 func TestARetryKeepsWhatStartedTheRun(t *testing.T) {
 	t.Parallel()
 	asked := &askedRun{}
@@ -514,7 +626,7 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 	woken := func(source string) *askedRun {
 		r := &askedRun{}
 		r.beginWake()
-		r.delivered([]jobevents.ChildResult{{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree}}, false)
+		r.delivered([]jobevents.ChildResult{{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree, Unsteered: true}}, false)
 		return r
 	}
 	tests := map[string]struct {

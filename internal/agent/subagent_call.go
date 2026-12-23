@@ -729,6 +729,14 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	}
 }
 
+// tookUserInput says whether the call took the user's input: his answer it
+// was resumed with, or a message or answer of his it delivered. A call
+// continued after a restart can't tell what it took before, so it says it
+// did.
+func (tc *taskCall) tookUserInput() bool {
+	return tc.params.answeredByUser || tc.params.afterRestart != nil || tc.lease.tookUserInput()
+}
+
 // keepReply adds an attempt's reply to the call's result.
 func (tc *taskCall) keepReply(result *fantasy.AgentResult) {
 	if out := subAgentOutput(result); out != "" {

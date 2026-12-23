@@ -171,7 +171,10 @@ type subagentLease struct {
 	claimed []queuedInjection
 	// delivered are the injections persisted into the child during the
 	// call, in order, for the result's summary.
-	delivered  []message.InjectionContent
+	delivered []message.InjectionContent
+	// userInput is set once a message or answer from the user is
+	// delivered.
+	userInput  bool
 	finalising bool
 }
 
@@ -181,9 +184,12 @@ func (l *subagentLease) recordDelivered(injections ...message.InjectionContent) 
 	l.delivered = append(l.delivered, injections...)
 	var steers []message.InjectionContent
 	for _, inj := range injections {
-		l.unclaim(inj)
+		q := l.unclaim(inj)
 		if inj.Source == message.InjectionSourceHuman {
 			steers = append(steers, inj)
+		}
+		if q.from == SteerFromUser || q.from == SteerFromUserAnswer {
+			l.userInput = true
 		}
 	}
 	l.mu.Unlock()
@@ -218,6 +224,14 @@ func (l *subagentLease) take() []message.InjectionContent {
 }
 
 // deliveredInjections returns the injections persisted during the call.
+// tookUserInput says whether the call delivered a message or answer from
+// the user.
+func (l *subagentLease) tookUserInput() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.userInput
+}
+
 func (l *subagentLease) deliveredInjections() []message.InjectionContent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
