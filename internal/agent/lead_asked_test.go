@@ -628,12 +628,6 @@ func TestABackgroundCallsReportSaysWhetherItTookTheUsersInput(t *testing.T) {
 	}
 }
 
-func TestARetryKeepsWhatStartedTheRun(t *testing.T) {
-	t.Parallel()
-	asked := &askedRun{}
-	require.Same(t, asked, withNext(SessionAgentCall{}, SessionAgentCall{asked: asked}).asked)
-}
-
 func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 	t.Parallel()
 	prompt := &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9"}

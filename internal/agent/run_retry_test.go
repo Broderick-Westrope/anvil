@@ -823,8 +823,10 @@ func TestAResumedRunKeepsFollowingWhatStartedIt(t *testing.T) {
 			c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
 			first.asked = &askedRun{}
 			var got *askedRun
+			// As resumer's run does, the resume is set up on a base that
+			// carries no tracker of its own.
 			run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
-				got = call.asked
+				got = withNext(SessionAgentCall{SessionID: "s"}, call).asked
 				return agentResultWithText("done"), nil
 			}
 
