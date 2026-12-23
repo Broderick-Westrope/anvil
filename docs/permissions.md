@@ -102,7 +102,8 @@ rule, and a [`confirm`](#confirm) prompt offers neither grant.
 
 ## Confirm
 
-`confirm` asks like `ask`, but no rule-based shortcut answers it for you:
+`confirm` asks like `ask`, but no rule-based shortcut answers it for you
+(the one exception is [your own repositories](#your-own-repositories)):
 standard yolo doesn't promote it, the [bouncer](#bouncer) never sees it, and
 session grants don't override it. Its prompt starts on Deny and takes only
 Allow (this once) or Deny. Use it for the few things you want to see every
@@ -191,13 +192,19 @@ of:
   `repos/OWNER/REPO/pulls`. Not merging, updating a branch, settings, the
   repository itself, `--input` or `-F field=@file`.
 
+Every confirm rule stops holding such a command, whatever its pattern.
+Your own repositories may be public: a headless run that posts there
+needs nobody's OK.
+
 `OWNER/REPO` is on gh's default host, which Anvil takes to be github.com
-only when `GH_HOST` is `github.com`, or is unset and github.com is the one
-host in gh's `hosts.yml` (Anvil doesn't read it on Windows); otherwise
-name the host (`--repo github.com/OWNER/REPO`). GitHub follows a renamed or transferred
-repository's old name, so drop an owner from the list once its
-repositories move elsewhere. Only your user config can set the option; a
-project's `.anvil/anvil.json` can't add owners.
+only when `GH_HOST` is `github.com`, or when it is unset and github.com is
+the one host in gh's `hosts.yml` (with no `api_host`, and not on Windows,
+where gh keeps its config elsewhere). Otherwise name the host:
+`--repo github.com/OWNER/REPO`. The `gh` on `PATH` must be outside the
+command's directory. GitHub follows a renamed or transferred repository's
+old name, so drop an owner from the list once its repositories move
+elsewhere. Only your user config can set the option; a project's
+`.anvil/anvil.json` can't add owners.
 
 ## Yolo Mode
 

@@ -3,6 +3,7 @@ package permission
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 
@@ -28,6 +29,7 @@ func ownRepoHarness(t *testing.T, owners []string, bouncer ...*fakeBouncer) *bou
 	h := newBouncerHarness(t, fake, mode, rules, store)
 	h.svc.SetYoloLevel(config.YoloStandard)
 	h.svc.ghDefaultHost = func() string { return "github.com" }
+	h.svc.trustedGH = anyGH
 	return h
 }
 
@@ -92,8 +94,8 @@ func TestOwnRepoOnlyForBash(t *testing.T) {
 	input := "gh pr edit 3 --repo octocat/tally --title x"
 	owners := []string{"octocat"}
 	github := func() string { return "github.com" }
-	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners, github))
-	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners, github))
+	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners, github, anyGH))
+	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners, github, anyGH))
 }
 
 func TestDropConfirm(t *testing.T) {
@@ -123,9 +125,9 @@ func TestOwnRepoOnlyOnGitHub(t *testing.T) {
 		return CreatePermissionRequest{ToolName: "bash", Input: input}
 	}
 	enterprise := func() string { return "ghe.example.com" }
-	require.False(t, ownRepo(req("gh pr edit 3 -R octocat/tally -t x"), owners, enterprise), "OWNER/REPO is on the default host")
-	require.True(t, ownRepo(req("gh pr edit 3 -R github.com/octocat/tally -t x"), owners, enterprise))
-	require.False(t, ownRepo(req("gh pr edit 3 -R github.com/ferryco/ferry -t x"), owners, enterprise))
+	require.False(t, ownRepo(req("gh pr edit 3 -R octocat/tally -t x"), owners, enterprise, anyGH), "OWNER/REPO is on the default host")
+	require.True(t, ownRepo(req("gh pr edit 3 -R github.com/octocat/tally -t x"), owners, enterprise, anyGH))
+	require.False(t, ownRepo(req("gh pr edit 3 -R github.com/ferryco/ferry -t x"), owners, enterprise, anyGH))
 }
 
 func TestOwnRepoStillMeetsTheBouncer(t *testing.T) {
@@ -158,6 +160,7 @@ func TestGHDefaultHost(t *testing.T) {
 		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n"},
 		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n"},
 		"no hosts.yml":           {},
+		"api_host redirect":      {hosts: "github.com:\n  api_host: proxy.example.com\n"},
 		"GH_HOST set":            {ghHost: ptr("ghe.example.com"), hosts: "github.com:\n", want: "ghe.example.com"},
 	}
 	for name, tc := range tests {
@@ -179,14 +182,49 @@ func TestGHDefaultHost(t *testing.T) {
 }
 
 func TestGHConfigDir(t *testing.T) {
-	t.Setenv("GH_CONFIG_DIR", "/cfg/gh")
-	require.Equal(t, "/cfg/gh", ghConfigDir())
+	t.Setenv("GH_CONFIG_DIR", "cfg/gh")
+	require.Empty(t, ghConfigDir(), "gh reads a relative dir against the command's directory")
+	abs := filepath.Join(t.TempDir(), "gh")
+	t.Setenv("GH_CONFIG_DIR", abs)
+	require.Equal(t, abs, ghConfigDir())
 	t.Setenv("GH_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "/xdg")
 	require.Equal(t, filepath.Join("/xdg", "gh"), ghConfigDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/home/octocat")
+	t.Setenv("USERPROFILE", "/home/octocat")
+	if runtime.GOOS == "windows" {
+		require.Empty(t, ghConfigDir(), "gh's %AppData% isn't read")
+		return
+	}
 	require.Equal(t, filepath.Join("/home/octocat", ".config", "gh"), ghConfigDir())
 }
 
 func ptr(s string) *string { return &s }
+
+func anyGH(string) bool { return true }
+
+func TestOwnRepoNeedsTheGHOnPATHOutsideTheProject(t *testing.T) {
+	t.Parallel()
+	req := CreatePermissionRequest{ToolName: "bash", Input: "gh pr edit 3 -R octocat/tally -t x", Path: "/work"}
+	github := func() string { return "github.com" }
+	require.False(t, ownRepo(req, []string{"octocat"}, github, func(dir string) bool { return dir != "/work" }))
+}
+
+func TestTrustedGH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH lookup needs an .exe on Windows")
+	}
+	project := t.TempDir()
+	outside := t.TempDir()
+	for _, dir := range []string{filepath.Join(project, "tools"), outside} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"), 0o755))
+	}
+	t.Setenv("PATH", outside)
+	require.True(t, trustedGH(project))
+	t.Setenv("PATH", filepath.Join(project, "tools")+string(os.PathListSeparator)+outside)
+	require.False(t, trustedGH(project), "a gh inside the project runs first")
+	t.Setenv("PATH", t.TempDir())
+	require.False(t, trustedGH(project), "no gh at all")
+}

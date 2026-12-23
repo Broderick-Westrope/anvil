@@ -321,7 +321,7 @@ func apiRepo(endpoint string) (Repo, bool) {
 	if rest, found := strings.CutPrefix(endpoint, "https://api.github.com"); found {
 		endpoint, host = rest, "github.com"
 	}
-	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\") {
+	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\:") {
 		return Repo{}, false
 	}
 	parts := strings.Split(strings.TrimPrefix(endpoint, "/"), "/")
@@ -338,9 +338,13 @@ func apiRepo(endpoint string) (Repo, bool) {
 func pathShape(parts []string) string {
 	shape := make([]string, len(parts))
 	for i, part := range parts {
-		shape[i] = part
-		if part != "" && strings.Trim(part, "0123456789") == "" {
+		switch {
+		case part != "" && strings.Trim(part, "0123456789") == "":
 			shape[i] = "N"
+		case part == "N":
+			shape[i] = "n"
+		default:
+			shape[i] = part
 		}
 	}
 	return strings.Join(shape, "/")
