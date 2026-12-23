@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/stretchr/testify/require"
 )
 
@@ -447,4 +449,83 @@ func TestTheUsersAnswerCarriesTheAskIntoItsRun(t *testing.T) {
 	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 	asked, _ := call.asked.forLead()
 	require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes", At: 3, ChiefMessageID: "msg-1"}, asked)
+}
+
+// submittedRun submits prompt with input to a chief's coordinator and
+// returns the call its run got.
+func submittedRun(t *testing.T, prompt string, input QueuedInput) SessionAgentCall {
+	t.Helper()
+	c, chief, _ := newChiefBackgroundCoordinator(t)
+	c.cfg.Overrides().ChiefSessionID = chief.ID
+	calls := make(chan SessionAgentCall, 1)
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls <- call
+		return agentResultWithText("ok"), nil
+	})
+	orch.model.ModelCfg.Model = reloadTestModel
+	c.setOrchestratorForTest(orch)
+
+	_, err := c.SubmitInput(t.Context(), chief.ID, prompt, input)
+	require.NoError(t, err)
+
+	select {
+	case call := <-calls:
+		return call
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prompt never ran")
+		return SessionAgentCall{}
+	}
+}
+
+func TestAPromptRunsLeadsAreAskedWhatWasTyped(t *testing.T) {
+	t.Parallel()
+	skill := skills.FormatContentXML("tally-release", "Cut a release of tally.")
+	expansion := commands.FormatExpansionXML("/review ferry", "", "Review ferry's open PR carefully.")
+	tests := map[string]struct {
+		prompt string
+		input  QueuedInput
+		want   string
+	}{
+		"skill chips":         {prompt: skill + "\n\nShip it", input: QueuedInput{Text: "Ship it", Skills: []string{"tally-release"}}, want: "Ship it"},
+		"a command expansion": {prompt: expansion, input: QueuedInput{Text: "/review ferry"}, want: "/review ferry"},
+		"a command with skills": {
+			prompt: skill + "\n\n" + expansion, input: QueuedInput{Text: "/review ferry", Skills: []string{"tally-release"}}, want: "/review ferry",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			call := submittedRun(t, tc.prompt, tc.input)
+
+			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+
+			asked, _ := call.asked.forLead()
+			require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: tc.want, At: 3, ChiefMessageID: "msg-1"}, asked)
+		})
+	}
+}
+
+func TestAPromptWithNothingTypedIsAskedItsRenderedTextCollapsed(t *testing.T) {
+	t.Parallel()
+	skill := skills.FormatContentXML("tally-release", "Cut a release of tally.")
+	expansion := commands.FormatExpansionXML("/review ferry", "", "Review ferry's open PR carefully.")
+	tests := map[string]struct {
+		prompt string
+		want   string
+	}{
+		"plain":               {prompt: "Ship tidepool", want: "Ship tidepool"},
+		"a skill":             {prompt: skill + "\n\nShip it", want: "Using skill: tally-release\n\nShip it"},
+		"a command expansion": {prompt: expansion, want: "/review ferry"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &askedRun{}
+
+			r.beginPrompt(tc.prompt, nil, "msg-1", time.UnixMilli(3))
+
+			asked, _ := r.forLead()
+			require.Equal(t, tc.want, asked.Text)
+		})
+	}
 }

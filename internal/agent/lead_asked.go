@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -8,9 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Broderick-Westrope/anvil/internal/commands"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/skills"
 )
 
 // askedMaxChars bounds the prompt or answer a lead keeps as what the user
@@ -25,6 +28,9 @@ type askedRun struct {
 	mu sync.Mutex
 	// answer, when set, is the chief's ask the run's prompt answers.
 	answer *askAnswer
+	// typed is the prompt as the user typed it, before skills and
+	// commands were rendered into it; empty when unknown.
+	typed  string
 	begun  bool
 	origin *session.LeadAsked
 	wake   bool
@@ -50,7 +56,8 @@ func askedRunOf(ctx context.Context) *askedRun {
 }
 
 // beginPrompt records the user's prompt, sent as messageID, as what
-// started the run, unless something already did.
+// started the run, unless something already did: as typed when known,
+// else with its skills and commands collapsed to their names.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -61,7 +68,8 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
-	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(prompt, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
+	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
+	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(typed, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
 	if r.answer != nil {
 		r.origin.Kind = session.LeadAskedAnswer
 		r.origin.Question = firstLine(r.answer.ask.Body)
