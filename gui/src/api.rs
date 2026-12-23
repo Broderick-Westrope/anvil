@@ -173,6 +173,17 @@ pub enum DisplayState {
 }
 
 impl DisplayState {
+    #[cfg(test)]
+    pub const KNOWN: [DisplayState; 7] = [
+        DisplayState::Working,
+        DisplayState::Error,
+        DisplayState::Done,
+        DisplayState::Waiting,
+        DisplayState::Interrupted,
+        DisplayState::Idle,
+        DisplayState::Closed,
+    ];
+
     /// The wire word; empty for [`DisplayState::Unknown`].
     pub fn as_str(self) -> &'static str {
         match self {
@@ -602,10 +613,9 @@ mod tests {
 
     #[test]
     fn a_display_state_reads_its_wire_word_and_an_unknown_one_still_decodes() {
-        for word in ["working", "error", "done", "waiting", "interrupted", "idle", "closed"] {
-            let read = state(serde_json::json!({"display_state": word}));
-            assert_ne!(read, DisplayState::Unknown, "{word}");
-            assert_eq!(read.as_str(), word);
+        for known in DisplayState::KNOWN {
+            let word = known.as_str();
+            assert_eq!(state(serde_json::json!({"display_state": word})), known, "{word}");
         }
         assert_eq!(state(serde_json::json!({"display_state": "paused"})), DisplayState::Unknown);
         assert_eq!(state(serde_json::json!({"display_state": ""})), DisplayState::Unknown);
@@ -614,24 +624,18 @@ mod tests {
 
     #[test]
     fn the_display_states_match_gos_lead_states() {
-        use DisplayState::*;
-        const KNOWN: [DisplayState; 7] = [Working, Error, Done, Waiting, Interrupted, Idle, Closed];
-        let listed = |s: DisplayState| match s {
-            Working | Error | Done | Waiting | Interrupted | Idle | Closed => KNOWN.contains(&s),
-            Unknown => true,
-        };
         let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/session/chief_leads.go")).unwrap();
         let block = &go[go.find("type LeadState string").unwrap()..];
         let block = &block[block.find("const (").unwrap()..block.find("\n)").unwrap()];
         let mut words: Vec<&str> =
             block.lines().filter_map(|l| l.split_once("LeadState = \"").map(|(_, rest)| rest.trim_end().trim_end_matches('"'))).collect();
-        let mut ours: Vec<&str> = KNOWN.iter().map(|s| s.as_str()).collect();
+        let mut ours: Vec<&str> = DisplayState::KNOWN.iter().map(|s| s.as_str()).collect();
         words.sort();
         ours.sort();
         assert_eq!(words, ours);
         for word in words {
             let read = state(serde_json::json!({"display_state": word}));
-            assert!(listed(read) && read != Unknown, "{word}");
+            assert!(DisplayState::KNOWN.contains(&read), "{word}");
         }
     }
 }
