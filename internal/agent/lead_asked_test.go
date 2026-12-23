@@ -365,16 +365,20 @@ func TestAskedRunRules(t *testing.T) {
 		}, from: "lead-a"},
 		"a prompt then a carried report": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}})
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
+		}},
+		"a prompt then a carried notice with no sources": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.carried(message.NoticeSourcesContent{}, false)
 		}},
 		"a prompt then a carried job": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}}})
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}}}, true)
 		}, prompted: true},
 		"a wake by one lead's report, then a carried report": {run: func(r *askedRun) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
-			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}, {ID: "call-1", Kind: message.NoticeSourceResult}}})
+			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}, {ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
 		}},
 		"a prompt then a cancelled call's notice": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
@@ -412,7 +416,7 @@ func TestAskedRunRules(t *testing.T) {
 	none.beginPrompt("go", nil, "m1", at)
 	none.beginWake()
 	none.delivered([]jobevents.ChildResult{report("lead-a")}, false)
-	none.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}})
+	none.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
 	asked, from := none.forLead()
 	require.Nil(t, asked, "a run from before the capture asks nothing")
 	require.Empty(t, from)

@@ -165,14 +165,15 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 }
 
 // carried records the sources of a notice that carried results the run's
-// branch missed. Their reports don't say which child sent them.
-func (r *askedRun) carried(sources message.NoticeSourcesContent) {
+// branch missed, ok when it had them. Their reports don't say which child
+// sent them.
+func (r *askedRun) carried(sources message.NoticeSourcesContent, ok bool) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.Kind == message.NoticeSourceResult }) {
+	if !ok || slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.Kind == message.NoticeSourceResult }) {
 		r.unnamedReport = true
 	}
 }

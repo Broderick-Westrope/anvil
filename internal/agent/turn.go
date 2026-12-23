@@ -457,8 +457,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 			prepared.Messages = append(prepared.Messages, aiMessages...)
 		}
 		if carried := t.carryMissedResults(callContext); carried != nil {
-			sources, _ := carried.NoticeSources()
-			t.call.asked.carried(sources)
+			t.call.asked.carried(carried.NoticeSources())
 			inject(carried)
 		}
 		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf(), t.wakeClosing())
