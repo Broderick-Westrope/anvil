@@ -12,6 +12,7 @@
 ## Gotchas
 
 - Config is read and written through a `*config.ConfigStore` the caller passes in, never global state.
+- A prompt submitted to the chief that the user didn't type must be marked with `QueuedInput.Untyped`, or leads its run starts say "You asked" with it (`internal/agent/lead_asked.go`).
 - Hooks run before permission checks.
 - Only a landed compaction (`Message.LandedCompaction`, one holding its `CompactionContent`) cuts the context; a failed or unfinished summary leaves a `compaction`-typed placeholder that must not, so never test `MessageType` alone.
 - Nothing tracks per-branch MCP enable state; old sessions' `mcp_toggle` messages still decode but nothing reads them.
