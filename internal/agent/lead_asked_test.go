@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/restart"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/skills"
 	"github.com/stretchr/testify/require"
@@ -828,4 +829,30 @@ func TestAPromptWithNothingWrittenAsksNothing(t *testing.T) {
 			require.Empty(t, from)
 		})
 	}
+}
+
+func TestAPromptARestartCarriedAsksNothing(t *testing.T) {
+	t.Parallel()
+	c, env, _, store := newRestartCoordinator(t)
+	calls := make(chan SessionAgentCall, 1)
+	c.setOrchestratorForTest(newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls <- call
+		return agentResultWithText("ok"), nil
+	}))
+	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.CarryPrompts(t.Context(), c.restarts.self, []restart.Prompt{{SessionID: sess.ID, Prompt: "Ship tally", Text: "Ship tally"}}))
+
+	require.NoError(t, c.ResumeAfterRestart(t.Context()))
+
+	var call SessionAgentCall
+	select {
+	case call = <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the carried prompt never ran")
+	}
+	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+	asked, from := call.asked.forLead()
+	require.Nil(t, asked, "the carry lost whether an agent wrote it or it answered an ask")
+	require.Empty(t, from)
 }
