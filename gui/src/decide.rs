@@ -107,8 +107,8 @@ impl State {
             .find(|item| &item.target == target)
             .map(|item| item.handle.clone())
             .or_else(|| match target {
-                Target::Lead(id) => self.model.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
-                Target::Closed(id) => self.home.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
+                Target::Lead(id) => self.model.lead(id).map(|lead| model::at_handle(&lead.handle)),
+                Target::Closed(id) => self.home.lead(id).map(|lead| model::at_handle(&lead.handle)),
                 Target::Question(id) => self.model.question(*id).map(|q| model::question_handle(&self.model, q)),
                 _ => None,
             })

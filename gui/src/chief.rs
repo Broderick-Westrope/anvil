@@ -305,7 +305,7 @@ impl State {
             Target::Closed(id) => ("closed".to_string(), model::label(self.home.lead(id)?)),
             Target::Handled(id) => {
                 let q = self.handled.iter().find(|q| q.question_id == *id)?;
-                let handle = format!("@{}", q.handle.trim_start_matches('@'));
+                let handle = model::at_handle(&q.handle);
                 return Some(Attach {
                     handle,
                     kind: "chief handled".into(),
@@ -383,7 +383,7 @@ impl State {
                     let mut item = Item::new(
                         Target::Handled(q.question_id),
                         Kind::Handled,
-                        format!("@{}", q.handle.trim_start_matches('@')),
+                        model::at_handle(&q.handle),
                         crate::model::question_title(&q.body).0,
                         q.resolved_at,
                     );

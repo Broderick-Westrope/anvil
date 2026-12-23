@@ -11,6 +11,7 @@ use rune::{
     memo, rich, row, text, text_input,
 };
 
+use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{Look, body, kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
@@ -18,14 +19,9 @@ use crate::app::State;
 use crate::attachments;
 use crate::chat::{self, Entry, Line};
 use crate::chief::handled_answer;
-use crate::model::{Item, Target};
+use crate::model::{self, Item, Target};
 use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
-
-fn clock(ms: i64) -> String {
-    let at = LocalTime::at(ms);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
 
 pub fn rail(s: &State, p: &Palette) -> El {
     let word =
@@ -706,7 +702,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).
 pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
-    let handle = format!("@{}", q.handle.trim_start_matches('@'));
+    let handle = model::at_handle(&q.handle);
     let label = s.model.lead(&q.lead_id).map(crate::model::label).filter(|l| !l.is_empty()).unwrap_or_else(|| q.lead_title.clone());
     let about = if label.is_empty() { handle } else { format!("{handle} · {label}") };
     let dismissed = handled_answer(q) == "dismissed";

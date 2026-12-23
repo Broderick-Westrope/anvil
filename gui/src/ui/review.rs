@@ -27,7 +27,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(recorded(s, lead, p));
     }
     if s.dock.mode == Mode::Feedback {
-        let who = format!("@{}", lead.handle.trim_start_matches('@'));
+        let who = model::at_handle(&lead.handle);
         let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
             .key("feedback-field")
             .label(format!("Feedback for {who}"))

@@ -530,9 +530,7 @@ impl State {
         }
         let Some(socket) = self.model.usage_socket() else { return };
         let to = self.now;
-        let at = rune::time::LocalTime::at(to);
-        let since_midnight = i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 + to.rem_euclid(1000);
-        let params = serde_json::json!({"from": to - since_midnight, "to": to});
+        let params = serde_json::json!({"from": crate::chief::midnight(to), "to": to});
         self.actions.read(actions::Call { socket, method: "usage.summary".into(), params }, actions::Read::Usage);
         self.usage_asked = Some(clock);
     }

@@ -601,9 +601,13 @@ pub struct Group {
     pub items: Vec<Item>,
 }
 
+/// A handle as shown, with one leading `@` whatever it was given.
+pub fn at_handle(handle: &str) -> String {
+    format!("@{}", handle.trim_start_matches('@'))
+}
+
 fn handle(raw: &str, fallback: &str) -> String {
-    let name = if raw.is_empty() { fallback } else { raw };
-    if name.starts_with('@') { name.to_string() } else { format!("@{name}") }
+    at_handle(if raw.is_empty() { fallback } else { raw })
 }
 
 pub fn question_handle(model: &Model, q: &Question) -> String {

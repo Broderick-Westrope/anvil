@@ -2,9 +2,9 @@
 //! running or stopped lead's specialists, trace and steer box with its receipts. A done lead's
 //! is `ui::review`.
 
-use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
+use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
 use crate::api::{DisplayState, Lead};
@@ -12,11 +12,6 @@ use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
-
-fn clock(ms: i64) -> String {
-    let at = LocalTime::at(ms);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
 
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
     match lead.display_state {
@@ -96,7 +91,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     }
     let idle = lead.display_state == DisplayState::Idle || waiting;
     if !stopped {
-        let who = format!("@{}", lead.handle.trim_start_matches('@'));
+        let who = model::at_handle(&lead.handle);
         let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
         out = out.child(section("Steer", p)).child(steer_box(s, &format!("Tell {who} something…"), &hint, false, p));
     }
