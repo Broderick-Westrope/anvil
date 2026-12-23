@@ -14,12 +14,9 @@ pub const ZOOM_MAX: f32 = ZOOMS[ZOOMS.len() - 1];
 pub const VIEW_MIN: f32 = 640.0;
 
 /// The zoom the window lays out at: the `chosen` one, less where a `window_width` window would
-/// leave the view narrower than `VIEW_MIN`, though never below 1 for that. The ratio is floored
-/// to 1/1024ths, so the window width `ui::view` works back from the last zoom gives that zoom
-/// again rather than one a rounding error off, which Rune would lay the window out again for.
+/// leave the view narrower than `VIEW_MIN`, though never below 1 for that.
 pub fn effective_zoom(chosen: f32, window_width: f32) -> f32 {
-    let fits = ((window_width / VIEW_MIN) * 1024.0 + 1e-3).floor() / 1024.0;
-    chosen.min(fits.max(1.0))
+    chosen.min((window_width / VIEW_MIN).max(1.0))
 }
 
 /// The reading columns' width (a sheet and its dock, home's conversation and composer).
@@ -438,6 +435,16 @@ mod tests {
             let rt = sheet_at((window, 800.0), chosen, false);
             assert_eq!(rt.zoom(), want, "a {window}pt window at {chosen}x");
             assert_eq!(rt.state.zoom, chosen, "the chosen size stays");
+        }
+    }
+
+    #[test]
+    fn the_window_width_worked_back_from_a_capped_zoom_gives_that_zoom_again() {
+        for tenth in 6400..=12800 {
+            let window = tenth as f32 / 10.0;
+            let zoom = super::effective_zoom(2.0, window);
+            let again = super::effective_zoom(2.0, window / zoom * zoom);
+            assert_eq!(again, zoom, "a {window}pt window");
         }
     }
 
