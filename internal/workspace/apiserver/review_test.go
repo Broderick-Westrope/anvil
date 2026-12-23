@@ -342,14 +342,18 @@ func (r recordingLeadCaller) DismissChiefAsk(ctx context.Context, id int64) erro
 }
 
 func TestAReviewSentThroughALeadIsMarkedUntyped(t *testing.T) {
-	h := startChief(t)
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	rec := recordingLeadCaller{Coordinator: f.Workspace.App().AgentCoordinator, opts: make(chan agent.MessageLeadOptions, 1)}
+	f.Workspace.App().AgentCoordinator = rec
+	h := serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, chief.ID)
 	_, leadID, repo := leadOwningRepo(t, h)
-	rec := recordingLeadCaller{Coordinator: h.f.Workspace.App().AgentCoordinator, opts: make(chan agent.MessageLeadOptions, 1)}
-	h.f.Workspace.App().AgentCoordinator = rec
 	h.f.Provider.Enqueue(branchfixtureText("noted"))
 
 	var got api.ReviewResult
-	_, err := h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
 
 	require.NoError(t, err)
 	require.Equal(t, leadID, got.SessionID)
