@@ -622,13 +622,29 @@ mod tests {
         assert_eq!(state(serde_json::json!({})), DisplayState::Unknown);
     }
 
+    fn lead_states(go: &str) -> Vec<&str> {
+        go.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                let line = line.strip_prefix("const ").unwrap_or(line);
+                let mut parts = line.split_whitespace();
+                let (_name, ty, eq, word) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+                let word = word.strip_prefix('"')?.strip_suffix('"')?;
+                (ty == "LeadState" && eq == "=" && parts.next().is_none_or(|rest| rest.starts_with("//"))).then_some(word)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_lead_state_scanner_reads_constants_inside_and_outside_blocks() {
+        let go = "type LeadState string\n\nconst (\n\tLeadWorking LeadState = \"working\"\n\tLeadDone    LeadState = \"done\" // finished\n)\n\nconst LeadPaused LeadState = \"paused\"\n\nfunc (s LeadState) String() string { return string(s) }\n";
+        assert_eq!(lead_states(go), ["working", "done", "paused"]);
+    }
+
     #[test]
     fn the_display_states_match_gos_lead_states() {
         let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/session/chief_leads.go")).unwrap();
-        let block = &go[go.find("type LeadState string").unwrap()..];
-        let block = &block[block.find("const (").unwrap()..block.find("\n)").unwrap()];
-        let mut words: Vec<&str> =
-            block.lines().filter_map(|l| l.split_once("LeadState = \"").map(|(_, rest)| rest.trim_end().trim_end_matches('"'))).collect();
+        let mut words = lead_states(&go);
         let mut ours: Vec<&str> = DisplayState::KNOWN.iter().map(|s| s.as_str()).collect();
         words.sort();
         ours.sort();
