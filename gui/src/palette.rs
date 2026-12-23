@@ -335,7 +335,11 @@ impl State {
                 handle: row.item.handle.clone(),
                 subtitle: row.state.unwrap_or_default().as_str().to_string(),
                 hint: String::new(),
-                pick: Pick::Complete(format!("{} {}", model::at_handle(row.handle.as_deref().unwrap_or_default()), text.unwrap_or_default())),
+                pick: Pick::Complete(format!(
+                    "{} {}",
+                    model::at_handle(row.handle.as_deref().unwrap_or_default()),
+                    text.unwrap_or_default()
+                )),
             })
             .collect()
     }

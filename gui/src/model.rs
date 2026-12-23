@@ -1029,6 +1029,13 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_gets_exactly_one_at() {
+        assert_eq!(at_handle("x"), "@x");
+        assert_eq!(at_handle("@x"), "@x");
+        assert_eq!(at_handle(""), "@");
+    }
+
+    #[test]
     fn a_question_keeps_its_newest_copy_across_endpoints() {
         let mut model = two_hosts();
         let q = |state: &str, at: i64| json!({"question_id": 9, "lead_id": "l1", "chief_id": "c-topics", "state": state, "updated_at": at});
