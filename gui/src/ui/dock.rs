@@ -181,10 +181,9 @@ fn field_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-/// A single-line field submits on any Return, so plain Return is swallowed here and only ⌘↵
-/// reaches the submit.
+/// A single-line field submits on any Return, so every Return but ⌘↵ is swallowed here.
 fn followup_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ev.key == Key::Enter && !ev.mods.cmd {
+    if ev.key == Key::Enter && !crate::compose::is_send(ev) {
         return true;
     }
     field_keys(s, ev, tx)
@@ -241,13 +240,9 @@ fn permission_bar(s: &State, p: &Palette) -> El {
                 .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.send_followup(tx))),
         );
     }
-    let followup = col()
-        .grow(1.0)
-        .min_w(180.0)
-        .mr(12.0)
-        .gap(4.0)
-        .child(field)
-        .child(text("Sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3).truncate());
+    let followup = col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(
+        text("Sends as deny with your question; the lead will ask again. · ⌘Enter sends").font(sans(12.0, 400.0)).color(p.ink3).truncate(),
+    );
     row().child(followup).child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx))).child(button(
         "dock-allow",
         "Allow once",
