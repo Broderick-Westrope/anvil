@@ -504,6 +504,42 @@ mod tests {
     }
 
     #[test]
+    fn at_every_text_size_the_keys_and_the_palette_fit_the_window() {
+        let mut outside = Vec::new();
+        for zoom in super::ZOOMS {
+            for size in [(1440.0, 900.0), (1280.0, 800.0)] {
+                for card in ["keys", "palette"] {
+                    let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+                    rt.window_focus(true);
+                    rt.update(|s: &mut State, _: &mut rune::Tx| {
+                        s.select(Some(crate::model::Target::Lead("lead-lint".into())));
+                        s.zoom = zoom;
+                        if card == "keys" {
+                            s.open_keys();
+                        } else {
+                            s.toggle_palette();
+                            s.palette.query = rune::TextEdit::new(">");
+                        }
+                    });
+                    rt.frame(0.0);
+                    rt.frame(1.0);
+                    let r = rect_of(&rt, card);
+                    let bottom = size.1 / zoom;
+                    if r[1] + r[3] > bottom + 0.5 {
+                        outside.push(format!("{card} in {size:?} at {zoom}x ends at {}, the window at {bottom}", r[1] + r[3]));
+                    }
+                    let foot = if card == "keys" { "keys-body" } else { "palette-foot" };
+                    let f = rect_of(&rt, foot);
+                    if f[1] + f[3] > r[1] + r[3] + 0.5 {
+                        outside.push(format!("{foot} in {size:?} at {zoom}x ends at {}, its card at {}", f[1] + f[3], r[1] + r[3]));
+                    }
+                }
+            }
+        }
+        assert!(outside.is_empty(), "{outside:#?}");
+    }
+
+    #[test]
     fn the_titlebar_band_zooms_with_the_top_bar_so_the_traffic_lights_stay_centred() {
         for zoom in [0.8, 1.0, 1.5, 2.0] {
             let rt = sheet_at((1440.0, 900.0), zoom, false);
