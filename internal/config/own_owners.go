@@ -14,7 +14,7 @@ import (
 // lift confirm rules on their repositories.
 func loadTrustedOwnGitHubOwners(paths []string) ([]string, error) {
 	options, err := loadTrustedBlock(paths, "options")
-	if err != nil || options == nil {
+	if err != nil {
 		return nil, err
 	}
 	value := gjson.GetBytes(options, "own_github_owners")
