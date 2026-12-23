@@ -222,9 +222,10 @@ func (r *askedRun) carried() {
 
 // forLead returns what a lead the run starts now was asked: the prompt or
 // answer that started the run, or the session to inherit from, the one
-// lead whose report, from a call that took nothing from the user, woke it. Both are empty when that isn't known for
-// sure: a run that heard a report or a lead's question may be acting on
-// it, and a wake by a job or several leads has no one ask behind it.
+// lead whose report, from a call that took nothing from the user, woke
+// it. Both are empty when that isn't known for sure: a run that heard a
+// report or a lead's question may be acting on it, and a wake by a job or
+// several leads has no one ask behind it.
 func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	if r == nil {
 		return nil, ""

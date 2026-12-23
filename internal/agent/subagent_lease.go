@@ -223,7 +223,6 @@ func (l *subagentLease) take() []message.InjectionContent {
 	return injectionsOf(taken)
 }
 
-// deliveredInjections returns the injections persisted during the call.
 // tookUserInput says whether the call delivered a message or answer from
 // the user.
 func (l *subagentLease) tookUserInput() bool {
@@ -232,6 +231,7 @@ func (l *subagentLease) tookUserInput() bool {
 	return l.userInput
 }
 
+// deliveredInjections returns the injections persisted during the call.
 func (l *subagentLease) deliveredInjections() []message.InjectionContent {
 	l.mu.Lock()
 	defer l.mu.Unlock()
