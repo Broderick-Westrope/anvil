@@ -65,10 +65,28 @@ func askedRunOf(ctx context.Context) *askedRun {
 // which went to the chief instead: "About <handle>: ".
 var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
 
+// quoteHeading heads a quote the GUI puts on a prompt, over its "> "
+// lines: "About @<handle> (<kind>):".
+var quoteHeading = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]* \([^\n]*\):(?:\n|$)`)
+
+// withoutQuotes returns prompt without the quotes that head it.
+func withoutQuotes(prompt string) string {
+	for quoteHeading.MatchString(prompt) {
+		_, rest, _ := strings.Cut(prompt, "\n")
+		rest = strings.TrimLeft(rest, "\n")
+		for strings.HasPrefix(rest, ">") {
+			_, rest, _ = strings.Cut(rest, "\n")
+		}
+		prompt = strings.TrimLeft(rest, "\n")
+	}
+	return prompt
+}
+
 // beginPrompt records the user's prompt, sent as messageID, as what
 // started the run, unless something already did or an agent wrote it: as
 // typed when known, else with its skills and commands collapsed to their
-// names, and without a forward's prefix.
+// names, and without a forward's prefix or the quotes heading it. A prompt
+// with nothing written but those records nothing.
 func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, messageID string, at time.Time) {
 	if r == nil {
 		return
@@ -82,14 +100,19 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 	if r.byAgent {
 		return
 	}
-	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
-	typed = forwardPrefix.ReplaceAllString(typed, "")
-	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(typed, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
 	if r.answer != nil {
-		r.origin.Kind = session.LeadAskedAnswer
-		r.origin.Question = firstLine(r.answer.ask.Body)
-		r.origin.Text = cutChars(r.answer.text, askedMaxChars)
+		r.origin = &session.LeadAsked{
+			Kind: session.LeadAskedAnswer, Question: firstLine(r.answer.ask.Body), Text: cutChars(r.answer.text, askedMaxChars),
+			At: at.UnixMilli(), ChiefMessageID: messageID,
+		}
+		return
 	}
+	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
+	typed = strings.TrimSpace(withoutQuotes(forwardPrefix.ReplaceAllString(typed, "")))
+	if typed == "" {
+		return
+	}
+	r.origin = &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: askedText(typed, attachments), At: at.UnixMilli(), ChiefMessageID: messageID}
 }
 
 // beginWake records that notices started the run, unless something

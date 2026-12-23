@@ -772,3 +772,60 @@ func TestAForwardedPromptIsAskedWithoutItsPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
+	t.Parallel()
+	mockPNG := []message.Attachment{{FileName: "mock.png", MimeType: "image/png", Content: []byte("x")}}
+	tests := map[string]struct {
+		prompt      string
+		attachments []message.Attachment
+		want        string
+	}{
+		"a quoted report":           {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
+		"a heading without @":       {prompt: "About tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
+		"stacked quotes":            {prompt: "About @ferry-sync (report):\n\n> b\n\nAbout @tally-lint (report):\n\n> first\n> second\n\nmine", want: "mine"},
+		"a quote with a blank line": {prompt: "About @tally-lint (ask q4):\n\n> one\n>\n> two\n\nShip it\n> and this", want: "Ship it\n> and this"},
+		"attachments under a quote": {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nMatch this", attachments: mockPNG, want: "Match this\nAttached: mock.png"},
+		"a heading mid-prompt":      {prompt: "Look\n\nAbout @tally-lint (report):\n\n> Fixed.", want: "Look\n\nAbout @tally-lint (report):\n\n> Fixed."},
+		"words for a handle":        {prompt: "About the docs (all):\n\n> x\n\ny", want: "About the docs (all):\n\n> x\n\ny"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &askedRun{}
+
+			r.beginPrompt(tc.prompt, tc.attachments, "msg-1", time.UnixMilli(3))
+
+			asked, _ := r.forLead()
+			require.NotNil(t, asked)
+			require.Equal(t, tc.want, asked.Text)
+		})
+	}
+}
+
+func TestAPromptWithNothingWrittenAsksNothing(t *testing.T) {
+	t.Parallel()
+	mockPNG := []message.Attachment{{FileName: "mock.png", MimeType: "image/png", Content: []byte("x")}}
+	tests := map[string]struct {
+		prompt      string
+		attachments []message.Attachment
+	}{
+		"only a quote":             {prompt: "About @tally-lint (report):\n\n> Fixed.\n\n"},
+		"only a quote, no newline": {prompt: "About @tally-lint (report):\n\n> Fixed."},
+		"a quote and attachments":  {prompt: "About @tally-lint (report):\n\n> Fixed.\n\n \n", attachments: mockPNG},
+		"only attachments":         {prompt: "", attachments: mockPNG},
+		"only whitespace":          {prompt: " \n\t"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := &askedRun{}
+
+			r.beginPrompt(tc.prompt, tc.attachments, "msg-1", time.UnixMilli(3))
+
+			asked, from := r.forLead()
+			require.Nil(t, asked)
+			require.Empty(t, from)
+		})
+	}
+}
