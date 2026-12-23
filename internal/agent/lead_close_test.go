@@ -436,7 +436,6 @@ func TestALeadCloseThatRecordedNothingEndsSilently(t *testing.T) {
 	notice := queuedResult(t, f.store, f.chief.ID)
 	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.Equal(t, jobevents.WakeNever, notice.Wake, "the notice waits for the chief's next turn")
-	require.True(t, notice.Aside, "a closed lead reports nothing to act on")
 	require.NotZero(t, f.lead(t).ClosedAt)
 }
 
@@ -455,7 +454,6 @@ func TestALeadCloseThatCommittedEndsSilently(t *testing.T) {
 	notice := queuedResult(t, f.store, f.chief.ID)
 	require.Contains(t, notice.Text, fmt.Sprintf("Lead %s is closed.", f.handle))
 	require.Equal(t, jobevents.WakeNever, notice.Wake, "a close that recorded something still waits for the chief's next turn")
-	require.True(t, notice.Aside)
 }
 
 // addCall stores an assistant message calling tool with input in the

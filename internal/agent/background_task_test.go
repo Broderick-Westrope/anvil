@@ -133,7 +133,6 @@ func TestBackgroundTaskCancelledByHumanDoesNotWake(t *testing.T) {
 
 	result := queuedResult(t, store, parent.ID)
 	require.Equal(t, jobevents.WakeNever, result.Wake)
-	require.False(t, result.Aside, "the parent may redo a cancelled call's work")
 	require.Contains(t, result.Text, ") cancelled:")
 	require.Contains(t, result.Text, "Subagent cancelled by human.")
 	require.Eventually(t, func() bool {
@@ -208,7 +207,6 @@ func TestInterruptBackgroundTasksRecordsEachAsInterrupted(t *testing.T) {
 	require.Equal(t, session.SubagentCallInterrupted, call.State)
 	result := queuedResult(t, store, parent.ID)
 	require.Equal(t, jobevents.WakeNever, result.Wake)
-	require.False(t, result.Aside, "the parent may redo an interrupted call's work")
 	require.Contains(t, result.Text, "interrupted by an Anvil quit, reload or crash")
 
 	resp, err := c.runSubAgent(t.Context(), backgroundParams(parent.ID, "call-2", backingOff))

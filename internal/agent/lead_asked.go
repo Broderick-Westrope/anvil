@@ -41,16 +41,15 @@ type askedRun struct {
 	origin    *session.LeadAsked
 	wake      bool
 	// wokeByReport is set when the notice that started a wake carried a
-	// lead's waking report and no job events.
+	// lead's report.
 	wokeByReport bool
-	questioned   bool
+	// unsure is set once the run heard something no lead's ask stands
+	// behind, which it may be acting on.
+	unsure bool
 	// heard is set once a notice has reached the run.
 	heard bool
 	// reporters are the child sessions whose reports reached the run.
 	reporters []string
-	// unnamedReport is set once a report reached the run from a child it
-	// can't name.
-	unnamedReport bool
 }
 
 type askedRunKey struct{}
@@ -151,35 +150,33 @@ func (r *askedRun) beginWake() {
 }
 
 // delivered records the notices one delivery brought the run, and
-// whether it carried job events. A call's notice counts as a report unless
-// it's aside, a closed or waiting lead's: the chief may redo a cancelled or
-// interrupted call's work. A waking update, a watch's or a lead's job
-// notice, comes from no lead the run can name.
+// whether it carried job events. Only a call's notice names a lead, and
+// counts as its report whatever the call's state: the chief may redo a
+// cancelled call's work or act on a closing lead's last words. Job events,
+// a lead's question, an update (a watch's, or "You answered") and a notice
+// from a child the run can't name have no lead's ask behind them.
 func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if jobs {
+		r.unsure = true
+	}
 	reported := false
 	for _, res := range results {
-		switch {
-		case res.Kind == jobevents.ResultChild && !res.Aside:
-			reported = true
-			switch {
-			case res.Source == "":
-				r.unnamedReport = true
-			case !slices.Contains(r.reporters, res.Source):
-				r.reporters = append(r.reporters, res.Source)
-			}
-		case res.Kind == jobevents.ResultQuestion:
-			r.questioned = true
-		case res.Kind == jobevents.ResultUpdate && res.Wake != jobevents.WakeNever:
-			r.unnamedReport = true
+		if res.Kind != jobevents.ResultChild || res.Source == "" {
+			r.unsure = true
+			continue
+		}
+		reported = true
+		if !slices.Contains(r.reporters, res.Source) {
+			r.reporters = append(r.reporters, res.Source)
 		}
 	}
 	if r.wake && !r.heard {
-		r.wokeByReport = reported && !jobs
+		r.wokeByReport = reported
 	}
 	r.heard = true
 }
@@ -194,7 +191,7 @@ func (r *askedRun) carried(sources message.NoticeSourcesContent, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !ok || slices.ContainsFunc(sources.Sources, func(src message.NoticeSource) bool { return src.Kind == message.NoticeSourceResult }) {
-		r.unnamedReport = true
+		r.unsure = true
 	}
 }
 
@@ -210,7 +207,7 @@ func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case r.unnamedReport || r.questioned:
+	case r.unsure:
 	case r.origin != nil && len(r.reporters) == 0:
 		asked := *r.origin
 		return &asked, ""
