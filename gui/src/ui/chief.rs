@@ -409,7 +409,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
     let (view, within, right) = match &offer.source {
         Source::Reply(line) => (cx.layout("chief-msgs")?, Some(cx.window_layout(&format!("chief-line-{line}"))?), width),
         Source::Sheet(target) => {
-            let right = if s.chief_open { width - theme::chief_width(width, s.zoom) } else { width };
+            let right = if s.chief_open { width - theme::chief_width(width) } else { width };
             (cx.layout(&super::sheet_scroll_key(target))?, None, right)
         }
     };

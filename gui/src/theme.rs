@@ -67,10 +67,6 @@ pub fn palette() -> Palette {
 /// search and cost (`ui::bar_fit`'s ~175pt) beside the traffic lights, and a row's handle
 /// beside its 44pt age, still fit.
 pub const QUEUE_MIN: f32 = 240.0;
-/// The narrowest the chief's overlay gets under large text, in view points, so a reply still
-/// reads as lines rather than a few words each, and the composer keeps its buttons; it covers
-/// the sheet only while open.
-pub const CHIEF_MIN: f32 = 280.0;
 
 /// The queue column's width in view points for a window `width` view points wide at `zoom`: the
 /// mock's breakpoints set it in window points, so it keeps its window size as the text zooms,
@@ -89,13 +85,9 @@ fn queue_window_width(width: f32) -> f32 {
     }
 }
 
-/// The chief pane's width in view points for a window `width` view points wide at `zoom`, as
-/// `queue_width` does it, down to `CHIEF_MIN`.
-pub fn chief_width(width: f32, zoom: f32) -> f32 {
-    (chief_window_width(width * zoom) / zoom).max(CHIEF_MIN)
-}
-
-fn chief_window_width(width: f32) -> f32 {
+/// The chief pane's width for a view `width` wide, as the mock's breakpoints set it. It's a
+/// reading pane, so unlike the chrome it zooms with its text.
+pub fn chief_width(width: f32) -> f32 {
     if width >= 1800.0 {
         420.0
     } else if width < 1360.0 {

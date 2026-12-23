@@ -47,7 +47,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(sheet::focus_pane(s, &p))
         .children(s.selected.is_some().then(|| chief::rail(s, &p)));
     window
-        .children(chief::overlay(s, theme::chief_width(width, s.zoom), &p))
+        .children(chief::overlay(s, theme::chief_width(width), &p))
         .children(chief::quote_button(s, cx, width, &p))
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())

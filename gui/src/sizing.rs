@@ -308,14 +308,13 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_rail_gutters_and_chief_keep_their_window_size_under_zoom() {
+    fn the_queue_rail_and_gutters_keep_their_window_size_under_zoom() {
         let close = |a: f32, b: f32| (a - b).abs() < 0.5;
         for zoom in [1.0, 1.1, 1.25] {
             let rt = sheet_at((1440.0, 900.0), zoom, true);
             let window = |key: &str| rect_of(&rt, key)[2] * zoom;
             assert!(close(window("queue"), 316.0), "queue {} window points at {zoom}x", window("queue"));
             assert!(close(window("chief-rail"), theme::RAIL_WIDTH), "rail {} at {zoom}x", window("chief-rail"));
-            assert!(close(window("chief-pane"), 380.0), "chief {} at {zoom}x", window("chief-pane"));
         }
         for zoom in [1.0, 1.1] {
             let rt = sheet_at((1100.0, 900.0), zoom, false);
@@ -327,12 +326,29 @@ mod tests {
     }
 
     #[test]
-    fn under_large_text_the_queue_and_chief_stop_at_their_floors() {
+    fn under_large_text_the_queue_stops_at_its_floor() {
         for zoom in [1.5, 1.75, 2.0] {
             let rt = sheet_at((1440.0, 900.0), zoom, true);
-            let (queue, chief) = (rect_of(&rt, "queue")[2], rect_of(&rt, "chief-pane")[2]);
+            let queue = rect_of(&rt, "queue")[2];
             assert!((queue - theme::QUEUE_MIN).abs() < 0.01, "queue {queue} at {zoom}x");
-            assert!((chief - theme::CHIEF_MIN).abs() < 0.01, "chief {chief} at {zoom}x");
+        }
+    }
+
+    #[test]
+    fn the_chiefs_overlay_reads_as_main_set_it_for_the_view_width() {
+        for (window, zoom, want) in [
+            (1440.0, 1.0, 380.0),
+            (1440.0, 1.25, 340.0),
+            (1440.0, 1.5, 340.0),
+            (1440.0, 2.0, 340.0),
+            (2560.0, 1.0, 420.0),
+            (2560.0, 1.25, 420.0),
+            (2560.0, 1.5, 380.0),
+            (2560.0, 2.0, 340.0),
+        ] {
+            let rt = sheet_at((window, 900.0), zoom, true);
+            let chief = rect_of(&rt, "chief-pane")[2];
+            assert!((chief - want).abs() < 0.01, "chief {chief} view points in a {window}pt window at {zoom}x, want {want}");
         }
     }
 
