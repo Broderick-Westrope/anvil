@@ -1,30 +1,31 @@
 # Leads as Tabs Design Doc
 
-**TL;DR:** In the GUI, a lead becomes a thread Brodie opens and talks to directly: its whole conversation, what he asked that started it, its questions in place, and a composer that steers it while it runs and resumes it when it doesn't. Open leads sit in tabs above the focus pane; the queue stays the triage list. The key decision is that a message Brodie sends a lead stays between him and the lead: the chief learns of it from notices on its next turn and is never woken by it.
+**TL;DR:** In the GUI, a lead becomes a thread Brodie opens and talks to directly: its whole conversation, what he asked that started it, its questions in place, and a composer that steers it while it runs and carries on the conversation when it doesn't. Open leads sit in tabs above the focus pane; the queue stays the triage list. The key decision is that a conversation Brodie has with a lead stays between him and the lead: it doesn't replace the lead's report, and the chief reads it on its next turn instead of being woken by it.
 
 **Problem:** The GUI is an attention queue over one chief. When a lead asks something or finishes, Brodie has to recall which lead it is, its context and what he asked for originally, and he can't see it in a thread (`notes.md` § T90 in the topics hub, 23 Dec). The lead sheet shows a working lead's last 200 tool calls as trace lines and a done or failed lead's report, never the lead's own words in between; and a message to a lead that isn't running goes to the chief as "About @handle: …", so discussing the work with the agent that holds its context means going through one that doesn't. The TUI can show a lead's full session; the GUI can't (gap list, `tooling/reports/2026-12-23 GUI vs TUI gap list.md`, rank 1).
 
-**Goal:** From the GUI, Brodie can open any lead, see what he asked that started it, read everything it has said and done since its brief, answer its questions where they were asked, steer or interrupt it while it runs, and carry on a conversation with it after it stops, without the chief relaying or waking. Several leads stay open in tabs.
+**Goal:** From the GUI, Brodie can see on any lead what he asked that started it, open it and read everything it has said and done since its brief, answer its questions where they were asked, steer or interrupt it while it runs, and talk with it after it stops, without the chief relaying or waking. Several leads stay open in tabs.
 
 **Scope:**
-- In, as four slices built and landed in order:
-  1. **Server, with the minimal GUI use:** a lead's `asked` (what Brodie asked that led to it) on the contract and on the question card and queue row; `lead.message {direct}` that delivers to the lead whether or not it runs, and never to the chief; the lead prompt rule for direct messages; the GUI's Retry, Resume and steer box switched to `direct`.
-  2. **The read-only thread:** a lead's whole conversation in the focus pane under its existing cards.
-  3. **The composer:** send, interrupt and stop from the thread.
-  4. **Tabs.**
+- In, as five slices, each built and landed before the next:
+  - **1a `asked`:** what Brodie asked that led to each lead, on the contract and on the question card, done and failed cards and the queue row's tooltip.
+  - **1b `direct`:** `lead.message {direct}`, a conversation with a lead that never goes to the chief, doesn't wake it and doesn't replace the lead's report; the lead prompt rule; the GUI's steer box switched to it.
+  - **2 The read-only thread:** a lead's whole conversation in the focus pane under its existing cards, with `message.list` windowing.
+  - **3 The composer:** send, interrupt and stop from the thread.
+  - **4 Tabs.**
 - Out, each as its own later doc in this order (prior art report § What to borrow):
   1. Ordinary sessions in the GUI (list, open, start, talk): the thread built here is the session view they need.
   2. A side chat on a running lead (Xum `/side`, Claude Code `/btw`). Until then, "ask a lead while it works" is a steer phrased as a question.
-  3. The chief on demand, which searches leads and sessions and then goes away. Brodie asked to keep the current chief working until he has tried this shape (`notes.md` § T90); nothing here changes the chief beyond the notices it reads.
+  3. The chief on demand, which searches leads and sessions, starts leads (including from a new tab, his "start leads as tabs"), then goes away. Brodie asked to keep the current chief working until he has tried this shape (`notes.md` § T90).
   4. Grouping several leads per topic in the queue (reflection question 4) and search by original ask, PR or URL.
   5. A board: the prior art found none that helps beyond a list grouped by attention state, which the queue is (report row 13).
 
 **Constraints:**
 - A contract change and the GUI's use of it land in the same PR (`gui/AGENTS.md`). Migrations stay additive and idempotent; prompt changes update the orchestrator cassettes (`AGENTS.md` § Gotchas).
-- The thread follows `gui/AGENTS.md` § Showing a transcript (the TUI's turn fold): it is not one row per tool call.
-- `message.list` returns a whole session with full tool outputs. Slice 2 adds an additive `before`/`limit` window to it (newest first, cursor kept for the stream) so opening a long lead, or several in tabs, doesn't fetch everything.
+- The thread follows `gui/AGENTS.md` § Showing a transcript (the TUI's turn fold): not one row per tool call.
 - `tooling-gui-polish` is cleaning up `gui/` at the same time: each slice rebases onto `main` first, avoids files its open PRs touch, and lands before the next starts.
 - Sends follow Brodie's 22 Dec call that a prompt sends on ⌘Enter, not Enter (topics `open.md` § Tonight). Every send to a lead keeps the 5s client-side hold with Undo.
+- The current chief keeps working: what it delegated (Retry, Resume, Request changes on a done lead) keeps today's routing and wakes.
 
 **Design:**
 
@@ -35,75 +36,85 @@ sequenceDiagram
     participant L as Lead
     participant C as Chief
     B->>S: lead.message {session_id, text, direct: true}
-    alt lead running
-        S->>L: steer (user-sourced injection) at next tool boundary, or interrupt
-        Note over S,L: unread when the call ends: kept and resumed, never sent to the chief
-    else lead stopped, failed, done or idle
-        S->>L: resume its call with the text as a user-sourced injection
+    alt lead running, steer accepted
+        S->>L: human-sourced steer at next tool boundary, or interrupt
+    else lead stopped, done, idle, or finalising
+        S->>L: resume its call with a human-sourced injection
     end
     L-->>S: messages stream on session:<lead>
     S-->>B: thread updates live
-    S-->>C: non-waking notices: "You messaged @x: …" once read, and its reply when the call ends
+    S-->>C: non-waking notices: "You messaged @x: …" once read, then the reply's first line
 ```
 
-*Asked.* When the chief's `task` call starts a lead (`recordTaskCall`), the server walks the chief's branch back from the assistant message making the call to the nearest message Brodie wrote: a prompt, a queued prompt injected mid-run, or his answer to a chief ask (with the "About @chief (answer to ask q…)" prefix stripped). Harness prompts (after compaction), carried prompts after a restart and notices don't count. If the walk reaches the turn's start without one, the turn was a wake: the lead inherits the `asked` of the lead whose report woke the chief, marked "via @x"; when several reports came in one wake, the first in the notice. The `lead` entity gains `asked {kind, text, at, chief_message_id, via}`: `kind` is `prompt`, `answer` or `inherited`; `text` is the first 500 characters as he wrote them, attachments named, not inlined. It's recorded once at start in a new `leads` column and never changes. Leads from before this ships, or with nothing found, have none and show none. (`origin` is already `session.Subagent.Origin`, hence the name.)
+*1a Asked.* Admission already knows what starts each chief run. It records that in the run's context: a prompt Brodie typed (his text), his answer to a chief ask (the ask's question and his answer kept apart), or a wake (the leads whose reports it carries). The chief's `task` call reads it at `recordTaskCall` and stores it once, in a new `leads` column, when it starts a lead. The `lead` entity gains `asked {kind, text, question, at, chief_message_id, via}`:
+- `prompt`: his text, first 500 characters, attachments named, not inlined.
+- `answer`: shown as "You answered 'Point ferry at v0.1.1?': Yes".
+- A wake carrying exactly one lead's report: that lead's `asked`, with `via` naming it. A wake with several sources, a question wake or a job wake: none, since a confidently wrong "You asked" is worse than none.
+- Leads from before this ships have none.
+The GUI shows "You asked: <first line>" (or the answer form, "via @x" when inherited) beside the lead's label on the question card, the done and failed cards and the queue tooltip; the label stays because his prompts are often terse ("yes, go ahead").
 
-*Direct messages.* `lead.message` gains `direct` (default false: without it, behaviour is unchanged for the chief and the TUI).
-- Running lead: steer as today (`interrupt` as given), but with a sender that keeps an unread steer with the lead instead of forwarding it to the chief: if the call ends first, the server resumes the lead with it, as below. A steer sent while the lead's last step streams still reaches the lead.
-- Lead not running: resume its call over the path that delivers Brodie's answers to a stopped lead (`sendToLead`, `resumeSubagent`, under the lead lease), with a new `resumeOptions.direct`. The text goes in as an injection with `Source: user`, as steers already do, so the lead and the GUI can tell Brodie's words from the chief's resume prompts. The call's end notice is `WakeNever`, unless the lead asked the chief something in that call, which wakes it as any `ask_chief` does.
-- The chief hears through non-waking `ResultUpdate` notices: "- You messaged @x: <first line>" once the lead reads the message (on read, as `userAnswerNotice` does, so a returned message never shows), and the lead's reply when the call ends. It reads them on its next turn.
-- Refusals map to wire reasons: closed (`lead_closed`), runs in another process (`wrong_host`), and the finishing wait's `IsError` response, which `MessageLead` checks as `AnswerLeadQuestion` does.
+*1b Direct.* `lead.message` gains `direct` (default false; without it nothing changes).
+- Running lead: steer with `Source: human` as today (`interrupt` as given). If the call is finalising and refuses the steer, go to the resume path below instead of `forwardToChief`; `acquireOrFollowUp` already waits up to 10s for a finishing call. A steer pending when the call fails or is cancelled goes back to the client that sent it, as today's hand-back does, so Stop stays a stop.
+- Lead not running: resume its call through `sendToLead` and `resumeSubagent` with a new `resumeOptions.direct`, the text as a human-sourced injection of a new injection kind (`direct`) so the lead and the GUI see it as Brodie's and the durable result notice lists it (`injectionSummary` skips `resume`).
+- The wake is decided when the call ends: `WakeNever` only when every injection the call took was Brodie's direct text; if the chief's own `task resume` became a follow-up of the call, the usual `stateWake`. An `ask_chief` in the call wakes the chief through its own notice, as now.
+- Direct calls are marked as user closes are (a `user-direct-` message ID prefix, as `UserCloseMessagePrefix`). The lead's `result` (`last_call_result`) and `unseen` skip them, so the queue row, done card and `Read:` line keep the last report, and a chat reply doesn't mark the lead unseen. The thread shows the reply.
+- The chief hears through non-waking notices: `leadSteersNotice` already says "- You messaged @x: <first line>" once a human-sourced injection is read; the call's end adds the reply's first line. It reads both on its next turn.
+- `direct` survives a restart: the restart marker and `callEnd` carry it (new marker column), so a direct call cut by a nightly install doesn't wake the chief when it resumes.
+- Refusals map to existing wire reasons: `lead_closed`, `running_elsewhere`, and `lead_finishing` (the 10s wait returns `ErrLeadFinishing` instead of untyped text).
 - `lead.md` gains one rule: a message from the user, not the chief, gets a conversational answer to him; give the usual report only when the work's state changed.
+- GUI: the steer box sends `direct`; its "returned to the chief" receipt becomes "returned" (it now comes back to the box). Retry, Resume and Request changes keep today's routing (Your call 1).
 
-*Asked where the pain is.* The question card in the dock, the done and failed cards and the queue row's tooltip show "You asked: <first line of asked>" (with "via @x" when inherited), so the question card answers "what did I ask" without opening the thread.
+*2 The thread.* The focus pane for a lead shows: a header (handle, label, state, cost, PR chips, and the full `asked`, which scrolls the chief pane to `chief_message_id` on click); the existing decision, failure or review card, unchanged; then the conversation in turns per the transcript rule, for every lead state, closed included, live while selected. The brief opens collapsed to its first lines. Tool rows read as `readable.rs` words them and open to input and output (bash output, file content, an edit's diff, images); a specialist call is one row that opens to its own session's steps. Brodie's direct messages and answers show as his; the chief's resume prompts as the chief's. Each `ask_chief` call shows its question in place with its state and, while open, the dock's Accept, Edit and Write my own. `message.list` gains an additive `before`/`limit` window over `ListNewest`, cut at turn starts and keeping each tool result with its call; tool outputs past a few KB come trimmed and are fetched whole when a row opens.
 
-*The thread* (slice 2). The focus pane for a lead shows, top to bottom: a header (handle, label, state, cost, PR chips, and "You asked:" in full, which scrolls the chief pane to `chief_message_id` on click); the existing decision, failure or review card, unchanged; then the conversation in turns per the transcript rule. The brief opens collapsed to its first lines. Tool rows show as `readable.rs` words them and open to input and output (bash output, file content, an edit's diff, images); a specialist call is one row that opens to its own session's steps. Brodie's messages (user-sourced injections and answers) show as his, with receipt state; the chief's resume prompts show as the chief's. Each `ask_chief` call shows its question in place with its state and, while open, the dock's Accept, Edit and Write my own. It shows for every lead state, done and closed included, and follows the lead's stream while selected.
+*3 The composer.* ⌘Enter sends with `direct: true` (steer while running, carry on otherwise); ⌘⇧Enter interrupts the current step; Stop cancels the running call (`subagent.cancel`). The placeholder says which ("Steer @x at its next step", "Message @x; it picks up where it stopped").
 
-*The composer* (slice 3). ⌘Enter sends with `direct: true`; while the lead runs that steers at the next tool boundary, and ⌘⇧Enter interrupts the current step instead; Stop cancels the running call (`subagent.cancel`). The placeholder says what will happen ("Steer @x at its next step", "Message @x; it picks up where it stopped").
-
-*Tabs* (slice 4). A strip above the focus pane holds open leads. Selecting a queue row shows that lead in a preview tab, which the next selection replaces; Enter, a double-click or typing in its composer keeps it. ⌘1-9 switch, ⌘W closes a tab (never the lead), each tab shows the lead's state dot. Tabs persist per window across GUI restarts; a kept tab whose lead the GUI no longer has (closed outside home's window) is fetched by ID through `lead.list {session_ids}`, a filter over the existing `listLeadsIn`. Home and the chief pane work as today.
+*4 Tabs.* A strip above the focus pane holds open leads. Selecting a queue row shows that lead in a preview tab, which the next selection replaces; Enter, a double-click or typing in its composer keeps it. ⌘1-9 switch, ⌘W closes a tab (never the lead), each tab shows the lead's state dot. Tabs persist per window across GUI restarts; a kept tab whose lead the GUI no longer has is fetched through `lead.list {session_ids}`, a filter over the existing `listLeadsIn`.
 
 **Decisions:**
-- Brodie's messages go to the lead, never through the chief: his T90 reasoning, and the prior art (Claude Projects: telling the coordinator "proceed" leaves the thread waiting; Factory: the agent asks you directly). Declined: forwarding finished leads through the chief as today, because the chief lacks the lead's context.
-- The chief is told by non-waking notices and never woken by a direct exchange: Factory's lesson that direct talk needs a sync step, without the per-message chief wake that reusing the resume path as-is would cause (`endWake` returns `WakeFree` for a completed call). Declined: waking it per message (T43 noise), and telling it nothing (its asks and Today go stale).
-- An unread direct steer stays with the lead: today's `steerSender{toChief: true}` would send Brodie's reply to a finishing lead to the chief, the most common timing for a reply.
-- `direct` is a flag rather than a new default: the chief and the TUI rely on today's routing, and Brodie wants the current chief to keep working.
-- `asked` is recorded at start by walking the chief's branch, not derived later or written by the chief: the branch can be compacted or edited, and a prompt-only fix (T86 option 1) relies on the chief remembering.
-- A wake-started lead inherits the waking lead's `asked`: "started after @x reported" doesn't say what he asked, which is the pain.
-- Tabs over a split grid: tabs are for working in and the list for triage (report row 1).
-- The thread sits under the existing cards rather than replacing the sheet, so everything the sheet does keeps working.
+- Brodie's messages go to the lead, never through the chief: his T90 reasoning, and the prior art (Claude Projects: telling the coordinator "proceed" leaves the thread waiting; Factory: the agent asks you directly). Declined: forwarding through the chief as today, because the chief lacks the lead's context.
+- `asked` is captured at admission and stored when the lead starts. Declined: walking the chief's branch back at `recordTaskCall`, since stored prompts don't say who wrote them and no turn start is stored in the agent layer (DA round 2); and a prompt-only fix (T86 option 1), which relies on the chief remembering.
+- No `asked` beats a wrong one: multi-source wakes show none.
+- The wake is decided at the call's end from what it took, so a chief follow-up folded into a direct call still wakes the chief. Declined: `WakeNever` fixed at the start (loses the chief's follow-up results).
+- A direct call doesn't replace the report or mark the lead unseen: otherwise every chat reply would become the queue row and re-flag the lead.
+- A refused steer to a finalising lead resumes it rather than being kept and replayed: the last-step case already delivers through `finaliseOrTake`, and replaying a steer after Stop would undo the stop.
+- `direct` is a flag, and the chief's delegated actions keep today's routing, so the current chief keeps working.
+- Tabs over a split grid: tabs are for working in and the list for triage (report row 1). The thread sits under the existing cards so nothing the sheet does is lost.
 
 **Your calls** (conservative default taken; each is reversible):
-1. A direct exchange never wakes the chief, even when it changes the work's state (a PR opened); the chief reads the notices on its next turn. Alternative: wake it once when the lead's reply reports a state change.
-2. Send is ⌘Enter and steers while the lead runs; ⌘⇧Enter interrupts. Alternative: Enter queues, as the chief pane does today.
-3. "Ask while working" is a steer until the side chat ships. Alternative: build the side chat first.
-4. No board.
+1. Retry, Resume and Request changes on a done lead keep going through the chief (and wake it); only the steer box and the thread composer go direct. Alternative: send them direct too.
+2. A direct exchange never wakes the chief, even when it changes the work's state (a PR opened); the chief reads the notices on its next turn. Alternative: wake it once when the reply reports a state change.
+3. Send is ⌘Enter and steers while the lead runs; ⌘⇧Enter interrupts. Alternative: Enter queues, as the chief pane does today.
+4. "Ask while working" is a steer until the side chat ships. Alternative: build the side chat first.
+5. No board.
 
 **Risks and Tradeoffs:**
-- The chief can act on stale knowledge between a direct exchange and its next turn (say, resuming a lead Brodie just redirected). A chief resume of a lead already running becomes a follow-up (`acquireOrFollowUp`), so nothing races; watch for chief replies that contradict a direct conversation.
+- The chief can act on stale knowledge between a direct exchange and its next turn. A chief resume that lands on a running direct call becomes a follow-up and wakes the chief at the end; watch for chief replies that contradict a direct conversation.
+- A long chat leaves many notices for the chief's next turn; each is one line.
 - Two ways to reach a lead (the thread and the chief chat) can interleave. Accepted: the thread shows every message, labelled by sender.
-- `asked` can name the wrong prompt when he sent several in one chief turn; it takes the nearest before the call, the one the chief most likely acted on.
+- `asked` takes the prompt that started the chief's run; if he sent several prompts that queued into one run, it names the first.
+- "Answers conversationally" is model behaviour: checked by a sandbox hand test, not a unit test.
 - If he never opens tabs, slice 4 was the wrong call; the thread in the focus pane alone is the fallback.
 
 **Success Criteria:**
-- [ ] A lead started in a prompt's turn shows "You asked:" with that prompt's opening text on its question card, queue tooltip and thread header; one started after a queued prompt shows that prompt; one started in a wake turn shows the waking lead's text "via @x"; a lead from before the change shows none.
-- [ ] ⌘Enter to a done lead resumes it in its own session; it answers conversationally; the chief's session gains "You messaged @x" and the reply as notices, and the chief does not run because of them.
-- [ ] A direct steer sent while a lead's last step streams reaches the lead (it resumes with it), never the chief.
-- [ ] `lead.message` without `direct` behaves as before (existing tests unchanged); Retry and Resume in the GUI go direct.
-- [ ] Opening a done lead shows its brief, its own text and its tool calls folded per turn; a bash row opens to its output and an edit row to its diff; a specialist row opens to its steps; Brodie's messages are labelled his.
-- [ ] An open question appears where the lead asked it and can be answered there.
-- [ ] Opening a lead with thousands of parts fetches one window, and "Show earlier" fetches the next.
-- [ ] ⌘⇧Enter to a running lead interrupts its current step; Stop cancels the call.
-- [ ] Three leads open in tabs; ⌘2 switches, ⌘W closes a tab and the lead stays open; tabs come back after a GUI restart, including one for a lead closed last week.
+- [ ] 1a: a lead started in a prompt's run shows "You asked:" with that prompt's opening line beside its label on its question card, done card and queue tooltip; one started from an ask answer shows "You answered '<question>': <answer>"; one started in a wake carrying one lead's report shows that lead's text "via @x"; a multi-source wake and a pre-change lead show none.
+- [ ] 1b: `lead.message {direct}` to a done lead resumes it in its own session with Brodie's text as a human injection; the chief's session gains "You messaged @x" and the reply's first line as notices, and the chief does not run because of them; the lead's queue row and done card still show its last report and it isn't marked unseen.
+- [ ] 1b: a direct steer refused by a finalising lead resumes the lead; a steer pending when Brodie stops the lead comes back to the GUI and the lead stays stopped.
+- [ ] 1b: a chief `task resume` that becomes a follow-up of a direct call wakes the chief when the call ends; a direct call cut by a host restart resumes without waking the chief.
+- [ ] 1b: `lead.message` without `direct` behaves as before (existing tests unchanged); refusals carry `lead_closed`, `running_elsewhere` or `lead_finishing`.
+- [ ] 2: opening a done lead shows its brief, its own text and its tool calls folded per turn; a bash row opens to its output, an edit row to its diff, a specialist row to its steps; Brodie's messages are labelled his; an open question appears where it was asked and can be answered there.
+- [ ] 2: opening a lead with thousands of parts fetches one window, and "Show earlier" fetches the next.
+- [ ] 3: ⌘⇧Enter to a running lead interrupts its current step; Stop cancels the call.
+- [ ] 4: three leads open in tabs; ⌘2 switches, ⌘W closes a tab and the lead stays open; tabs come back after a GUI restart, including one for a lead closed last week.
 
 **Context Files:**
 - `internal/agent/lead_calls.go`: `MessageLead`, `steerLead`, `forwardToChief`; where `direct` goes.
-- `internal/agent/lead_questions.go`: `answerQuestion`, `sendToLead`, `userAnswerNotice`, `leadSteersNotice`, `returnAnswers`: the resume-from-the-user path and the non-waking notices to reuse.
-- `internal/agent/subagent_call.go`: `recordTaskCall` and `CreateLeadSubagent` (where `asked` is recorded), `checkResumable`, `finaliseLease` and `keepUnread` (the unread-steer path).
-- `internal/agent/lead_close.go` (`endWake`) and `internal/agent/subagent_background.go`: how a call's end notice wakes the chief.
-- `internal/agent/injected_messages.go`, `internal/message/injection.go`: queued prompts and user-sourced injections.
+- `internal/agent/lead_questions.go`: `sendToLead`, `leadSteersNotice`, `userAnswerNotice`, and the ask-answer prompt format (line ~249).
+- `internal/agent/subagent_call.go`: `recordTaskCall`, `checkResumable`, `acquireOrFollowUp`, `finaliseOrTake`, `injectionSummary`; `internal/agent/subagent_lease.go`: `steer`, `recordDelivered`, hand-back.
+- `internal/agent/lead_close.go` (`endWake`), `internal/agent/subagent_background.go` (`continueBackgroundCall`), `internal/restart/store.go`: how a call's end wakes the chief and what a restart carries.
+- `internal/session/chief_leads.go` (`Unseen`, `UserCloseMessagePrefix`), `internal/db/sql/leads.sql` (`last_call_result`): report and unseen.
+- `internal/message/injection.go`, `internal/message/message.go` (`ListNewest`): injection sources and kinds; windowing.
 - `internal/agent/templates/lead.md`: the lead prompt rule.
-- `internal/db/migrations/20261207120000_add_chief_and_leads.sql`, `internal/api/events.go`, `internal/workspace/apiserver/leads.go`, `internal/workspace/apiserver/methods.go`: the table, the `Lead` entity, `lead.message`, `lead.list`, `message.list`.
-- `gui/AGENTS.md` § Showing a transcript; `gui/src/transcript.rs`, `focus.rs`, `readable.rs`, `leads.rs`, `ui/lead.rs`, `chat.rs`, `compose.rs`: today's sheet, stream, sends and the chief conversation to reuse.
+- `internal/api/events.go`, `internal/workspace/apiserver/leads.go`, `methods.go`, `internal/workspace/apiconv/errors.go`: the `Lead` entity, `lead.message`, `lead.list`, `message.list`, wire reasons.
+- `gui/AGENTS.md` § Showing a transcript; `gui/src/transcript.rs`, `focus.rs`, `readable.rs`, `leads.rs`, `ui/lead.rs`, `chat.rs`, `compose.rs`.
 - `plans/completed/design-2026-12-20-gui-v1.md`: the GUI's slices and their reasons.
 - Topics hub `tooling/reports/2026-12-23 Agent UI prior art.md` and `2026-12-23 GUI vs TUI gap list.md`: the evidence.
