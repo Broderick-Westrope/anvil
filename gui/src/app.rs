@@ -1902,9 +1902,9 @@ mod tests {
         }
     }
 
-    /// The window sizes layouts must hold at: the default, and 960pt, stricter than the
-    /// default at 1.5x text zoom, since the queue column keeps its width.
-    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (960.0, 900.0)];
+    /// The window sizes and text sizes layouts must hold at: the default, and 1.5x text, which
+    /// lays the default window out in 960 view points.
+    const SIZES: [((f32, f32), f32); 2] = [((1440.0, 900.0), 1.0), ((1440.0, 900.0), 1.5)];
 
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
     /// Rune doesn't check: a vertical scroll viewport's children wider than it.
@@ -1928,14 +1928,18 @@ mod tests {
     #[test]
     fn every_scene_lays_out_inside_its_parents() {
         let mut clipped = Vec::new();
-        for size in SIZES {
+        for (size, zoom) in SIZES {
             for (name, setup) in spec().scenes {
                 let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| setup(s));
+                rt.update(|s: &mut State, _: &mut Tx| {
+                    setup(s);
+                    s.zoom = zoom;
+                });
                 rt.window_focus(true);
                 rt.frame(0.0);
                 rt.frame(5.0);
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+                assert_eq!(rt.zoom(), zoom);
+                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
             }
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
@@ -1954,17 +1958,21 @@ mod tests {
             }),
         ];
         let mut clipped = Vec::new();
-        for size in SIZES {
+        for (size, zoom) in SIZES {
             for &(name, setup) in spec().scenes.iter().chain(&extras) {
                 let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
-                rt.update(|s: &mut State, _: &mut Tx| fixture::stretched(|| setup(s)));
+                rt.update(|s: &mut State, _: &mut Tx| {
+                    fixture::stretched(|| setup(s));
+                    s.zoom = zoom;
+                });
                 rt.window_focus(true);
                 rt.frame(0.0);
                 rt.frame(5.0);
                 if name != "empty" {
                     assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
                 }
-                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+                assert_eq!(rt.zoom(), zoom);
+                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {} x{zoom}: {w}", size.0)));
             }
         }
         assert!(clipped.is_empty(), "{clipped:#?}");
