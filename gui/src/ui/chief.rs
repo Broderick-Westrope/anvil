@@ -12,7 +12,7 @@ use rune::{
 };
 
 use super::fit::{clipped, prose};
-use super::sheet::{Look, kind_line, kvline, markdown, rendered, subtitle, title};
+use super::sheet::{BODY, Look, kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
 use crate::app::State;
 use crate::attachments;
@@ -725,7 +725,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
         .radius(12.0)
         .child(text(word).key("handled-answer/word").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     if !dismissed {
-        let answer = memo("handled-answer-md", (q.answer.clone(), s.linking().version), || markdown(s, &q.answer, 20.0, 30.0, p));
+        let answer = memo("handled-answer-md", (q.answer.clone(), s.linking().version), || markdown(s, &q.answer, BODY.0, BODY.1, p));
         card = card.child(col().key("handled-answer/text").w_full().child(answer));
     }
     if !reason.is_empty() {
@@ -751,7 +751,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
         out = out.child(kvline(if dismissed { "Dismissed" } else { "Answered" }, &clock(q.resolved_at), p));
     }
     if !rest.trim().is_empty() {
-        let question = memo("handled-question-md", (rest.clone(), s.linking().version), || markdown(s, &rest, 17.0, 28.0, p));
+        let question = memo("handled-question-md", (rest.clone(), s.linking().version), || markdown(s, &rest, BODY.0, BODY.1, p));
         out = out.child(col().key("handled-question").w_full().mt(28.0).child(question));
     }
     out.child(card)
