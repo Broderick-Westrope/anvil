@@ -33,9 +33,12 @@ type askedRun struct {
 	typed string
 	// byAgent is set on a run an agent's prompt started.
 	byAgent bool
-	begun   bool
-	origin  *session.LeadAsked
-	wake    bool
+	// about is the lead whose message to it started the run, to inherit
+	// from.
+	about  string
+	begun  bool
+	origin *session.LeadAsked
+	wake   bool
 	// wokeByReport is set when the notice that started a wake carried a
 	// lead's waking report and no job events.
 	wokeByReport bool
@@ -71,7 +74,7 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
-	if r.byAgent {
+	if r.byAgent || r.about != "" {
 		return
 	}
 	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
@@ -126,8 +129,8 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 }
 
 // forLead returns what a lead the run starts now was asked: the prompt or
-// answer that started the run, or the session of the one lead whose
-// report woke it, to inherit from. Both are empty when that isn't known
+// answer that started the run, or the session to inherit from, the lead a
+// message about started it or the one lead whose report woke it. Both are empty when that isn't known
 // for sure: a prompt run that heard a report may be acting on it, and a
 // wake by a question, a job or several leads has no one ask behind it.
 func (r *askedRun) forLead() (*session.LeadAsked, string) {
@@ -140,6 +143,8 @@ func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	case r.origin != nil && len(r.reporters) == 0:
 		asked := *r.origin
 		return &asked, ""
+	case r.about != "" && len(r.reporters) == 0:
+		return nil, r.about
 	case r.wokeByReport && !r.questioned && len(r.reporters) == 1:
 		return nil, r.reporters[0]
 	}

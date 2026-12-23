@@ -310,6 +310,15 @@ func TestAskedRunRules(t *testing.T) {
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 			r.delivered(nil, true)
 		}, from: "lead-a"},
+		"a message about a lead": {run: func(r *askedRun) {
+			r.about = "lead-a"
+			r.beginPrompt("About @lead-a: docs too", nil, "m1", at)
+		}, from: "lead-a"},
+		"a message about a lead, then a report": {run: func(r *askedRun) {
+			r.about = "lead-a"
+			r.beginPrompt("About @lead-a: docs too", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{report("lead-b")}, false)
+		}},
 		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
 	for name, tc := range tests {
@@ -400,6 +409,14 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 		"inherited again, through the latest lead": {
 			run:  func(leads map[string]string) *askedRun { return woken(leads["studio-site"]) },
 			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "studio-site"},
+		},
+		"a message about a lead": {
+			run: func(leads map[string]string) *askedRun {
+				r := &askedRun{about: leads["tidepool-sync"]}
+				r.beginPrompt("About tidepool-sync: also the docs", nil, "msg-10", time.UnixMilli(8))
+				return r
+			},
+			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync"},
 		},
 		"the reporting lead asked nothing": {
 			run: func(leads map[string]string) *askedRun { return woken(leads["bare-lead"]) },
@@ -595,4 +612,62 @@ func TestAnAgentWrittenPromptAsksNothing(t *testing.T) {
 	asked, from := call.asked.forLead()
 	require.Nil(t, asked, "an agent's prompt isn't what the user asked")
 	require.Empty(t, from)
+}
+
+// chiefRuns makes f's chief record each run's call on the channel it
+// returns.
+func chiefRuns(f *leadQuestionFixture) <-chan SessionAgentCall {
+	calls := make(chan SessionAgentCall, 1)
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		calls <- call
+		return agentResultWithText("ok"), nil
+	})
+	orch.model.ModelCfg.Model = reloadTestModel
+	f.c.setOrchestratorForTest(orch)
+	return calls
+}
+
+func nextRun(t *testing.T, calls <-chan SessionAgentCall) SessionAgentCall {
+	t.Helper()
+	select {
+	case call := <-calls:
+		return call
+	case <-time.After(5 * time.Second):
+		t.Fatal("the chief never ran")
+		return SessionAgentCall{}
+	}
+}
+
+func TestAMessageAboutALeadInheritsWhatThatLeadWasAsked(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(t *testing.T, f *leadQuestionFixture){
+		"sent to a stopped lead": func(t *testing.T, f *leadQuestionFixture) {
+			got, err := f.c.MessageLead(t.Context(), f.leadID, "Also cover the docs", false)
+			require.NoError(t, err)
+			require.Equal(t, LeadMessageToChief, got.Delivered)
+		},
+		"left unread when the lead finished": func(t *testing.T, f *leadQuestionFixture) {
+			lease, err := f.c.leases.acquire(f.leadID, f.chief.ID, "finishing", func(error) {})
+			require.NoError(t, err)
+			t.Cleanup(func() { f.c.leases.release(lease) })
+			require.NoError(t, f.c.steerLead(f.leadID, "Also cover the docs", false))
+			f.c.finaliseLease(t.Context(), &taskCall{lease: lease, handle: f.handle, params: subAgentParams{SessionID: f.chief.ID}}, nil)
+		},
+	}
+	for name, send := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			calls := chiefRuns(f)
+
+			send(t, f)
+
+			call := nextRun(t, calls)
+			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+			asked, from := call.asked.forLead()
+			require.Nil(t, asked, "a message about a lead inherits its asked")
+			require.Equal(t, f.leadID, from)
+			require.Nil(t, f.c.leadAsked(withAskedRun(t.Context(), call.asked)), "the lead asked nothing, so neither does one started from it")
+		})
+	}
 }
