@@ -52,16 +52,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
     match s.column {
-        crate::sizing::Column::Normal => column.max_w(measure + 2.0 * pad),
+        crate::sizing::Column::Normal => column.max_w(normal_width(measure, pad)),
         crate::sizing::Column::Full => column,
     }
 }
 
 pub(crate) fn widest_normal_pane(s: &State) -> f32 {
     match s.selected {
-        Some(_) => theme::SHEET_MEASURE + 2.0 * theme::sheet_gutter(s.zoom),
-        None => theme::HOME_MEASURE + 2.0 * chief::gutter(s),
+        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.zoom)),
+        None => normal_width(theme::HOME_MEASURE, chief::gutter(s)),
     }
+}
+
+fn normal_width(measure: f32, pad: f32) -> f32 {
+    measure + 2.0 * pad
 }
 
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
