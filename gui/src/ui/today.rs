@@ -65,13 +65,14 @@ fn item(s: &State, index: usize, line: &Line, version: u64, p: &Palette) -> El {
     } else {
         let content = line.todo.content.clone();
         let title = memo(part("title-md"), (content.clone(), version), || {
-            rendered(s, &content, Look::today(serif(15.0, 400.0).lh(20.25), p.ink), p)
+            rendered(s, &content, Look::today(serif(15.0, 400.0).lh(20.25), p.ink, p), p)
         });
         body = body.child(col().key(part("title")).w_full().child(title));
         if !line.todo.active_form.is_empty() {
             let next = line.todo.active_form.clone();
-            let next_md =
-                memo(part("next-md"), (next.clone(), version), || rendered(s, &next, Look::today(sans(12.5, 400.0).lh(17.5), p.ink3), p));
+            let next_md = memo(part("next-md"), (next.clone(), version), || {
+                rendered(s, &next, Look::today(sans(12.5, 400.0).lh(17.5), p.ink3, p), p)
+            });
             body = body.child(col().key(part("next")).w_full().mt(2.0).child(next_md));
         }
     }

@@ -370,8 +370,12 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
                 ),
             );
         }
-        body =
-            body.child(col().key(part("text")).w_full().child(rendered(s, &line.text(), Look::page(sans(14.5, 400.0).lh(22.5), true), p)));
+        body = body.child(col().key(part("text")).w_full().child(rendered(
+            s,
+            &line.text(),
+            Look::page(sans(14.5, 400.0).lh(22.5), true, p),
+            p,
+        )));
         if !line.files.is_empty() {
             let files = format!("Attached {}", line.files.join(", "));
             body = body.child(
@@ -732,7 +736,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
                 .gap(4.0)
                 .child(text("Why the chief settled it").font(sans(12.5, 600.0).lh(17.0)).color(p.ink3))
                 .child(col().key("handled-why/text").w_full().child(memo("handled-why-md", (reason.clone(), s.linking().version), || {
-                    rendered(s, &reason, Look::page(sans(13.5, 400.0).lh(20.0), false), p)
+                    rendered(s, &reason, Look::page(sans(13.5, 400.0).lh(20.0), false, p), p)
                 }))),
         );
     }
