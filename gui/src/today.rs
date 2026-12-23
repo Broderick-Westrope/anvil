@@ -544,13 +544,7 @@ mod headless {
         rt.frame(1.0 / 60.0);
     }
 
-    #[test]
-    fn a_selection_runs_across_todays_items_and_quotes_to_the_chief_headed_as_today() {
-        let mut rt = runtime(true, Some(Target::Lead("lead-lint".into())));
-        drag(&mut rt, "Accept the 5-attempt", "Get the lint rule");
-        let selected = rt.selected_text().unwrap_or_default();
-        assert!(selected.contains("Accept the 5-attempt") && selected.contains("Get the lint rule"), "{selected:?}");
-        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "a drag presses nothing");
+    fn press_quote(rt: &mut rune::Runtime<State>) {
         let quote = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-quote")).expect("Quote over the selection").rect;
         let (x, y) = (quote[0] + quote[2] / 2.0, quote[1] + quote[3] / 2.0);
         rt.pointer_move(x, y);
@@ -558,6 +552,28 @@ mod headless {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_today_selection_on_home_quotes_into_the_composer_beside_it() {
+        let mut rt = runtime(true, None);
+        drag(&mut rt, "Accept the 5-attempt", "Accept the 5-attempt");
+        press_quote(&mut rt);
+        let text = rt.state.composer.text.clone();
+        assert!(text.starts_with("About @chief (Today):\n\n> Accept the 5-attempt cap"), "{text:?}");
+        assert!(rt.state.composer.focused, "the composer takes the cursor");
+        assert_eq!(rt.state.selected, None, "home stays home");
+        assert_eq!(rt.state.quote_offer, None, "the offer goes once used");
+    }
+
+    #[test]
+    fn a_selection_runs_across_todays_items_and_quotes_to_the_chief_headed_as_today() {
+        let mut rt = runtime(true, Some(Target::Lead("lead-lint".into())));
+        drag(&mut rt, "Accept the 5-attempt", "Get the lint rule");
+        let selected = rt.selected_text().unwrap_or_default();
+        assert!(selected.contains("Accept the 5-attempt") && selected.contains("Get the lint rule"), "{selected:?}");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "a drag presses nothing");
+        press_quote(&mut rt);
         let text = rt.state.composer.text.clone();
         assert!(text.starts_with("About @chief (Today):\n\n> Accept the 5-attempt cap"), "{text:?}");
         assert!(text.contains("> Get the lint rule"), "{text:?}");

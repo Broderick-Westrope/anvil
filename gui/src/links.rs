@@ -495,6 +495,13 @@ mod headless {
         assert_eq!(found, ["question:57", "question:41"], "as Today links them");
         click(&mut rt, "question:57");
         assert_eq!(rt.state.selected, Some(Target::Question(57)));
+        rt.state.select(Some(Target::Question(41)));
+        rt.state.accept(&mut rune::Tx::default());
+        rt.state.select(None);
+        rt.frame(1.0 / 60.0);
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-q1/")).filter_map(|e| e.key).collect();
+        assert_eq!(found, ["question:57"], "an answered q41 leaves the queue, so its link goes");
     }
 
     #[test]
