@@ -181,6 +181,15 @@ fn field_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+/// A single-line field submits on any Return, so plain Return is swallowed here and only ⌘↵
+/// reaches the submit.
+fn followup_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Enter && !ev.mods.cmd {
+        return true;
+    }
+    field_keys(s, ev, tx)
+}
+
 fn permission_bar(s: &State, p: &Palette) -> El {
     let who = s.selected.as_ref().map(|t| s.handle_of(t)).unwrap_or_default();
     let edit = &s.dock.followup;
@@ -212,13 +221,16 @@ fn permission_bar(s: &State, p: &Palette) -> El {
                 .min_w(0.0)
                 .on_edit(|s: &mut State| &mut s.dock.followup)
                 .on_submit(|s: &mut State, tx: &mut Tx| s.send_followup(tx))
-                .on_input_key(field_keys),
+                .on_input_key(followup_keys),
         );
     if !edit.text.trim().is_empty() {
         field = field.child(
             row()
                 .key("followup-send")
                 .label("Send follow-up")
+                .help("Send")
+                .help_keys(["⌘↵"])
+                .help_above()
                 .size(30.0, 30.0)
                 .items_center()
                 .justify_center()

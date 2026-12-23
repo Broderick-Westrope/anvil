@@ -1313,6 +1313,10 @@ mod tests {
         assert!(rt.find("followup-send").is_some());
         press(&mut rt, Key::Enter, Mods::default());
         hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty(), "Enter doesn't send");
+        assert_eq!(rt.state.dock.followup.text, "Why staging?");
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+        hold_ends(&mut rt);
         assert_eq!(
             rt.state.actions.captured(),
             &[call("chief", "permission.answer", json!({"id": "perm-1", "decision": "deny", "reason": "Why staging?"}))]
