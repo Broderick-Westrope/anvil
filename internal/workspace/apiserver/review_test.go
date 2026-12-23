@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -316,4 +317,41 @@ func TestAReviewSentToTheChiefIsMarkedUntyped(t *testing.T) {
 	in := <-rec.inputs
 	require.Contains(t, in.Text, "name it after the domain")
 	require.Equal(t, agent.QueuedInput{Text: in.Text}.Untyped(), in, "the user didn't type the review's prompt")
+}
+
+type recordingLeadCaller struct {
+	agent.Coordinator
+	opts chan agent.MessageLeadOptions
+}
+
+func (r recordingLeadCaller) MessageLead(ctx context.Context, leadSessionID, text string, opts agent.MessageLeadOptions) (agent.LeadMessage, error) {
+	r.opts <- opts
+	return r.Coordinator.(agent.LeadCaller).MessageLead(ctx, leadSessionID, text, opts)
+}
+
+func (r recordingLeadCaller) CloseLead(ctx context.Context, leadSessionID string) (string, error) {
+	return r.Coordinator.(agent.LeadCaller).CloseLead(ctx, leadSessionID)
+}
+
+func (r recordingLeadCaller) AnswerChiefAsk(ctx context.Context, id int64, text string) (string, error) {
+	return r.Coordinator.(agent.LeadCaller).AnswerChiefAsk(ctx, id, text)
+}
+
+func (r recordingLeadCaller) DismissChiefAsk(ctx context.Context, id int64) error {
+	return r.Coordinator.(agent.LeadCaller).DismissChiefAsk(ctx, id)
+}
+
+func TestAReviewSentThroughALeadIsMarkedUntyped(t *testing.T) {
+	h := startChief(t)
+	_, leadID, repo := leadOwningRepo(t, h)
+	rec := recordingLeadCaller{Coordinator: h.f.Workspace.App().AgentCoordinator, opts: make(chan agent.MessageLeadOptions, 1)}
+	h.f.Workspace.App().AgentCoordinator = rec
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err := h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+
+	require.NoError(t, err)
+	require.Equal(t, leadID, got.SessionID)
+	require.Equal(t, agent.MessageLeadOptions{Untyped: true}, <-rec.opts, "the user didn't type the review, so a forward of it isn't what he asked")
 }

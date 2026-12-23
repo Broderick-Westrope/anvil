@@ -790,7 +790,7 @@ func TestAMessageAboutALeadIsAskedAsAPrompt(t *testing.T) {
 	t.Parallel()
 	tests := map[string]func(t *testing.T, f *leadQuestionFixture){
 		"sent to a stopped lead": func(t *testing.T, f *leadQuestionFixture) {
-			got, err := f.c.MessageLead(t.Context(), f.leadID, "Also cover the docs", false)
+			got, err := f.c.MessageLead(t.Context(), f.leadID, "Also cover the docs", MessageLeadOptions{})
 			require.NoError(t, err)
 			require.Equal(t, LeadMessageToChief, got.Delivered)
 		},
@@ -798,7 +798,7 @@ func TestAMessageAboutALeadIsAskedAsAPrompt(t *testing.T) {
 			lease, err := f.c.leases.acquire(f.leadID, f.chief.ID, "finishing", func(error) {})
 			require.NoError(t, err)
 			t.Cleanup(func() { f.c.leases.release(lease) })
-			require.NoError(t, f.c.steerLead(f.leadID, "Also cover the docs", false))
+			require.NoError(t, f.c.steerLead(f.leadID, "Also cover the docs", MessageLeadOptions{}))
 			f.c.finaliseLease(t.Context(), &taskCall{lease: lease, handle: f.handle, params: subAgentParams{SessionID: f.chief.ID}}, nil)
 		},
 	}
@@ -815,6 +815,41 @@ func TestAMessageAboutALeadIsAskedAsAPrompt(t *testing.T) {
 			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 			asked, from := call.asked.forLead()
 			require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Also cover the docs", At: 3, ChiefMessageID: "msg-1"}, asked)
+			require.Empty(t, from)
+		})
+	}
+}
+
+func TestAnUntypedMessageAboutALeadAsksNothing(t *testing.T) {
+	t.Parallel()
+	untyped := MessageLeadOptions{Untyped: true}
+	tests := map[string]func(t *testing.T, f *leadQuestionFixture){
+		"sent to a stopped lead": func(t *testing.T, f *leadQuestionFixture) {
+			got, err := f.c.MessageLead(t.Context(), f.leadID, "Rename it after the domain", untyped)
+			require.NoError(t, err)
+			require.Equal(t, LeadMessageToChief, got.Delivered)
+		},
+		"left unread when the lead finished": func(t *testing.T, f *leadQuestionFixture) {
+			lease, err := f.c.leases.acquire(f.leadID, f.chief.ID, "finishing", func(error) {})
+			require.NoError(t, err)
+			t.Cleanup(func() { f.c.leases.release(lease) })
+			require.NoError(t, f.c.steerLead(f.leadID, "Rename it after the domain", untyped))
+			f.c.finaliseLease(t.Context(), &taskCall{lease: lease, handle: f.handle, params: subAgentParams{SessionID: f.chief.ID}}, nil)
+		},
+	}
+	for name, send := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			calls := chiefRuns(f)
+
+			send(t, f)
+
+			call := nextRun(t, calls)
+			require.True(t, strings.HasPrefix(call.Prompt, "About "+f.handle+": "))
+			call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
+			asked, from := call.asked.forLead()
+			require.Nil(t, asked, "the user didn't type it")
 			require.Empty(t, from)
 		})
 	}

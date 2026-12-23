@@ -459,7 +459,8 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 // delivered go back to the human; follow-ups are listed in its result.
 func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
 	var steers []queuedInjection
-	var toChief, unreadPlain []string
+	var toChief []queuedInjection
+	var unreadPlain []string
 	unread := []questionDelivery{tc.params.question}
 	for _, q := range tc.lease.finalise() {
 		switch {
@@ -470,15 +471,15 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
 			unread = append(unread, questionDelivery{id: q.inj.QuestionID, sentAt: q.inj.QuestionSentAt})
 		case q.toChief:
-			toChief = append(toChief, q.inj.Text)
+			toChief = append(toChief, q)
 		default:
 			steers = append(steers, q)
 		}
 	}
 	c.keepUnread(tc.lease.childID, unreadPlain)
 	c.returnAnswers(ctx, unread)
-	for _, text := range toChief {
-		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, text)
+	for _, q := range toChief {
+		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, q.inj.Text, q.untyped)
 	}
 	if len(steers) > 0 {
 		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)

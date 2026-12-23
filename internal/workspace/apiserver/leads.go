@@ -160,7 +160,7 @@ func (s *Server) leadMessage(ctx context.Context, _ *callContext, p leadMessageP
 	if err != nil {
 		return api.LeadMessageResult{}, err
 	}
-	got, err := c.MessageLead(ctx, p.SessionID, p.Text, p.Interrupt)
+	got, err := c.MessageLead(ctx, p.SessionID, p.Text, agent.MessageLeadOptions{Interrupt: p.Interrupt})
 	if err != nil {
 		return api.LeadMessageResult{}, endpointError(err)
 	}

@@ -56,7 +56,7 @@ func (s *Server) reviewSubmit(ctx context.Context, _ *callContext, p reviewParam
 		if err != nil {
 			return api.ReviewResult{}, err
 		}
-		got, err := c.MessageLead(ctx, owner, text, false)
+		got, err := c.MessageLead(ctx, owner, text, agent.MessageLeadOptions{Untyped: true})
 		if err != nil {
 			return api.ReviewResult{}, endpointError(err)
 		}

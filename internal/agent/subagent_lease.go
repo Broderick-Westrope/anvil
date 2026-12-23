@@ -66,12 +66,15 @@ type queuedInjection struct {
 	// toChief marks a steer lead.message sent: unread, it goes to the
 	// lead's chief rather than back to a client that may not be watching.
 	toChief bool
+	// untyped marks a steer the user didn't type, such as a review.
+	untyped bool
 }
 
 // steerSender is who sent a steer, and where it goes if never read.
 type steerSender struct {
 	client  string
 	toChief bool
+	untyped bool
 }
 
 // steerSeq numbers queued messages across calls, so an ID never names a
@@ -260,6 +263,7 @@ func (l *subagentLease) steer(text string, interrupt bool, sender steerSender) e
 	}, SteerFromUser)
 	q.client = sender.client
 	q.toChief = sender.toChief
+	q.untyped = sender.untyped
 	l.pending = append(l.pending, q)
 	defer l.mu.Unlock()
 	if !interrupt {
