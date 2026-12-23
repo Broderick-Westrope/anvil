@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn at_one_and_a_half_times_a_full_column_fills_the_pane_and_a_normal_one_keeps_its_measure() {
+    fn at_one_and_a_half_times_a_full_column_fills_the_pane_and_a_normal_one_keeps_its_measure_where_it_fits() {
         let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
         let column = rect_of(&rt, "focus-lead");
         assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "normal: column is {} wide", column[2]);
@@ -252,6 +252,10 @@ mod tests {
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
         set_column(&mut rt, Column::Normal);
         assert!((rect_of(&rt, "focus-lead")[2] - theme::SHEET_MEASURE).abs() < 0.5, "back to normal");
+        let rt = sheet_at((1440.0, 900.0), 1.5, false);
+        let (pane, column) = (rect_of(&rt, "focus"), rect_of(&rt, "focus-lead"));
+        let want = pane[2] - 2.0 * gutter;
+        assert!((column[2] - want).abs() < 0.5, "normal in a narrow pane: {} view points in {pane:?}, want {want}", column[2]);
     }
 
     #[test]
@@ -367,8 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn a_window_too_narrow_for_the_chosen_size_zooms_only_down_to_a_640_point_view() {
+    fn the_text_size_zooms_the_whole_window_but_only_down_to_a_640_point_view() {
         for (window, chosen, want) in [
+            (1440.0, 1.5, 1.5),
             (1100.0, 2.0, 1100.0 / 640.0),
             (1100.0, 1.5, 1.5),
             (1280.0, 2.0, 2.0),
@@ -376,9 +381,15 @@ mod tests {
             (600.0, 1.5, 1.0),
             (600.0, 0.8, 0.8),
         ] {
-            let rt = sheet_at((window, 800.0), chosen, false);
+            let mut rt = hooks(App::new(spec())).headless_runtime((window, 800.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = chosen);
+            rt.frame(0.0);
             assert_eq!(rt.zoom(), want, "a {window}pt window at {chosen}x");
             assert_eq!(rt.state.zoom, chosen, "the chosen size stays");
+            let pane = rect_of(&rt, "focus");
+            let right = window / want - theme::PANE_INSET;
+            assert!((pane[0] + pane[2] - right).abs() < 0.5, "the pane lays out in {} view points: {pane:?}", window / want);
         }
     }
 
@@ -436,14 +447,6 @@ mod tests {
             let chief = rect_of(&rt, "chief-pane")[2];
             assert!((chief - want).abs() < 0.01, "chief {chief} view points in a {window}pt window at {zoom}x, want {want}");
         }
-    }
-
-    #[test]
-    fn at_one_and_a_half_times_the_sheet_column_fills_the_pane_less_its_window_sized_gutters() {
-        let rt = sheet_at((1440.0, 900.0), 1.5, false);
-        let (pane, column) = (rect_of(&rt, "focus"), rect_of(&rt, "focus-lead"));
-        let want = pane[2] - 2.0 * theme::SHEET_GUTTER / 1.5;
-        assert!((column[2] - want).abs() < 0.5, "the column is {} view points in {pane:?}, want {want}", column[2]);
     }
 
     #[test]
@@ -623,19 +626,5 @@ mod tests {
             assert!((bar[3] - theme::TOP_BAR).abs() < 0.01, "the bar is {} view points tall at {zoom}x", bar[3]);
             assert_eq!(rt.titlebar_set().height, Some(theme::TOP_BAR * zoom), "the band is the bar's window height at {zoom}x");
         }
-    }
-
-    #[test]
-    fn the_text_size_zooms_the_whole_window() {
-        let mut rt = runtime();
-        let unzoomed = rect_of(&rt, "focus");
-        for _ in 0..3 {
-            cmd(&mut rt, '=', Mods::default());
-        }
-        assert_eq!(rt.zoom(), 1.5);
-        let zoomed = rect_of(&rt, "focus");
-        let right = |r: [f32; 4]| r[0] + r[2];
-        assert!((right(unzoomed) - (1440.0 - theme::PANE_INSET)).abs() < 0.5, "{unzoomed:?}");
-        assert!((right(zoomed) - (1440.0 / 1.5 - theme::PANE_INSET)).abs() < 0.5, "the pane lays out in 960 view points: {zoomed:?}");
     }
 }
