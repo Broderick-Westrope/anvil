@@ -329,6 +329,11 @@ func TestAskedRunRules(t *testing.T) {
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 			r.delivered([]jobevents.ChildResult{answered}, false)
 		}},
+		"a wake whose notice named no lead, then a report": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered(nil, false)
+			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
+		}},
 		"a wake by a question": {run: func(r *askedRun) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{question}, false)
