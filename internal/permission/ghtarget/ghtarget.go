@@ -6,6 +6,7 @@ package ghtarget
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/permission/segment"
@@ -26,10 +27,14 @@ var verbs = map[string]map[string]bool{
 	"issue": {"create": true, "edit": true, "comment": true, "close": true, "reopen": true},
 }
 
-// apiAreas are the parts of a repository a gh api call may write to:
-// issues and pull requests with their comments and reviews, not settings,
+// apiPaths are the endpoint shapes under repos/OWNER/REPO/ a gh api call
+// may write to: a new or existing issue or pull request, its comments, reviews and
+// labels, or one comment. Not merging, updating a branch, settings,
 // collaborators or the repository itself.
-var apiAreas = map[string]bool{"issues": true, "pulls": true}
+var apiPaths = []string{
+	"issues", "issues/N", "issues/N/comments", "issues/N/labels", "issues/comments/N",
+	"pulls", "pulls/N", "pulls/N/comments", "pulls/N/reviews", "pulls/comments/N",
+}
 
 // Repos returns the repositories cmd, a whole shell command, writes to. ok
 // is false unless cmd is one plain gh call, with no chain, pipe,
@@ -73,12 +78,34 @@ func plainCall(cmd string) ([]string, bool) {
 	args := make([]string, 0, len(call.Args))
 	for _, word := range call.Args {
 		arg, static := segment.StaticWord(word)
-		if !static {
+		if !static || expands(word) {
 			return nil, false
 		}
 		args = append(args, arg)
 	}
 	return args, true
+}
+
+// expands reports whether the shell would still expand word: unquoted
+// braces, globs or a leading tilde, which StaticWord keeps as written.
+func expands(word *syntax.Word) bool {
+	for i, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		if strings.ContainsAny(lit.Value, "{}*?[") || i == 0 && strings.HasPrefix(lit.Value, "~") {
+			return true
+		}
+	}
+	return false
+}
+
+// refusedFlags write somewhere this doesn't follow: issue relationships
+// that take another repository's issue, and file contents posted unseen.
+var refusedFlags = []string{
+	"--parent", "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by",
+	"--remove-blocked-by", "--add-blocking", "--remove-blocking", "--body-file", "-F",
 }
 
 // verbRepos reads the repositories a gh pr or issue write's arguments name.
@@ -89,6 +116,10 @@ func verbRepos(args []string) ([]Repo, bool) {
 	named := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		flag, _, _ := strings.Cut(arg, "=")
+		if slices.Contains(refusedFlags, flag) {
+			return nil, false
+		}
 		value, isRepoFlag, ok := repoFlag(arg)
 		if !ok {
 			return nil, false
@@ -114,11 +145,14 @@ func verbRepos(args []string) ([]Repo, bool) {
 			named = true
 			continue
 		}
-		if repo, isURL := urlRepo(arg); isURL {
-			if repo == (Repo{}) {
+		if strings.Contains(arg, "://") || strings.Contains(strings.ToLower(arg), "http") {
+			repo, ok := urlRepo(arg)
+			if !ok {
 				return nil, false
 			}
-			repos = append(repos, repo)
+			if repo != (Repo{}) {
+				repos = append(repos, repo)
+			}
 		}
 	}
 	return repos, named
@@ -164,6 +198,9 @@ func apiRepos(args []string) ([]Repo, bool) {
 		arg := args[i]
 		flag, value, hasValue := strings.Cut(arg, "=")
 		switch {
+		case flag == "--input":
+			// The request body comes from a file nobody sees.
+			return nil, false
 		case apiValueFlags[flag]:
 			if !hasValue {
 				i++
@@ -171,6 +208,9 @@ func apiRepos(args []string) ([]Repo, bool) {
 					return nil, false
 				}
 				value = args[i]
+			}
+			if (flag == "-F" || flag == "--field") && strings.Contains(value, "=@") {
+				return nil, false
 			}
 			if flag == "--hostname" && value != "github.com" {
 				return nil, false
@@ -201,32 +241,50 @@ func apiRepo(endpoint string) (Repo, bool) {
 		return Repo{}, false
 	}
 	parts := strings.Split(strings.TrimPrefix(endpoint, "/"), "/")
-	if len(parts) < 4 || parts[0] != "repos" || !apiAreas[parts[3]] {
+	if len(parts) < 4 || parts[0] != "repos" || !slices.Contains(apiPaths, pathShape(parts[3:])) {
 		return Repo{}, false
 	}
 	return parseRepo(parts[1] + "/" + parts[2])
 }
 
-// urlRepo reads the repository from an http(s) URL argument. isURL is
-// false for anything else; a URL to another host gives a zero Repo.
-func urlRepo(arg string) (repo Repo, isURL bool) {
-	rest, found := strings.CutPrefix(arg, "https://")
+// pathShape writes an endpoint's parts with each number as N.
+func pathShape(parts []string) string {
+	shape := make([]string, len(parts))
+	for i, part := range parts {
+		shape[i] = part
+		if part != "" && strings.Trim(part, "0123456789") == "" {
+			shape[i] = "N"
+		}
+	}
+	return strings.Join(shape, "/")
+}
+
+// urlRepo reads an argument that may hold a URL. gh takes a pull request
+// or issue URL in place of a number, and that URL's repository wins over
+// --repo. A zero Repo with ok is an argument that only mentions http, such
+// as body text; ok is false for anything holding a URL that isn't exactly a
+// github.com repository URL, such as --flag=URL or another host.
+func urlRepo(arg string) (Repo, bool) {
+	lower := strings.ToLower(arg)
+	if !strings.Contains(lower, "://") {
+		return Repo{}, !strings.Contains(lower, "http:") && !strings.Contains(lower, "https:")
+	}
+	rest, found := strings.CutPrefix(lower, "https://")
 	if !found {
-		rest, found = strings.CutPrefix(arg, "http://")
+		rest, found = strings.CutPrefix(lower, "http://")
 	}
 	if !found {
 		return Repo{}, false
 	}
 	host, path, _ := strings.Cut(rest, "/")
 	if host != "github.com" && host != "www.github.com" {
-		return Repo{}, true
+		return Repo{}, false
 	}
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 {
-		return Repo{}, true
+		return Repo{}, false
 	}
-	repo, _ = parseRepo(parts[0] + "/" + strings.TrimSuffix(parts[1], ".git"))
-	return repo, true
+	return parseRepo(parts[0] + "/" + strings.TrimSuffix(parts[1], ".git"))
 }
 
 // parseRepo reads gh's OWNER/REPO or github.com/OWNER/REPO.
