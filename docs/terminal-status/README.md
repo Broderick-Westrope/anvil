@@ -54,7 +54,10 @@ local session_flags = {
 }
 for flag, rule in pairs(anvil_kept) do session_flags[flag] = rule end
 
-local chief_flags = { ["--fresh"] = "drop" }
+local chief_flags = {
+  ["--fresh"] = "drop",
+  ["--cwd"] = { "drop", values = 1 }, ["-c"] = { "drop", values = 1 },
+}
 for flag, rule in pairs(anvil_kept) do chief_flags[flag] = rule end
 
 rex.set("resume.trust.anvil-session", {
