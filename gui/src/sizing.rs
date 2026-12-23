@@ -345,6 +345,49 @@ mod tests {
     }
 
     #[test]
+    fn at_twice_the_text_size_the_docks_buttons_stay_inside_the_column() {
+        let rt = sheet_at((1440.0, 900.0), 2.0, false);
+        let column = rect_of(&rt, "focus-lead");
+        for key in ["dock-request", "dock-revu", "dock-close"] {
+            let button = rect_of(&rt, key);
+            assert!(
+                button[0] >= column[0] - 0.5 && button[0] + button[2] <= column[0] + column[2] + 0.5,
+                "{key} {button:?} leaves {column:?}"
+            );
+        }
+        let close = rect_of(&rt, "dock-close");
+        assert!((close[0] + close[2] - (column[0] + column[2])).abs() < 0.5, "the primary still ends where the column does");
+    }
+
+    #[test]
+    fn under_large_text_every_scenes_dock_stays_inside_its_gutters() {
+        let mut outside = Vec::new();
+        for zoom in [1.75, 2.0] {
+            for (name, setup) in spec().scenes {
+                let mut rt = hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+                rt.update(|s: &mut State, _: &mut rune::Tx| {
+                    setup(s);
+                    s.zoom = zoom;
+                });
+                rt.window_focus(true);
+                rt.frame(0.0);
+                rt.frame(5.0);
+                let elements = rt.elements();
+                let Some(dock) = elements.iter().find(|e| e.key.as_deref() == Some("dock")).map(|e| e.rect) else { continue };
+                let gutter = theme::sheet_gutter(zoom);
+                let (left, right) = (dock[0] + gutter - 0.5, dock[0] + dock[2] - gutter + 0.5);
+                for e in &elements {
+                    let key = e.key.as_deref().unwrap_or_default();
+                    if key.starts_with("dock-") && (e.rect[0] < left || e.rect[0] + e.rect[2] > right) {
+                        outside.push(format!("{name} at {zoom}x: {key} {:?}", e.rect));
+                    }
+                }
+            }
+        }
+        assert!(outside.is_empty(), "{outside:#?}");
+    }
+
+    #[test]
     fn the_titlebar_band_zooms_with_the_top_bar_so_the_traffic_lights_stay_centred() {
         for zoom in [0.8, 1.0, 1.5, 2.0] {
             let rt = sheet_at((1440.0, 900.0), zoom, false);

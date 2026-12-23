@@ -84,7 +84,7 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
             .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
             .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
     }
-    let mut out = row().child(el().grow(1.0));
+    let mut out = row().flex_wrap().justify_end();
     if mode == Mode::Proposal {
         return out
             .child(button("dock-edit", "Edit", "e", Look::Plain, p, |s, _| s.edit()))
@@ -143,7 +143,7 @@ fn reply_bar(s: &State, p: &Palette) -> El {
 
 /// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
 fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
-    let out = row().child(el().grow(1.0));
+    let out = row().flex_wrap().justify_end();
     Some(match lead.display_state.as_str() {
         "error" => out
             .child(if leads::CLOSE_FAILED {
