@@ -28,7 +28,7 @@ func ownRepoHarness(t *testing.T, owners []string, bouncer ...*fakeBouncer) *bou
 	}
 	h := newBouncerHarness(t, fake, mode, rules, store)
 	h.svc.SetYoloLevel(config.YoloStandard)
-	h.svc.ghDefaultHost = func() string { return "github.com" }
+	h.svc.ghHost = onGitHub
 	h.svc.trustedGH = anyGH
 	return h
 }
@@ -93,7 +93,7 @@ func TestOwnRepoOnlyForBash(t *testing.T) {
 	t.Parallel()
 	input := "gh pr edit 3 --repo octocat/tally --title x"
 	owners := []string{"octocat"}
-	github := func() string { return "github.com" }
+	github := onGitHub
 	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners, github, anyGH))
 	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners, github, anyGH))
 }
@@ -124,7 +124,7 @@ func TestOwnRepoOnlyOnGitHub(t *testing.T) {
 	req := func(input string) CreatePermissionRequest {
 		return CreatePermissionRequest{ToolName: "bash", Input: input}
 	}
-	enterprise := func() string { return "ghe.example.com" }
+	enterprise := func() (string, bool) { return "ghe.example.com", true }
 	require.False(t, ownRepo(req("gh pr edit 3 -R octocat/tally -t x"), owners, enterprise, anyGH), "OWNER/REPO is on the default host")
 	require.True(t, ownRepo(req("gh pr edit 3 -R github.com/octocat/tally -t x"), owners, enterprise, anyGH))
 	require.False(t, ownRepo(req("gh pr edit 3 -R github.com/ferryco/ferry -t x"), owners, enterprise, anyGH))
@@ -143,25 +143,24 @@ func TestOwnRepoStillMeetsTheBouncer(t *testing.T) {
 	})
 }
 
-func TestGHDefaultHost(t *testing.T) {
-	writeHosts := func(t *testing.T, content string) {
-		t.Helper()
-		dir := t.TempDir()
-		t.Setenv("GH_CONFIG_DIR", dir)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(content), 0o600))
-	}
+func TestGHHost(t *testing.T) {
 	tests := map[string]struct {
 		ghHost *string
 		hosts  string
+		config string
 		want   string
+		known  bool
 	}{
-		"only github.com":        {hosts: "github.com:\n    user: octocat\n    git_protocol: ssh\n", want: "github.com"},
-		"comment and blank line": {hosts: "# gh\n\ngithub.com:\n  user: octocat\n", want: "github.com"},
-		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n"},
-		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n"},
-		"no hosts.yml":           {},
-		"api_host redirect":      {hosts: "github.com:\n  api_host: proxy.example.com\n"},
-		"GH_HOST set":            {ghHost: ptr("ghe.example.com"), hosts: "github.com:\n", want: "ghe.example.com"},
+		"only github.com":        {hosts: "github.com:\n    user: octocat\n    git_protocol: ssh\n", want: "github.com", known: true},
+		"comment and blank line": {hosts: "# gh\n\ngithub.com:\n  user: octocat\n", want: "github.com", known: true},
+		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n", known: true},
+		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n", known: true},
+		"no hosts.yml":           {known: true},
+		"api_host in hosts.yml":  {hosts: "github.com:\n  api_host: proxy.example.com\n"},
+		"api_host in config.yml": {hosts: "github.com:\n", config: "hosts:\n  github.com:\n    api_host: x\n"},
+		"escaped key":            {hosts: "github.com:\n  \"api_\\u0068ost\": x\n"},
+		"GH_HOST set":            {ghHost: ptr("ghe.example.com"), hosts: "github.com:\n", want: "ghe.example.com", known: true},
+		"GH_HOST and api_host":   {ghHost: ptr("github.com"), hosts: "github.com:\n  api_host: x\n"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -171,14 +170,24 @@ func TestGHDefaultHost(t *testing.T) {
 				t.Setenv("GH_HOST", "")
 				require.NoError(t, os.Unsetenv("GH_HOST"))
 			}
+			dir := t.TempDir()
+			t.Setenv("GH_CONFIG_DIR", dir)
 			if tc.hosts != "" {
-				writeHosts(t, tc.hosts)
-			} else {
-				t.Setenv("GH_CONFIG_DIR", t.TempDir())
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(tc.hosts), 0o600))
 			}
-			require.Equal(t, tc.want, ghDefaultHost())
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(tc.config), 0o600))
+			}
+			host, known := ghHost()
+			require.Equal(t, tc.known, known)
+			require.Equal(t, tc.want, host)
 		})
 	}
+	t.Run("unknown config dir", func(t *testing.T) {
+		t.Setenv("GH_CONFIG_DIR", "relative")
+		_, known := ghHost()
+		require.False(t, known)
+	})
 }
 
 func TestGHConfigDir(t *testing.T) {
@@ -188,8 +197,11 @@ func TestGHConfigDir(t *testing.T) {
 	t.Setenv("GH_CONFIG_DIR", abs)
 	require.Equal(t, abs, ghConfigDir())
 	t.Setenv("GH_CONFIG_DIR", "")
-	t.Setenv("XDG_CONFIG_HOME", "/xdg")
-	require.Equal(t, filepath.Join("/xdg", "gh"), ghConfigDir())
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	require.Equal(t, filepath.Join(xdg, "gh"), ghConfigDir())
+	t.Setenv("XDG_CONFIG_HOME", "xdg")
+	require.Empty(t, ghConfigDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/home/octocat")
 	t.Setenv("USERPROFILE", "/home/octocat")
@@ -204,11 +216,17 @@ func ptr(s string) *string { return &s }
 
 func anyGH(string) bool { return true }
 
+func TestOwnRepoNeedsGHConfigItCanRead(t *testing.T) {
+	t.Parallel()
+	req := CreatePermissionRequest{ToolName: "bash", Input: "gh pr edit 3 -R github.com/octocat/tally -t x"}
+	unknown := func() (string, bool) { return "", false }
+	require.False(t, ownRepo(req, []string{"octocat"}, unknown, anyGH))
+}
+
 func TestOwnRepoNeedsTheGHOnPATHOutsideTheProject(t *testing.T) {
 	t.Parallel()
 	req := CreatePermissionRequest{ToolName: "bash", Input: "gh pr edit 3 -R octocat/tally -t x", Path: "/work"}
-	github := func() string { return "github.com" }
-	require.False(t, ownRepo(req, []string{"octocat"}, github, func(dir string) bool { return dir != "/work" }))
+	require.False(t, ownRepo(req, []string{"octocat"}, onGitHub, func(dir string) bool { return dir != "/work" }))
 }
 
 func TestTrustedGH(t *testing.T) {
@@ -231,4 +249,11 @@ func TestTrustedGH(t *testing.T) {
 	require.False(t, trustedGH(project), "a gh inside the project runs first")
 	t.Setenv("PATH", t.TempDir())
 	require.False(t, trustedGH(project), "no gh at all")
+	dotted := filepath.Join(project, "..tools")
+	require.NoError(t, os.MkdirAll(dotted, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dotted, "gh"), []byte("#!/bin/sh\n"), 0o755))
+	t.Setenv("PATH", dotted)
+	require.False(t, trustedGH(project), "a directory named ..tools is still inside")
 }
+
+func onGitHub() (string, bool) { return "github.com", true }

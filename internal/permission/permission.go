@@ -260,8 +260,8 @@ type permissionService struct {
 	beforeAllowCache func(CreatePermissionRequest)
 
 	sessionRoot func(ctx context.Context, sessionID string) string
-	// ghDefaultHost is the host gh uses for a repository named without one.
-	ghDefaultHost func() string
+	// ghHost reads gh's config for the default host.
+	ghHost func() (string, bool)
 	// trustedGH checks the gh a command in a directory would run.
 	trustedGH       func(dir string) bool
 	slotsMu         sync.Mutex
@@ -627,7 +627,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	if len(inputs) == 0 {
 		inputs = []string{opts.Input}
 	}
-	if ownRepo(opts, ownGitHubOwners(s.configStore), s.ghDefaultHost, s.trustedGH) {
+	if ownRepo(opts, ownGitHubOwners(s.configStore), s.ghHost, s.trustedGH) {
 		configRules = dropConfirm(configRules)
 	}
 	result := EvaluateAll(opts.ToolName, inputs, configRules, sessionRules)
@@ -881,7 +881,7 @@ func NewPermissionService(workingDir string, yoloLevel config.YoloLevel, configR
 		pendingRequests:     csync.NewMap[string, chan permissionResponse](),
 		slots:               make(map[string]*promptSlot),
 		configStore:         configStore,
-		ghDefaultHost:       ghDefaultHost,
+		ghHost:              ghHost,
 		trustedGH:           trustedGH,
 	}
 	svc.allowCache.Store(csync.NewMap[string, struct{}]())

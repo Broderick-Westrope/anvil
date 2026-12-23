@@ -111,6 +111,7 @@ func TestRepos(t *testing.T) {
 		"api graphql":                {cmd: "gh api graphql -f query='mutation{x}'"},
 		"api branch placeholder":     {cmd: "gh api repos/octocat/:branch/issues -X DELETE"},
 		"api literal N":              {cmd: "gh api repos/octocat/tally/issues/N"},
+		"api host run into the path": {cmd: "gh api https://api.github.comrepos/octocat/tally/issues"},
 		"api empty owner":            {cmd: "gh api repos//tally/issues"},
 	}
 	for name, tc := range tests {

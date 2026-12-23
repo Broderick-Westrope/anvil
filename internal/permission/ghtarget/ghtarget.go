@@ -318,8 +318,8 @@ func apiRepos(args []string) ([]Repo, bool) {
 // apiRepo returns the repository an endpoint under one of apiPaths is in.
 func apiRepo(endpoint string) (Repo, bool) {
 	host := ""
-	if rest, found := strings.CutPrefix(endpoint, "https://api.github.com"); found {
-		endpoint, host = rest, "github.com"
+	if rest, found := strings.CutPrefix(endpoint, "https://api.github.com/"); found {
+		endpoint, host = "/"+rest, "github.com"
 	}
 	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\:") {
 		return Repo{}, false

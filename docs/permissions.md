@@ -198,10 +198,11 @@ needs nobody's OK.
 
 `OWNER/REPO` is on gh's default host, which Anvil takes to be github.com
 only when `GH_HOST` is `github.com`, or when it is unset and github.com is
-the one host in gh's `hosts.yml` (with no `api_host`, and not on Windows,
-where gh keeps its config elsewhere). Otherwise name the host:
-`--repo github.com/OWNER/REPO`. The `gh` on `PATH` must be outside the
-command's directory. GitHub follows a renamed or transferred repository's
+the one host in gh's `hosts.yml`. Otherwise name the host:
+`--repo github.com/OWNER/REPO`. Nothing counts as your own when gh's
+config sets `api_host`, when its config directory is relative or on
+Windows (where gh keeps it elsewhere), when `PATH` has a relative entry,
+or when the `gh` it finds is inside the command's directory. GitHub follows a renamed or transferred repository's
 old name, so drop an owner from the list once its repositories move
 elsewhere. Only your user config can set the option; a project's
 `.anvil/anvil.json` can't add owners.
