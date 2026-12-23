@@ -269,7 +269,7 @@ impl State {
     pub fn quote_heading(&self, target: &Target) -> Option<String> {
         let attach = self.attachment_for(target)?;
         let kind = match target {
-            Target::Lead(_) if attach.kind == "done" => "report".to_string(),
+            Target::Lead(_) if attach.kind == DisplayState::Done.as_str() => "report".to_string(),
             Target::Closed(_) => "report".to_string(),
             Target::Question(id) if self.ask(target).is_none() => {
                 format!("{}question q{id}", if self.model.awaits_answer(target) { "" } else { "closed " })
