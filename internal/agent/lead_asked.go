@@ -65,9 +65,10 @@ func askedRunOf(ctx context.Context) *askedRun {
 // which went to the chief instead: "About <handle>: ".
 var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
 
-// quoteHeading heads a quote the GUI puts on a prompt, over its "> "
-// lines: "About @<handle> (<kind>):".
-var quoteHeading = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]* \([^\n]*\):(?:\n|$)`)
+// quoteHeading heads a quote the GUI puts on a prompt: "About @<handle>
+// (<kind>):" over its "> " lines, or "About @<handle> (<kind>): <snippet>"
+// on one line when it attaches an item to discuss.
+var quoteHeading = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]* \([^)\n]*\):(?: [^\n]*)?(?:\n|$)`)
 
 // withoutQuotes returns prompt without the quotes that head it.
 func withoutQuotes(prompt string) string {

@@ -760,7 +760,6 @@ func TestAForwardedPromptIsAskedWithoutItsPrefix(t *testing.T) {
 		"a forward":                 {prompt: "About tidepool-sync: also the docs", want: "also the docs"},
 		"a forward naming @handle":  {prompt: "About @tidepool-sync: also the docs", want: "also the docs"},
 		"a fallback handle":         {prompt: "About lead-0a1b: retry it", want: "retry it"},
-		"a quote heading":           {prompt: "About @ferry-sync (report): ship it", want: "About @ferry-sync (report): ship it"},
 		"not at the start":          {prompt: "Ship it\nAbout tidepool-sync: later", want: "Ship it\nAbout tidepool-sync: later"},
 		"words before the colon":    {prompt: "About the docs: cover them", want: "About the docs: cover them"},
 		"a prompt that's only that": {prompt: "About tally:", want: "About tally:"},
@@ -793,6 +792,10 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 		"attachments under a quote": {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nMatch this", attachments: mockPNG, want: "Match this\nAttached: mock.png"},
 		"a heading mid-prompt":      {prompt: "Look\n\nAbout @tally-lint (report):\n\n> Fixed.", want: "Look\n\nAbout @tally-lint (report):\n\n> Fixed."},
 		"words for a handle":        {prompt: "About the docs (all):\n\n> x\n\ny", want: "About the docs (all):\n\n> x\n\ny"},
+		"a discussed item":          {prompt: "About @tally-lint (done): Add lint rules for deploy owners\n\nShip it", want: "Ship it"},
+		"a discussed ask":           {prompt: "About @chief (ask q61): Point ferry at v0.1.1?\n\nYes", want: "Yes"},
+		"a discussed item alone":    {prompt: "About @ferry-sync (report): ship it", want: ""},
+		"a snippet with brackets":   {prompt: "About @tally-lint (done): Fix (the) bug\n\nmine", want: "mine"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -802,6 +805,10 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 			r.beginPrompt(tc.prompt, tc.attachments, "msg-1", time.UnixMilli(3))
 
 			asked, _ := r.forLead()
+			if tc.want == "" {
+				require.Nil(t, asked)
+				return
+			}
 			require.NotNil(t, asked)
 			require.Equal(t, tc.want, asked.Text)
 		})

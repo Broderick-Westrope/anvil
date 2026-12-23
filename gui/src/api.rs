@@ -165,7 +165,7 @@ pub struct LeadAsked {
     pub text: String,
     /// The ask he answered; empty for a prompt.
     pub question: String,
-    /// When the chief's run started, Unix ms.
+    /// When Brodie sent the prompt or answer, Unix ms.
     pub at: i64,
     pub chief_message_id: String,
     /// The handle of the lead it was inherited from (the one lead whose report the chief acted
