@@ -188,25 +188,29 @@ impl State {
     }
 
     pub fn index_links(&mut self) {
+        self.relink(self.linking.targets.clone());
+    }
+
+    /// Relinks when the queue's questions or the open leads' PRs, as `last_groups` holds them,
+    /// moved since the last poll, update or not (a held answer hides its question); true when
+    /// they did, so the poll paints.
+    pub fn track_targets(&mut self) -> bool {
+        let targets = Targets::new(&self.last_groups, &self.model);
+        if targets == self.linking.targets {
+            return false;
+        }
+        self.relink(targets);
+        true
+    }
+
+    fn relink(&mut self, targets: Targets) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
         let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch)
             .with_refs(self.refs())
-            .with_targets(self.targets());
+            .with_targets(targets);
         if fresh != *self.linking {
             self.linking = Rc::new(fresh);
-        }
-    }
-
-    fn targets(&self) -> Targets {
-        Targets::new(&self.groups(), &self.model)
-    }
-
-    /// Relinks once the queue's questions or the open leads' PRs change without an update
-    /// arriving, as when a held answer hides its question.
-    pub fn track_targets(&mut self) {
-        if self.targets() != self.linking.targets {
-            self.index_links();
         }
     }
 
