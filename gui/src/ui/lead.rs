@@ -309,7 +309,7 @@ pub(super) fn box_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// The mock's `.steerbox`: a serif field on the wash, the hint and its buttons under it. On a
 /// failed lead it has Cancel; on a running one, Steer now.
 /// The steer box's hint for a lead that runs: the steer waits for its next tool boundary.
-const NEXT_BOUNDARY: &str = "Enter steers at the lead's next tool boundary";
+const NEXT_BOUNDARY: &str = "⌘Enter steers at the lead's next tool boundary";
 
 /// An idle lead's steer goes to its chief, which resumes the lead with it, so its hint says so
 /// and it gets no receipt (the toast covers it).
@@ -323,11 +323,11 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
         .color(p.ink)
         .caret_color(p.ink)
         .w_full()
+        .return_inserts_newline(true)
         .on_edit(|s: &mut State| &mut s.dock.steer)
         .on_submit(|s: &mut State, tx: &mut Tx| s.send_steer(tx))
         .on_input_key(box_keys);
     let field = super::field::markdown_field(field, edit, |s| &mut s.dock.steer, 13.0, (2, 6), p);
-    let adds_line = crate::compose::enter_adds_line(edit);
     let mut foot = row()
         .w_full()
         .items_center()
@@ -336,18 +336,12 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
         .pr(12.0)
         .pb(12.0)
         .pl(20.0)
-        .child(
-            text(if adds_line { "Enter adds a line · ⌘Enter steers" } else { hint }.to_string())
-                .key("steer-hint")
-                .font(sans(12.5, 400.0))
-                .color(p.ink3)
-                .truncate(),
-        )
+        .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3).truncate())
         .child(el().grow(1.0));
     if cancel {
         foot = foot.child(small("steer-cancel", "Cancel", "esc", false, p, |s, tx| s.back(tx)));
     } else {
-        foot = foot.child(small("steer-now", "Steer now", if adds_line { "⌘↵" } else { "↵" }, true, p, |s, tx| s.send_steer(tx)));
+        foot = foot.child(small("steer-now", "Steer now", "⌘↵", true, p, |s, tx| s.send_steer(tx)));
     }
     col()
         .key("steerbox")

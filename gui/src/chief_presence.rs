@@ -177,7 +177,7 @@ mod tests {
         typed(&mut rt, "i");
         rt.frame(1.0);
         assert_eq!(told(&rt).len(), 2, "more typing changes nothing");
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
         settled(&mut rt);
         assert_eq!(told(&rt), [draft(false), draft(true), draft(false)], "sending empties the composer");
     }
@@ -278,7 +278,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         typed(&mut rt, "draft");
         settled(&mut rt);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } });
         settled(&mut rt);
         assert_eq!(told(&rt), [draft(true), draft(false)]);
         feed(&mut rt, vec![Update::ChiefPresence(Some("timeout".into()))]);

@@ -536,6 +536,7 @@ fn composer(s: &State, p: &Palette) -> El {
                     .color(p.ink)
                     .caret_color(p.ink)
                     .w_full()
+                    .return_inserts_newline(true)
                     .on_edit(|s: &mut State| &mut s.composer)
                     .on_submit(|s: &mut State, tx: &mut Tx| s.send_chief(tx))
                     .on_input_paste(|s: &mut State, content, tx| s.paste_composer(content, tx))
@@ -556,18 +557,12 @@ fn composer(s: &State, p: &Palette) -> El {
                 .pr(8.0)
                 .pb(8.0)
                 .items_center()
-                .child(text(composer_hint(&s.composer)).font(sans(11.5, 400.0)).color(p.ink4).truncate()),
+                .child(text(COMPOSER_HINT).font(sans(11.5, 400.0)).color(p.ink4).truncate()),
         );
     out.child(card)
 }
 
-fn composer_hint(edit: &rune::TextEdit) -> &'static str {
-    if crate::compose::enter_adds_line(edit) {
-        "Enter adds a line · ⌘Enter sends"
-    } else {
-        "Enter sends · queues while the chief works"
-    }
-}
+const COMPOSER_HINT: &str = "⌘Enter sends · queues while the chief works";
 
 fn tray(s: &State, p: &Palette) -> El {
     let mut chips = row().key("chief-tray/chips").w_full().gap(8.0).flex_wrap();

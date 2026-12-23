@@ -238,13 +238,6 @@ fn plan(text: &str, at: usize) -> Option<Enter> {
     Some(if is_item(&prefix) && prefix.indent > 0 { Enter::Outdent } else { Enter::EndList })
 }
 
-/// Whether Enter at the caret adds a line rather than going to the field (which sends), for
-/// the send fields' hints.
-pub fn enter_adds_line(edit: &TextEdit) -> bool {
-    let (low, high) = edit.range();
-    edit.focused && touches_block(&edit.text, low, high)
-}
-
 /// Whether Enter on `low..high` is this module's: on any line the selection touches.
 fn touches_block(text: &str, low: usize, high: usize) -> bool {
     if low == high {
@@ -795,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_before_an_items_text_opens_a_line_rather_than_sending() {
+    fn enter_before_an_items_text_opens_a_line() {
         for (before, after) in [("|- two", "\n|- two"), ("-| two", "-\n| two")] {
             let mut edit = field(before);
             assert!(press(&mut edit, Key::Enter, Mods::default()), "{before:?}");
@@ -811,7 +804,7 @@ mod tests {
             assert_eq!(shown(&edit), before);
         }
         let mut sent = field("- one|");
-        assert!(!press(&mut sent, Key::Enter, Mods { cmd: true, ..Mods::default() }), "⌘Enter still sends");
+        assert!(!press(&mut sent, Key::Enter, Mods { cmd: true, ..Mods::default() }), "⌘Enter goes to the field, which sends");
     }
 
     #[test]
@@ -828,7 +821,7 @@ mod tests {
         let mut after_unclosed = field("```\nx\n```|\n\n```\nopen");
         assert!(!press(&mut after_unclosed, Key::Enter, Mods::default()), "a closing fence never opens another");
         let mut closed = field("```\nx\n```|");
-        assert!(!press(&mut closed, Key::Enter, Mods::default()), "after a closing fence Enter sends");
+        assert!(!press(&mut closed, Key::Enter, Mods::default()), "after a closing fence Enter goes to the field");
     }
 
     #[test]
@@ -936,14 +929,14 @@ mod tests {
         press(&mut deep, Key::Enter, Mods::default());
         assert_eq!(shown(&deep), "> > deep\n> > |");
         let mut spanning = field("Hea«der\n- it»em");
-        assert!(press(&mut spanning, Key::Enter, Mods::default()), "a selection ending in a list never sends");
+        assert!(press(&mut spanning, Key::Enter, Mods::default()), "a selection ending in a list is ours");
         let mut middle = field("Be«fore\n- first\nAft»er");
-        assert!(press(&mut middle, Key::Enter, Mods::default()), "a selection over a list line never sends");
+        assert!(press(&mut middle, Key::Enter, Mods::default()), "a selection over a list line is ours");
         let mut quoted = field("> - a\n> - |");
         press(&mut quoted, Key::Enter, Mods::default());
         assert_eq!(shown(&quoted), "> - a\n> |", "ending a quoted list keeps the quote");
         let mut selected = field("- on«e tw»o");
-        assert!(press(&mut selected, Key::Enter, Mods::default()), "a selection in a list never sends");
+        assert!(press(&mut selected, Key::Enter, Mods::default()), "a selection in a list is ours");
         assert_eq!(shown(&selected), "- on\n|o");
     }
 
@@ -956,7 +949,7 @@ mod tests {
         assert!(press(&mut opener, Key::Enter, Mods::default()));
         assert_eq!(shown(&opener), "```go\n|\nx\n```");
         let mut before_close = field("```\nx\n|```");
-        assert!(press(&mut before_close, Key::Enter, Mods::default()), "only the end of a closing fence sends");
+        assert!(press(&mut before_close, Key::Enter, Mods::default()), "only the end of a closing fence goes to the field");
         let mut short_close = field("````\n```\nx|\n````");
         assert!(press(&mut short_close, Key::Enter, Mods::default()), "a shorter run doesn't close the fence");
     }
