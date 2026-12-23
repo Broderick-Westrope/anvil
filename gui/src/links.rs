@@ -16,18 +16,21 @@ use crate::app::State;
 use crate::model::{self, Target};
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 use crate::refs::Refs;
+use crate::today::Targets;
 
 pub const LEAD: &str = "lead:";
 pub const COPY_ONLY: &str = "copy:";
 
-/// What links resolve against: known handles, the home folder `~/` paths expand to, and where
-/// compact references point. `version` changes when any does or when `State::files_epoch`
-/// moves, so caches keyed on it relink paths to files made since.
+/// What links resolve against: known handles, the home folder `~/` paths expand to, where
+/// compact references point, and the queue's questions and open leads' PRs that `q<id>` and
+/// bare `#N` name (`today::Targets`). `version` changes when any does or when
+/// `State::files_epoch` moves, so caches keyed on it relink paths to files made since.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Linking {
     pub by_handle: BTreeMap<String, String>,
     pub home_dir: PathBuf,
     pub refs: Refs,
+    pub targets: Targets,
     pub version: u64,
 }
 
@@ -42,13 +45,21 @@ impl Linking {
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (&by_handle, &home_dir, files_epoch).hash(&mut hasher);
-        Linking { by_handle, home_dir, refs: Refs::default(), version: hasher.finish() }
+        Linking { by_handle, home_dir, refs: Refs::default(), targets: Targets::default(), version: hasher.finish() }
     }
 
     pub fn with_refs(mut self, refs: Refs) -> Linking {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (self.version, &refs).hash(&mut hasher);
         self.refs = refs;
+        self.version = hasher.finish();
+        self
+    }
+
+    pub fn with_targets(mut self, targets: Targets) -> Linking {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.version, &targets).hash(&mut hasher);
+        self.targets = targets;
         self.version = hasher.finish();
         self
     }
@@ -178,9 +189,23 @@ impl State {
     pub fn index_links(&mut self) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
-        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch).with_refs(self.refs());
+        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch)
+            .with_refs(self.refs())
+            .with_targets(self.targets());
         if fresh != *self.linking {
             self.linking = Rc::new(fresh);
+        }
+    }
+
+    fn targets(&self) -> Targets {
+        Targets::new(&self.groups(), &self.model)
+    }
+
+    /// Relinks once the queue's questions or the open leads' PRs change without an update
+    /// arriving, as when a held answer hides its question.
+    pub fn track_targets(&mut self) {
+        if self.targets() != self.linking.targets {
+            self.index_links();
         }
     }
 
@@ -454,6 +479,17 @@ mod headless {
         );
         click(&mut rt, "https://github.com/acme/studio.site/pull/306");
         assert_eq!(rt.take_url_requests(), ["https://github.com/acme/studio.site/pull/306"]);
+    }
+
+    #[test]
+    fn a_q_ref_in_a_chief_reply_opens_its_question_while_it_shows_in_the_queue() {
+        let mut rt = runtime();
+        say(&mut rt, "q1", Role::Chief, "Answer q57 next, then `q41`; q99 isn't asked and q57b is a word.");
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-q1/")).filter_map(|e| e.key).collect();
+        assert_eq!(found, ["question:57", "question:41"], "as Today links them");
+        click(&mut rt, "question:57");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)));
     }
 
     #[test]

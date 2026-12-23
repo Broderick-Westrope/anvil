@@ -400,6 +400,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(due) = wake {
         tx.wake_at(due);
     }
+    s.track_targets();
     s.ensure_cursor();
     if s.revealed != s.selected {
         if let Some(target) = &s.selected {

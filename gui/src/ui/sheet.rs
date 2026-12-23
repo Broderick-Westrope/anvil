@@ -14,6 +14,7 @@ use crate::model::{self, Target};
 use crate::paths;
 use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
+use crate::today;
 
 pub fn focus_pane(s: &State, p: &Palette) -> El {
     let body = match &s.selected {
@@ -226,10 +227,14 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             found.extend(paths::paths(run, &mention.home_dir));
             found.extend(mention.refs.find(run));
             found.extend(links::ticket_keys(run));
+            found.extend(today::links(run, &mention.targets));
             found
         })
         .code_link(p.accent, move |text: &str| {
-            links::code(text, &code).or_else(|| paths::code_path(text, &code.home_dir)).or_else(|| links::code_ticket_key(text))
+            links::code(text, &code)
+                .or_else(|| paths::code_path(text, &code.home_dir))
+                .or_else(|| links::code_ticket_key(text))
+                .or_else(|| today::code_link(text, &code.targets))
         })
         .link_style(move |url| Some(link_look(url, accent)))
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
@@ -238,6 +243,8 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
                 "Open this lead".to_string()
             } else if let Some(path) = paths::path_of(url) {
                 format!("Open {path}")
+            } else if let Some(id) = url.strip_prefix(today::QUESTION) {
+                format!("Open q{id}")
             } else if let Some(id) = url.strip_prefix(links::COPY_ONLY) {
                 format!("Right-click or press Return to copy {id}")
             } else {
