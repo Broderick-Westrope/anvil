@@ -34,9 +34,9 @@ type askedRun struct {
 	typed string
 	// byAgent is set on a run an agent's prompt started.
 	byAgent bool
-	begun  bool
-	origin *session.LeadAsked
-	wake   bool
+	begun   bool
+	origin  *session.LeadAsked
+	wake    bool
 	// wokeByReport is set when the notice that started a wake carried a
 	// lead's waking report and no job events.
 	wokeByReport bool
