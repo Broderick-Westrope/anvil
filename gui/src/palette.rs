@@ -39,9 +39,9 @@ pub enum Command {
     Undo,
     Keys,
     Settings,
-    BiggerText,
-    SmallerText,
-    ActualTextSize,
+    IncreaseTextSize,
+    DecreaseTextSize,
+    ResetTextSize,
     FullColumn,
     NormalColumn,
 }
@@ -58,9 +58,9 @@ impl Command {
         Command::Undo,
         Command::Keys,
         Command::Settings,
-        Command::BiggerText,
-        Command::SmallerText,
-        Command::ActualTextSize,
+        Command::IncreaseTextSize,
+        Command::DecreaseTextSize,
+        Command::ResetTextSize,
         Command::FullColumn,
         Command::NormalColumn,
     ];
@@ -77,9 +77,9 @@ impl Command {
             Command::Undo => "Undo the last send",
             Command::Keys => "Show keys",
             Command::Settings => "Settings",
-            Command::BiggerText => "Increase text size",
-            Command::SmallerText => "Decrease text size",
-            Command::ActualTextSize => "Reset text size",
+            Command::IncreaseTextSize => "Increase text size",
+            Command::DecreaseTextSize => "Decrease text size",
+            Command::ResetTextSize => "Reset text size",
             Command::FullColumn => "Full-width column",
             Command::NormalColumn => "Normal column",
         }
@@ -97,9 +97,9 @@ impl Command {
             Command::Undo => "z",
             Command::Keys => "?",
             Command::Settings => "⌘,",
-            Command::BiggerText => "⌘=",
-            Command::SmallerText => "⌘-",
-            Command::ActualTextSize => "⌘0",
+            Command::IncreaseTextSize => "⌘=",
+            Command::DecreaseTextSize => "⌘-",
+            Command::ResetTextSize => "⌘0",
             Command::FullColumn | Command::NormalColumn => "",
         }
     }
@@ -231,9 +231,9 @@ impl State {
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
                 Command::Home | Command::NextNeeding | Command::Keys | Command::Settings => true,
-                Command::BiggerText => self.zoom < crate::sizing::ZOOM_MAX,
-                Command::SmallerText => self.zoom > crate::sizing::ZOOM_MIN,
-                Command::ActualTextSize => self.zoom != 1.0,
+                Command::IncreaseTextSize => self.zoom < crate::sizing::ZOOM_MAX,
+                Command::DecreaseTextSize => self.zoom > crate::sizing::ZOOM_MIN,
+                Command::ResetTextSize => self.zoom != 1.0,
                 Command::FullColumn => self.column == Column::Normal,
                 Command::NormalColumn => self.column == Column::Full,
             })
@@ -355,12 +355,17 @@ impl State {
             return;
         }
         self.close_overlays();
+        self.blur_fields();
+        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
+        self.palette.query.focused = true;
+    }
+
+    /// Takes focus from the dock's fields and the composer, as an overlay opens over them.
+    pub(crate) fn blur_fields(&mut self) {
         self.dock.answer.focused = false;
         self.dock.followup.focused = false;
         self.dock.steer.focused = false;
         self.composer.focused = false;
-        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
-        self.palette.query.focused = true;
     }
 
     pub fn close_palette(&mut self) {
@@ -462,9 +467,9 @@ impl State {
             Command::Undo => self.undo(tx),
             Command::Keys => self.open_keys(),
             Command::Settings => self.toggle_settings(),
-            Command::BiggerText => self.step_zoom(1),
-            Command::SmallerText => self.step_zoom(-1),
-            Command::ActualTextSize => self.reset_zoom(),
+            Command::IncreaseTextSize => self.step_zoom(1),
+            Command::DecreaseTextSize => self.step_zoom(-1),
+            Command::ResetTextSize => self.reset_zoom(),
             Command::FullColumn => self.set_column(Column::Full),
             Command::NormalColumn => self.set_column(Column::Normal),
         }
@@ -577,12 +582,12 @@ mod tests {
         assert!(!rt.state.palette.open);
         assert_eq!(rt.state.zoom, 1.1);
         let mut tx = Tx::default();
-        rt.state.run_command(Command::BiggerText, &mut tx);
-        rt.state.run_command(Command::SmallerText, &mut tx);
-        rt.state.run_command(Command::SmallerText, &mut tx);
+        rt.state.run_command(Command::IncreaseTextSize, &mut tx);
+        rt.state.run_command(Command::DecreaseTextSize, &mut tx);
+        rt.state.run_command(Command::DecreaseTextSize, &mut tx);
         assert_eq!(rt.state.zoom, 1.0);
-        rt.state.run_command(Command::BiggerText, &mut tx);
-        rt.state.run_command(Command::ActualTextSize, &mut tx);
+        rt.state.run_command(Command::IncreaseTextSize, &mut tx);
+        rt.state.run_command(Command::ResetTextSize, &mut tx);
         assert_eq!(rt.state.zoom, 1.0);
         rt.state.run_command(Command::FullColumn, &mut tx);
         assert_eq!(rt.state.column, crate::sizing::Column::Full);

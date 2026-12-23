@@ -14,10 +14,7 @@ impl State {
             return;
         }
         self.close_overlays();
-        self.dock.answer.focused = false;
-        self.dock.followup.focused = false;
-        self.dock.steer.focused = false;
-        self.composer.focused = false;
+        self.blur_fields();
         self.settings_open = true;
     }
 
