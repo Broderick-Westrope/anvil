@@ -106,13 +106,6 @@ pub fn sheet_gutter(zoom: f32) -> f32 {
     SHEET_GUTTER / zoom
 }
 
-pub fn home_gutter(zoom: f32) -> f32 {
-    HOME_GUTTER / zoom
-}
-
-pub fn rail_width(zoom: f32) -> f32 {
-    RAIL_WIDTH / zoom
-}
 /// The top bar's height, which is also the window's titlebar band.
 pub const TOP_BAR: f32 = 48.0;
 

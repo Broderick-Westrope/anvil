@@ -47,7 +47,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
-        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::rail_width(s.zoom) } else { 8.0 }, &p))
+        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / s.zoom } else { 8.0 }, &p))
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
