@@ -623,8 +623,10 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	if len(inputs) == 0 {
 		inputs = []string{opts.Input}
 	}
-	result := evaluateAll(opts.ToolName, inputs, configRules, sessionRules,
-		ownRepoInputs(opts, inputs, ownGitHubOwners(s.configStore)))
+	if ownRepo(opts, ownGitHubOwners(s.configStore)) {
+		configRules = dropConfirm(configRules)
+	}
+	result := EvaluateAll(opts.ToolName, inputs, configRules, sessionRules)
 
 	slog.Debug("Permission evaluation result",
 		"tool", opts.ToolName,

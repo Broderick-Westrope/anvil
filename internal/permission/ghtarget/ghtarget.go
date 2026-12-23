@@ -237,7 +237,7 @@ func apiRepos(args []string) ([]Repo, bool) {
 // repos/OWNER/REPO/{issues,pulls}/ is in.
 func apiRepo(endpoint string) (Repo, bool) {
 	endpoint = strings.TrimPrefix(endpoint, "https://api.github.com")
-	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\") || strings.Contains(endpoint, "//") {
+	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\") {
 		return Repo{}, false
 	}
 	parts := strings.Split(strings.TrimPrefix(endpoint, "/"), "/")

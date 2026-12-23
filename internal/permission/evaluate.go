@@ -72,24 +72,8 @@ func EvaluateAll(
 	configRules []config.PermissionRule,
 	sessionRules []config.PermissionRule,
 ) EvaluateResult {
-	return evaluateAll(toolName, inputs, configRules, sessionRules, nil)
-}
-
-// evaluateAll is EvaluateAll, except that confirm rules don't apply to the
-// inputs in unconfirmed.
-func evaluateAll(
-	toolName string,
-	inputs []string,
-	configRules []config.PermissionRule,
-	sessionRules []config.PermissionRule,
-	unconfirmed map[string]bool,
-) EvaluateResult {
 	if len(inputs) == 0 {
 		return Evaluate(toolName, "", configRules, sessionRules)
-	}
-	var withoutConfirm []config.PermissionRule
-	if len(unconfirmed) > 0 {
-		withoutConfirm = dropConfirm(configRules)
 	}
 
 	var (
@@ -101,11 +85,7 @@ func evaluateAll(
 
 	var confirmRule string
 	for _, input := range inputs {
-		rules := configRules
-		if unconfirmed[input] {
-			rules = withoutConfirm
-		}
-		result := Evaluate(toolName, input, rules, sessionRules)
+		result := Evaluate(toolName, input, configRules, sessionRules)
 		confirmRule = cmp.Or(confirmRule, result.ConfirmRule)
 		slog.Debug("Permission segment evaluated",
 			"tool", toolName,

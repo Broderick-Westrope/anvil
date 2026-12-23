@@ -94,6 +94,15 @@ func TestRepos(t *testing.T) {
 		"api --input":               {cmd: "gh api -X POST repos/octocat/tally/issues --input body.json"},
 		"api -F file":               {cmd: "gh api repos/octocat/tally/issues -F body=@notes.md"},
 		"api -F value":              {cmd: "gh api repos/octocat/tally/issues -F title=x", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api bare endpoint":         {cmd: "gh api repos/octocat/tally/issues", want: []ghtarget.Repo{tally}, wantOK: true},
+		"two statements":            {cmd: "gh pr edit 1 -R octocat/tally; gh pr edit 2 -R octocat/tally"},
+		"glob after quotes":         {cmd: `gh pr comment 9 -R octocat/tally -b "x"*`},
+		"-R first":                  {cmd: "gh pr edit -R octocat/tally 3", want: []ghtarget.Repo{tally}, wantOK: true},
+		"short bool flag after -R":  {cmd: "gh pr review 1 -R octocat/tally -a", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api --field file":          {cmd: "gh api repos/octocat/tally/issues --field body=@notes.md"},
+		"api short bool flag":       {cmd: "gh api -i repos/octocat/tally/issues", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api query string":          {cmd: "gh api repos/octocat/tally/issues?state=open"},
+		"api not under repos":       {cmd: "gh api users/octocat/tally/issues"},
 		"api empty owner":           {cmd: "gh api repos/ /tally/issues"},
 	}
 	for name, tc := range tests {

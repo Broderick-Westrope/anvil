@@ -80,10 +80,30 @@ func TestOwnRepoInSessionWithNobodyToAsk(t *testing.T) {
 	require.False(t, r.Granted)
 }
 
-func TestOwnRepoInputsOnlyForBash(t *testing.T) {
+func TestOwnRepoOnlyForBash(t *testing.T) {
 	t.Parallel()
 	input := "gh pr edit 3 --repo octocat/tally --title x"
 	owners := []string{"octocat"}
-	require.Equal(t, map[string]bool{input: true}, ownRepoInputs(CreatePermissionRequest{ToolName: "bash", Input: input}, []string{input}, owners))
-	require.Nil(t, ownRepoInputs(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, []string{input}, owners))
+	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners))
+	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners))
+}
+
+func TestDropConfirm(t *testing.T) {
+	t.Parallel()
+	rules := []config.PermissionRule{
+		{ToolPattern: "mcp_*_send_message", Action: config.PermissionConfirm},
+		{ToolPattern: "view", Action: config.PermissionAllow},
+		{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
+			{InputPattern: "*", Action: config.PermissionAsk},
+			{InputPattern: "gh *pr edit *", Action: config.PermissionConfirm},
+		}},
+		{ToolPattern: "fetch", SubRules: []config.PermissionSubRule{
+			{InputPattern: "*", Action: config.PermissionConfirm},
+		}},
+	}
+	require.Equal(t, []config.PermissionRule{
+		{ToolPattern: "view", Action: config.PermissionAllow},
+		{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "*", Action: config.PermissionAsk}}},
+	}, dropConfirm(rules))
+	require.Len(t, rules[2].SubRules, 2, "the caller's rules are left alone")
 }
