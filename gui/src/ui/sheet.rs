@@ -193,35 +193,59 @@ fn message(s: &State, source: &str, p: &Palette) -> El {
 
 /// Markdown in the mock's `.md`: serif at `size` on `line` leading, ink text, faint inline code.
 pub(super) fn markdown(s: &State, source: &str, size: f32, line: f32, p: &Palette) -> El {
-    rendered(s, source, serif(size, 400.0).lh(line), false, p)
+    rendered(s, source, Look::page(serif(size, 400.0).lh(line), false), p)
 }
 
-pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bool, p: &Palette) -> El {
+/// How `rendered` draws a body: its font, whether its line breaks are kept (typed text), and
+/// whether it's a Today item's, which keeps the item's ink for text and links (`today_link_look`),
+/// sets paragraphs flush and leaves its text to the Today group's one selection.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    body: rune::TextStyle,
+    typed: bool,
+    today: Option<rune::Color>,
+}
+
+impl Look {
+    pub(super) fn page(body: rune::TextStyle, typed: bool) -> Look {
+        Look { body, typed, today: None }
+    }
+
+    pub(super) fn today(body: rune::TextStyle, ink: rune::Color) -> Look {
+        Look { body, typed: false, today: Some(ink) }
+    }
+}
+
+pub(super) fn rendered(s: &State, source: &str, look: Look, p: &Palette) -> El {
+    let (ink, muted, link, gap) = match look.today {
+        Some(ink) => (ink, p.ink3, ink, 0.0),
+        None => (p.ink, p.ink2, p.accent, 12.0),
+    };
     let style = MarkdownStyle::neutral(true)
-        .text(p.ink)
-        .muted(p.ink2)
-        .link(p.accent)
+        .text(ink)
+        .muted(muted)
+        .link(link)
         .rule(p.line)
         .quote_rule(p.line)
         .inline_code_bg(p.hover)
-        .inline_code_text(p.ink)
+        .inline_code_text(ink)
         .code_block(p.wash, p.wash)
         .code_block_font(mono(12.5).lh(20.0))
-        .body_font(body)
-        .paragraph_margin(0.0, 12.0)
+        .body_font(look.body)
+        .paragraph_margin(0.0, gap)
         .strong_weight(600.0)
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
-    let look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
-    let accent = p.accent;
+    let copy_look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
+    let (accent, quiet, inks) = (p.accent, look.today.is_some(), TodayInks { accent: p.accent, handle: p.ink2, rule: p.ink4 });
     let linking = s.linking();
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
-    Markdown::new(paths::escape_home_tildes(source))
+    let markdown = Markdown::new(paths::escape_home_tildes(source))
         .wrap_anywhere(true)
         .selectable(true)
         .html_as_text(true)
-        .hard_breaks(typed)
+        .hard_breaks(look.typed)
         .text_links(linking.version, move |run: &str| {
             let mut found = links::mentions(run, &mention);
             found.extend(paths::paths(run, &mention.home_dir));
@@ -236,7 +260,7 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
                 .or_else(|| links::code_ticket_key(text))
                 .or_else(|| today::code_link(text, &code.targets))
         })
-        .link_style(move |url| Some(link_look(url, accent)))
+        .link_style(move |url| Some(if quiet { today_link_look(url, inks) } else { link_look(url, accent) }))
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
         .link_help(move |url| {
             Some(if url.starts_with(links::LEAD) {
@@ -265,14 +289,15 @@ pub(super) fn rendered(s: &State, source: &str, body: rune::TextStyle, typed: bo
             let open = (!url.starts_with(links::COPY_ONLY)).then(|| url.to_string());
             copy::menu(copies, open, at, tx);
         })
-        .code_frame_key(format!("{look:?}"))
+        .code_frame_key(format!("{copy_look:?}"))
         .code_frame(move |card, code| {
-            copy_frame(card, format!("copy-code-{}", code.index), "Copy code", code.source.to_string(), code.open, look)
+            copy_frame(card, format!("copy-code-{}", code.index), "Copy code", code.source.to_string(), code.open, copy_look)
         })
         .diff_frame(move |card, diff| {
-            copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", with_final_newline(diff.source), diff.open, look)
+            copy_frame(card, format!("copy-diff-{}", diff.index), "Copy diff", with_final_newline(diff.source), diff.open, copy_look)
         })
-        .render(&style)
+        .render(&style);
+    if quiet { markdown.selection_group(false) } else { markdown }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -318,6 +343,27 @@ fn link_look(url: &str, accent: rune::Color) -> (Span, LinkPaint) {
         return (resting.weight(500.0), hover.bg(accent.alpha(0.12)));
     }
     (resting, hover)
+}
+
+#[derive(Clone, Copy)]
+struct TodayInks {
+    accent: rune::Color,
+    handle: rune::Color,
+    rule: rune::Color,
+}
+
+/// The mock's Today links: the text's own colour with a faint underline, a handle at 600 in
+/// ink2, a q-ref at 600 in the accent; the underline solid on hover.
+fn today_link_look(url: &str, inks: TodayInks) -> (Span, LinkPaint) {
+    let TodayInks { accent, handle, rule } = inks;
+    if url.starts_with(today::QUESTION) {
+        return (Span::new(0, 0).color(accent).weight(600.0).underline(accent.alpha(0.4)), LinkPaint::new().underline(accent));
+    }
+    let resting = Span::new(0, 0).underline(rule);
+    if url.starts_with(links::LEAD) {
+        return (resting.color(handle).weight(600.0), LinkPaint::new().underline(handle).bg(accent.alpha(0.12)));
+    }
+    (resting, LinkPaint::new().underline(handle))
 }
 
 fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {

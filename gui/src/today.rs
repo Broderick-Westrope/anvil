@@ -467,6 +467,24 @@ mod headless {
     }
 
     #[test]
+    fn compact_references_and_ticket_keys_link_in_today_as_in_the_chat() {
+        let mut rt = runtime(false, None);
+        rt.state.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
+            {"content": "Merge tally#413 for TLY-1432", "status": "in_progress", "active_form": "Then https://github.com/o/r/pull/9"}
+        ]))
+        .unwrap();
+        rt.frame(1.0 / 60.0);
+        let found = links(&rt);
+        for want in ["https://github.com/example/tally/pull/413", "copy:TLY-1432", "https://github.com/o/r/pull/9"] {
+            assert!(found.iter().any(|k| k == want), "missing {want}: {found:?}");
+        }
+        click(&mut rt, "https://github.com/example/tally/pull/413");
+        click(&mut rt, "https://github.com/o/r/pull/9");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/413", "https://github.com/o/r/pull/9"]);
+        assert_eq!(rt.state.selected, None, "opening a link selects no row");
+    }
+
+    #[test]
     fn a_q_ref_is_text_once_its_question_leaves_the_queue() {
         let mut rt = runtime(true, Some(Target::Question(41)));
         assert!(links(&rt).iter().any(|k| k == "question:41"));

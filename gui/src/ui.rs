@@ -149,7 +149,7 @@ fn top_bar(s: &State, inset: f32, width: f32, p: &Palette) -> El {
 fn queue_list(s: &State, p: &Palette) -> El {
     let mut list = col().w_full().pb(16.0);
     let groups = s.groups();
-    let today = today::group(s, &groups, p);
+    let today = today::group(s, p);
     let first = today.is_none();
     list = list.children(today);
     let badges = s.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
