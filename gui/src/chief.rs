@@ -284,14 +284,14 @@ impl State {
         let handle = self.handle_of(target);
         if let Some(q) = self.ask(target) {
             let snippet = crate::model::question_title(&q.body).0;
-            return Some(Attach { handle: format!("@{}", model::CHIEF_HANDLE), kind: format!("ask q{}", q.question_id), snippet });
+            return Some(Attach { handle: model::at_handle(model::CHIEF_HANDLE), kind: format!("ask q{}", q.question_id), snippet });
         }
         let (kind, snippet) = match target {
             Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {
                 let p = self.model.permission(id)?;
                 let chiefs = self.model.chief().is_some_and(|chief| p.session_id == chief);
-                let handle = if chiefs && !handle.starts_with('@') { format!("@{}", model::CHIEF_HANDLE) } else { handle };
+                let handle = if chiefs && !handle.starts_with('@') { model::at_handle(model::CHIEF_HANDLE) } else { handle };
                 let snippet = if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) };
                 return Some(Attach { handle, kind: "permission".into(), snippet });
             }

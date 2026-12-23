@@ -36,7 +36,7 @@ fn sent_for(target: &Target) -> f64 {
 }
 
 pub fn queued_answers(prompts: &[String]) -> BTreeSet<Target> {
-    let ask = format!("@{} (answer to ask q", crate::model::CHIEF_HANDLE);
+    let ask = format!("{} (answer to ask q", crate::model::at_handle(crate::model::CHIEF_HANDLE));
     prompts
         .iter()
         .filter_map(|prompt| {
