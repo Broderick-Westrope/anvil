@@ -3,8 +3,10 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -64,6 +66,65 @@ type Lead struct {
 	// CreatedAt, ClosedAt and ViewedAt are Unix milliseconds; ClosedAt
 	// ViewedAt are 0 until set.
 	CreatedAt, ClosedAt, ViewedAt int64
+	// Asked is what the user asked that led the chief to start the lead;
+	// nil when that isn't known for sure, and for leads from before it.
+	Asked *LeadAsked
+}
+
+// LeadAskedKind says what the user wrote that a lead's Asked holds.
+type LeadAskedKind string
+
+const (
+	// LeadAskedPrompt is a prompt the user typed to the chief.
+	LeadAskedPrompt LeadAskedKind = "prompt"
+	// LeadAskedAnswer is the user's answer to one of the chief's asks.
+	LeadAskedAnswer LeadAskedKind = "answer"
+)
+
+// LeadAsked is what the user asked that led the chief to start a lead.
+type LeadAsked struct {
+	Kind LeadAskedKind `json:"kind"`
+	// Text is the prompt as typed, or the answer, cut to its first 500
+	// characters; attachments are named, not inlined.
+	Text string `json:"text"`
+	// Question is the chief's ask the user answered, "" for a prompt.
+	Question string `json:"question,omitempty"`
+	// At is when the chief's run started, in Unix milliseconds.
+	At int64 `json:"at"`
+	// ChiefMessageID is the chief's message holding the prompt or answer.
+	ChiefMessageID string `json:"chief_message_id,omitempty"`
+	// Via is the handle of the lead it was inherited from: the one lead
+	// whose report the chief was acting on.
+	Via string `json:"via,omitempty"`
+}
+
+func encodeAsked(asked *LeadAsked) (sql.NullString, error) {
+	if asked == nil {
+		return sql.NullString{}, nil
+	}
+	b, err := json.Marshal(asked)
+	if err != nil {
+		return sql.NullString{}, err
+	}
+	return sql.NullString{String: string(b), Valid: true}, nil
+}
+
+// decodeAsked reads lead's stored Asked, nil for none or for one that can't
+// be read or is of a kind other than prompt or answer, which only shows less.
+func decodeAsked(lead string, stored sql.NullString) *LeadAsked {
+	if !stored.Valid {
+		return nil
+	}
+	var asked LeadAsked
+	err := json.Unmarshal([]byte(stored.String), &asked)
+	if err != nil {
+		slog.Debug("Ignoring a lead's unreadable asked", "lead", lead, "error", err)
+		return nil
+	}
+	if asked.Kind != LeadAskedPrompt && asked.Kind != LeadAskedAnswer {
+		return nil
+	}
+	return &asked
 }
 
 // Leads keeps the chief marker, its leads and their questions to the
@@ -266,9 +327,13 @@ func createLead(ctx context.Context, qtx *db.Queries, lead Lead) error {
 	if created == 0 {
 		created = time.Now().UnixMilli()
 	}
-	err := qtx.CreateLead(ctx, db.CreateLeadParams{
+	asked, err := encodeAsked(lead.Asked)
+	if err != nil {
+		return fmt.Errorf("encode lead %s's asked: %w", lead.SessionID, err)
+	}
+	err = qtx.CreateLead(ctx, db.CreateLeadParams{
 		SessionID: lead.SessionID, ChiefSessionID: lead.ChiefSessionID, Label: lead.Label, Command: lead.Command, Arguments: lead.Arguments,
-		CommandLocation: lead.Location, Interactive: boolInt(lead.Interactive), CreatedAt: created,
+		CommandLocation: lead.Location, Interactive: boolInt(lead.Interactive), CreatedAt: created, Asked: asked,
 	})
 	if err != nil {
 		return fmt.Errorf("create lead %s: %w", lead.SessionID, err)
@@ -288,6 +353,7 @@ func (s *service) GetLead(ctx context.Context, sessionID string) (Lead, bool, er
 		SessionID: row.SessionID, ChiefSessionID: row.ChiefSessionID, Label: row.Label,
 		Command: row.Command, Arguments: row.Arguments, Location: row.CommandLocation,
 		Interactive: row.Interactive == 1, CreatedAt: row.CreatedAt, ClosedAt: row.ClosedAt.Int64, ViewedAt: row.ViewedAt.Int64,
+		Asked: decodeAsked(row.SessionID, row.Asked),
 	}, true, nil
 }
 

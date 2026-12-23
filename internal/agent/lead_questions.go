@@ -247,11 +247,11 @@ func (c *coordinator) AnswerChiefAsk(ctx context.Context, id int64, text string)
 		return "", err
 	}
 	prompt := fmt.Sprintf("About @chief (answer to ask q%d): %s\n\n%s", q.ID, firstLine(q.Body), text)
-	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), q.ChiefSessionID, prompt, QueuedInput{Text: prompt})
+	answer := askAnswer{ask: q, text: text}
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), q.ChiefSessionID, prompt, QueuedInput{Text: prompt, answers: &answer, Untyped: true})
 	if err != nil {
 		return "", err
 	}
-	answer := askAnswer{ask: q, text: text}
 	if ticket.Queued {
 		c.askTurns.Store(ticket.TurnID, answer)
 		// The turn may have started, and its event gone by, before it was

@@ -63,6 +63,7 @@ func (a *sessionAgent) deliverNotices(ctx context.Context, sessionID, parentID, 
 	if stored.msg == nil {
 		return nil, nil, nil
 	}
+	askedRunOf(ctx).delivered(stored.delivered, len(events) > 0)
 	if slices.ContainsFunc(stored.delivered, func(r jobevents.ChildResult) bool { return r.Wake == jobevents.WakeFree }) {
 		a.refillWakes(sessionID)
 	}

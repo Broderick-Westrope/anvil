@@ -5,10 +5,10 @@
 use serde_json::{Value, json};
 
 use crate::actions::{Action, Call, Read, SendKind};
-use crate::api::LeadMessageResult;
+use crate::api::{Lead, LeadMessageResult};
 use crate::app::{State, now_ms};
 use crate::live::Stream;
-use crate::model::Target;
+use crate::model::{self, Target};
 use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
 /// How long a selection holds before it reads or follows anything, seconds: moving
@@ -16,6 +16,16 @@ use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 pub const DWELL: f64 = 0.4;
 /// Receipts kept, across leads.
 const RECEIPTS: usize = 16;
+
+/// A lead's brief as read for its card, shown when the host doesn't say what Brodie asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Brief {
+    /// `message.list_user` is out, for the selection made at this clock time.
+    Reading(f64),
+    /// The read for the selection made at this clock time failed or found no brief.
+    Missing(f64),
+    Found(String),
+}
 
 impl State {
     /// The wall clock, Unix ms: the real one live, the fixture's otherwise.
@@ -34,6 +44,63 @@ impl State {
         let lead = self.model.lead(id)?;
         matches!(lead.display_state.as_str(), "working" | "waiting" | "idle" | "interrupted")
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
+    }
+
+    /// What Brodie asked that started `lead`, or its brief when the host doesn't say
+    /// ([`model::asked_or_brief`]).
+    pub fn asked_or_brief_line(&self, lead: &Lead) -> String {
+        let brief = match self.briefs.get(&lead.session_id) {
+            Some(Brief::Found(brief)) => Some(brief.as_str()),
+            _ => None,
+        };
+        model::asked_or_brief(lead, brief)
+    }
+
+    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's
+    /// asker's; a permission's card draws no asked) from its chief's host once the selection has
+    /// held, when the host doesn't say what Brodie asked in a form this GUI knows: once a run
+    /// when it's found, and again on a later selection when a read failed or found none.
+    pub fn read_brief(&mut self) {
+        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_))) = &self.selected else { return };
+        let Some((lead, chief)) = self
+            .lead_of(target)
+            .filter(|lead| model::asked_line(lead).is_none())
+            .map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone()))
+        else {
+            return;
+        };
+        let read = match self.briefs.get(&lead) {
+            Some(Brief::Found(_) | Brief::Reading(_)) => false,
+            Some(Brief::Missing(chosen_at)) => *chosen_at != self.chosen_at,
+            None => true,
+        };
+        if !read || !self.dwelt() {
+            return;
+        }
+        let Some(socket) = self.model.chief_socket(&chief) else { return };
+        self.actions
+            .read(Call { socket, method: "message.list_user".into(), params: json!({"session_id": lead}) }, Read::Brief(lead.clone()));
+        self.briefs.insert(lead, Brief::Reading(self.chosen_at));
+    }
+
+    /// A lead's brief came back: kept when found; when the read failed or found none, tried
+    /// again on a later selection, unless a brief was already found, which it leaves.
+    pub fn brief_arrived(&mut self, lead: String, line: Option<String>) -> bool {
+        let found = line.filter(|line| !line.is_empty());
+        let entry = match (found, self.briefs.get(&lead)) {
+            (Some(line), _) => Brief::Found(line),
+            (None, Some(Brief::Found(_))) => return false,
+            (None, Some(Brief::Reading(chosen_at))) => Brief::Missing(*chosen_at),
+            (None, _) => Brief::Missing(self.chosen_at),
+        };
+        self.briefs.insert(lead, entry);
+        true
+    }
+
+    /// Forgets the briefs of leads neither the model nor home holds any more.
+    pub fn prune_briefs(&mut self) {
+        let (model, home) = (&self.model, &self.home);
+        self.briefs.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
     }
 
     fn unfollow(&mut self) {
@@ -55,7 +122,7 @@ impl State {
         if self.transcript.is_some() || !self.dwelt() {
             return;
         }
-        let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
+        let Some(socket) = self.model.chief_socket(&chief) else { return };
         self.actions
             .read(Call { socket, method: "message.list".into(), params: json!({"session_id": lead}) }, Read::Messages(lead.clone()));
         self.transcript = Some(Transcript::new(&lead, &chief));

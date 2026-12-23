@@ -53,6 +53,7 @@ func (a *sessionAgent) diagramFix(ctx context.Context, t *turn) (SessionAgentCal
 	fix.wake = false
 	fix.Prompt = ""
 	fix.Attachments = nil
+	fix.asked = nil
 	fix.Injections = []message.InjectionContent{{
 		Source: message.InjectionSourceHarness,
 		Kind:   message.InjectionKindDiagramFix,

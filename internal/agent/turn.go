@@ -252,6 +252,7 @@ func (t *turn) toolStarted(toolCallID string, at time.Time) {
 func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Message, bool, error) {
 	a, call, state := t.a, t.call, t.call.state
 	if call.wake {
+		call.asked.beginWake()
 		noticeMsg, woke, err := a.deliverNotices(ctx, call.SessionID, t.leaf, t.wakeClosing())
 		if noticeMsg != nil {
 			if len(woke) > 0 {
@@ -291,6 +292,9 @@ func (t *turn) start(ctx context.Context, msgs []message.Message) ([]message.Mes
 	}
 	t.leaf = userMsg.ID
 	state.acceptedUserID = userMsg.ID
+	if userTurn(call) {
+		call.asked.beginPrompt(call.Prompt, call.Attachments, userMsg.ID, a.now())
+	}
 	if m := call.restarted; m != nil {
 		a.restarts.spend(ctx, *m)
 	}
@@ -453,6 +457,7 @@ func (t *turn) prepareStep(callContext context.Context, options fantasy.PrepareS
 			prepared.Messages = append(prepared.Messages, aiMessages...)
 		}
 		if carried := t.carryMissedResults(callContext); carried != nil {
+			t.call.asked.carried()
 			inject(carried)
 		}
 		noticeMsg, _, deliverErr := a.deliverNotices(callContext, t.call.SessionID, t.currentLeaf(), t.wakeClosing())

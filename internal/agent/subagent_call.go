@@ -459,7 +459,8 @@ func (c *coordinator) runningElsewhere(ctx context.Context, childID, handle stri
 // delivered go back to the human; follow-ups are listed in its result.
 func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr error) {
 	var steers []queuedInjection
-	var toChief, unreadPlain []string
+	var toChief []queuedInjection
+	var unreadPlain []string
 	unread := []questionDelivery{tc.params.question}
 	for _, q := range tc.lease.finalise() {
 		switch {
@@ -470,15 +471,15 @@ func (c *coordinator) finaliseLease(ctx context.Context, tc *taskCall, callErr e
 			tc.unreadFollowUps = append(tc.unreadFollowUps, q.inj.Text)
 			unread = append(unread, questionDelivery{id: q.inj.QuestionID, sentAt: q.inj.QuestionSentAt})
 		case q.toChief:
-			toChief = append(toChief, q.inj.Text)
+			toChief = append(toChief, q)
 		default:
 			steers = append(steers, q)
 		}
 	}
 	c.keepUnread(tc.lease.childID, unreadPlain)
 	c.returnAnswers(ctx, unread)
-	for _, text := range toChief {
-		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, text)
+	for _, q := range toChief {
+		c.forwardToChief(ctx, tc.params.SessionID, tc.handle, q.inj.Text, q.untyped)
 	}
 	if len(steers) > 0 {
 		root := cmp.Or(tools.GetRootSessionFromContext(ctx), tc.params.SessionID)
@@ -620,6 +621,7 @@ func (c *coordinator) recordTaskCall(ctx context.Context, tc *taskCall, sessionI
 		if newLead {
 			lead := tc.params.Lead
 			lead.ChiefSessionID = tc.params.SessionID
+			lead.Asked = c.leadAsked(ctx)
 			sub, err = c.sessions.CreateLeadSubagent(ctx, sub, lead, link)
 		} else {
 			sub, err = c.sessions.CreateSubagent(ctx, sub)
@@ -725,6 +727,14 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 		tc.recoveries = append(tc.recoveries, reason)
 		next = tc.injection(inj)
 	}
+}
+
+// tookUserInput says whether the call took the user's input: his answer it
+// was resumed with, or a message or answer of his it delivered. A call
+// continued after a restart can't tell what it took before, so it says it
+// did.
+func (tc *taskCall) tookUserInput() bool {
+	return tc.params.answeredByUser || tc.params.afterRestart != nil || tc.lease.tookUserInput()
 }
 
 // keepReply adds an attempt's reply to the call's result.

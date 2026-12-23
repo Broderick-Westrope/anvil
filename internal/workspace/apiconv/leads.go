@@ -23,6 +23,11 @@ func Lead(chiefID string, l workspace.ChiefLead) api.Lead {
 	for _, q := range l.Questions {
 		wire.Questions = append(wire.Questions, Question(q))
 	}
+	if a := l.Asked; a != nil {
+		wire.Asked = &api.LeadAsked{
+			Kind: string(a.Kind), Text: a.Text, Question: a.Question, At: a.At, ChiefMessageID: a.ChiefMessageID, Via: a.Via,
+		}
+	}
 	return wire
 }
 
@@ -63,6 +68,11 @@ func FromLead(l api.Lead) workspace.ChiefLead {
 	}
 	for _, q := range l.Questions {
 		row.Questions = append(row.Questions, FromQuestion(q))
+	}
+	if a := l.Asked; a != nil {
+		row.Asked = &session.LeadAsked{
+			Kind: session.LeadAskedKind(a.Kind), Text: a.Text, Question: a.Question, At: a.At, ChiefMessageID: a.ChiefMessageID, Via: a.Via,
+		}
 	}
 	return row
 }

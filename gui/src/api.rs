@@ -150,6 +150,27 @@ pub struct Lead {
     /// Its changes in notes repos (the host's `options.notes_roots`), which the host keeps out
     /// of `changes`: bookkeeping, not something to review.
     pub recorded: Vec<LeadChange>,
+    /// What Brodie asked that led the chief to start it; none when the host can't say for
+    /// sure, and from hosts older than it.
+    pub asked: Option<Box<LeadAsked>>,
+}
+
+/// What Brodie asked that led the chief to start a lead.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadAsked {
+    /// prompt, or answer (to a chief ask); other kinds show as no asked.
+    pub kind: String,
+    /// His prompt as typed or his answer, up to 500 characters.
+    pub text: String,
+    /// The ask he answered; empty for a prompt.
+    pub question: String,
+    /// When the chief's run started, Unix ms.
+    pub at: i64,
+    pub chief_message_id: String,
+    /// The handle of the lead it was inherited from (the one lead whose report the chief acted
+    /// on); empty when it wasn't.
+    pub via: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

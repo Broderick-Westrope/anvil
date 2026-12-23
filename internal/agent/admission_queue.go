@@ -26,6 +26,15 @@ type QueuedInput struct {
 	// A send run in place by the session's owner ignores it; the UI never
 	// sends that way.
 	EndsEdit bool
+	// answers, on the send of the user's answer to a chief ask, is that
+	// ask and answer, which the leads its run starts were asked.
+	answers *askAnswer
+	// Untyped is set on a prompt the user didn't type, such as one an agent
+	// or Anvil wrote, which no lead its run starts was asked by the user.
+	Untyped bool
+	// Forwarded is set on a message the user sent a stopped lead, which
+	// went to the chief headed "About <handle>: ".
+	Forwarded bool
 }
 
 // QueuedItem is one of the user's prompts waiting in a session's queue.

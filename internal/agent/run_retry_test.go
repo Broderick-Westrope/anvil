@@ -809,3 +809,31 @@ func TestASteerDuringABackoffResumesAtOnce(t *testing.T) {
 	require.NoError(t, err, "the steer is delivered by resuming now")
 	require.Equal(t, 1, inj.Attempt)
 }
+
+func TestAResumedRunKeepsFollowingWhatStartedIt(t *testing.T) {
+	t.Parallel()
+	tests := map[string]SessionAgentCall{
+		"a wake":                        {wake: true, state: &runState{}},
+		"an accepted user message":      {Prompt: "hi", state: &runState{acceptedUserID: "u1"}},
+		"a prompt that was never saved": {Prompt: "hi", state: &runState{}},
+	}
+	for name, first := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := &coordinator{retryDelays: []time.Duration{time.Millisecond}}
+			first.asked = &askedRun{}
+			var got *askedRun
+			// As resumer's run does, the resume is set up on a base that
+			// carries no tracker of its own.
+			run := func(call SessionAgentCall) (*fantasy.AgentResult, error) {
+				got = withNext(SessionAgentCall{SessionID: "s"}, call).asked
+				return agentResultWithText("done"), nil
+			}
+
+			_, err := c.resumeAfterTransientFailures(t.Context(), first, nil, overloaded(), run, nil)
+
+			require.NoError(t, err)
+			require.Same(t, first.asked, got, "the resume still names the run's start for the leads it starts")
+		})
+	}
+}

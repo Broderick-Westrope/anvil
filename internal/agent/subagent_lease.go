@@ -66,12 +66,15 @@ type queuedInjection struct {
 	// toChief marks a steer lead.message sent: unread, it goes to the
 	// lead's chief rather than back to a client that may not be watching.
 	toChief bool
+	// untyped marks a steer the user didn't type, such as a review.
+	untyped bool
 }
 
 // steerSender is who sent a steer, and where it goes if never read.
 type steerSender struct {
 	client  string
 	toChief bool
+	untyped bool
 }
 
 // steerSeq numbers queued messages across calls, so an ID never names a
@@ -168,7 +171,10 @@ type subagentLease struct {
 	claimed []queuedInjection
 	// delivered are the injections persisted into the child during the
 	// call, in order, for the result's summary.
-	delivered  []message.InjectionContent
+	delivered []message.InjectionContent
+	// userInput is set once a message or answer from the user is
+	// delivered.
+	userInput  bool
 	finalising bool
 }
 
@@ -178,9 +184,12 @@ func (l *subagentLease) recordDelivered(injections ...message.InjectionContent) 
 	l.delivered = append(l.delivered, injections...)
 	var steers []message.InjectionContent
 	for _, inj := range injections {
-		l.unclaim(inj)
+		q := l.unclaim(inj)
 		if inj.Source == message.InjectionSourceHuman {
 			steers = append(steers, inj)
+		}
+		if q.from == SteerFromUser || q.from == SteerFromUserAnswer {
+			l.userInput = true
 		}
 	}
 	l.mu.Unlock()
@@ -212,6 +221,14 @@ func (l *subagentLease) take() []message.InjectionContent {
 	l.pending = nil
 	l.claimed = append(l.claimed, taken...)
 	return injectionsOf(taken)
+}
+
+// tookUserInput says whether the call delivered a message or answer from
+// the user.
+func (l *subagentLease) tookUserInput() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.userInput
 }
 
 // deliveredInjections returns the injections persisted during the call.
@@ -260,6 +277,7 @@ func (l *subagentLease) steer(text string, interrupt bool, sender steerSender) e
 	}, SteerFromUser)
 	q.client = sender.client
 	q.toChief = sender.toChief
+	q.untyped = sender.untyped
 	l.pending = append(l.pending, q)
 	defer l.mu.Unlock()
 	if !interrupt {

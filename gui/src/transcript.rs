@@ -111,6 +111,30 @@ pub fn slim(message: &Message) -> SlimMessage {
     out
 }
 
+/// How many messages `message.list_user` returns at most, the newest: the `LIMIT` of
+/// `ListUserMessagesBySession` in `internal/db/sql/messages.sql`.
+const LIST_USER_CAP: usize = 200;
+
+/// A lead's brief: the first line of the first message in its session that isn't a notice, from
+/// `message.list_user`'s messages; none when the list may have dropped older ones, or when the
+/// next such message has the same time (seconds), since then which came first isn't known.
+/// Runs on a worker thread.
+pub fn brief(messages: &[Message]) -> String {
+    if messages.len() >= LIST_USER_CAP {
+        return String::new();
+    }
+    let ordinary = |m: &&Message| m.role == "user" && (m.message_type.is_empty() || m.message_type == "message");
+    let mut ordinary: Vec<&Message> = messages.iter().filter(ordinary).collect();
+    ordinary.sort_by_key(|m| m.created_at);
+    let [first, rest @ ..] = ordinary.as_slice() else { return String::new() };
+    if rest.first().is_some_and(|next| next.created_at == first.created_at) {
+        return String::new();
+    }
+    let text: Vec<&str> =
+        first.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None }).collect();
+    readable::first_line(&text.join("\n"))
+}
+
 /// What the session stream says that the sheet cares about, decoded on the worker thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionNews {
@@ -632,6 +656,71 @@ mod tests {
 
     fn event(kind: &str, data: Value) -> StreamMsg {
         StreamMsg::Event(Event { kind: kind.into(), data, ..Event::default() })
+    }
+
+    #[test]
+    fn a_brief_is_the_first_line_of_the_leads_first_message() {
+        let messages: Vec<Message> = serde_json::from_value(json!([
+            {"id": "m4", "role": "user", "session_id": "l", "created_at": 50, "parts": [{"type": "text", "data": {"text": "Carry on"}}]},
+            {"id": "m3", "role": "user", "session_id": "l", "created_at": 5, "message_type": "job_event",
+                "parts": [{"type": "text", "data": {"text": "A notice"}}]},
+            {"id": "m2", "role": "assistant", "session_id": "l", "created_at": 2, "parts": [{"type": "text", "data": {"text": "On it"}}]},
+            {"id": "m1", "role": "user", "session_id": "l", "created_at": 3, "message_type": "message",
+                "parts": [{"type": "text", "data": {"text": "\n  Fix the ferry timetable \nthen its docs"}}]}
+        ]))
+        .unwrap();
+        assert_eq!(brief(&messages), "Fix the ferry timetable", "message.list_user lists newest first");
+        assert_eq!(brief(&messages[..1]), "Carry on");
+        assert_eq!(brief(&messages[1..3]), "", "a notice or a reply isn't a brief");
+        assert_eq!(brief(&[]), "");
+    }
+
+    #[test]
+    fn a_brief_whose_first_message_shares_its_time_with_the_next_is_none() {
+        let messages: Vec<Message> = serde_json::from_value(json!([
+            {"id": "m3", "role": "user", "session_id": "l", "created_at": 9, "parts": [{"type": "text", "data": {"text": "Later"}}]},
+            {"id": "m2", "role": "user", "session_id": "l", "created_at": 7, "parts": [{"type": "text", "data": {"text": "Carry on"}}]},
+            {"id": "m1", "role": "user", "session_id": "l", "created_at": 7, "parts": [{"type": "text", "data": {"text": "Fix the ferry timetable"}}]},
+            {"id": "m0", "role": "user", "session_id": "l", "created_at": 7, "message_type": "job_event",
+                "parts": [{"type": "text", "data": {"text": "A notice"}}]}
+        ]))
+        .unwrap();
+        assert_eq!(brief(&messages), "", "the list's order doesn't say which came first");
+        assert_eq!(brief(&messages[1..]), "", "in either order");
+        let mut swapped = messages.clone();
+        swapped.swap(1, 2);
+        assert_eq!(brief(&swapped), "");
+        assert_eq!(
+            brief(&[messages[0].clone(), messages[2].clone(), messages[3].clone()]),
+            "Fix the ferry timetable",
+            "a notice at the same time isn't a brief"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_message_list_users_limit() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/db/sql/messages.sql");
+        let sql = std::fs::read_to_string(path).unwrap();
+        let query = &sql[sql.find("-- name: ListUserMessagesBySession ").expect("the query message.list_user reads")..];
+        let query = &query[..query.find(';').unwrap()];
+        let limit = query.rsplit_once("LIMIT ").map(|(_, n)| n.trim()).expect("a LIMIT");
+        assert_eq!(limit.parse::<usize>().unwrap(), LIST_USER_CAP, "{path} changed message.list_user's LIMIT; update LIST_USER_CAP");
+    }
+
+    #[test]
+    fn a_full_page_of_messages_has_no_brief_since_the_first_may_be_past_it() {
+        let page = |n: usize| -> Vec<Message> {
+            let list: Vec<_> = (0..n)
+                .map(|i| {
+                    json!({"id": format!("m{i}"), "role": "user", "session_id": "l", "created_at": n - i,
+                    "parts": [{"type": "text", "data": {"text": format!("Step {i}")}}]})
+                })
+                .collect();
+            serde_json::from_value(json!(list)).unwrap()
+        };
+        assert_eq!(brief(&page(LIST_USER_CAP - 1)), format!("Step {}", LIST_USER_CAP - 2));
+        assert_eq!(brief(&page(LIST_USER_CAP)), "");
+        assert_eq!(brief(&page(LIST_USER_CAP + 1)), "");
     }
 
     #[test]

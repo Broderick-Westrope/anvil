@@ -28,6 +28,9 @@ pub enum Update {
     /// `message.list` for a lead's session came back, slimmed on the worker: its messages and
     /// cursor, or none when the read failed.
     Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
+    /// `message.list_user` for a lead's brief came back: its first line, or none when the read
+    /// failed.
+    Brief { lead: String, line: Option<String> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
     /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
@@ -142,6 +145,7 @@ impl Model {
             Update::Stream(id, msg) => self.apply_stream(&id, msg),
             Update::Sent { .. }
             | Update::Messages { .. }
+            | Update::Brief { .. }
             | Update::Session { .. }
             | Update::ChiefLines { .. }
             | Update::Chief { .. }
@@ -556,6 +560,9 @@ pub struct Item {
     pub text: String,
     /// The asking or listed lead's label, for the row's tooltip; the sheet shows it as its title.
     pub label: String,
+    /// The session of the lead the row names, for what Brodie asked in its tooltip; empty for
+    /// none.
+    pub lead: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
     /// A working or stopped lead's tool or state, shown before its label in the row's tooltip;
@@ -577,6 +584,7 @@ impl Item {
             meta: String::new(),
             text,
             label: String::new(),
+            lead: String::new(),
             command: String::new(),
             status: String::new(),
             changes: 0,
@@ -611,13 +619,13 @@ pub const CHIEF_HANDLE: &str = "chief";
 /// (working leads by when they started). Needs you is always there, even empty. Rows in
 /// `hidden` (sends held or in flight) are left out.
 pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
-    let mut asks: Vec<(String, Item)> = Vec::new();
+    let mut asks: Vec<Item> = Vec::new();
     for q in model.questions() {
         if q.is_ask() && (q.state == "open" || q.state == "proposed") {
             let mut item =
                 Item::new(Target::Question(q.question_id), Kind::Ask, CHIEF_HANDLE.into(), question_title(&q.body).0, q.created_at);
             item.meta = format!("q{}", q.question_id);
-            asks.push((String::new(), item));
+            asks.push(item);
         } else if (q.state == "open" || q.state == "proposed") && q.answer_sent_at == 0 {
             let mut item = Item::new(
                 Target::Question(q.question_id),
@@ -628,7 +636,8 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
             item.label = model.lead(&q.lead_id).map(label).unwrap_or_default();
-            asks.push((q.lead_id.clone(), item));
+            item.lead = q.lead_id.clone();
+            asks.push(item);
         }
     }
     for p in model.permissions().filter(|p| model.in_chiefs_work(p)) {
@@ -639,12 +648,13 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         item.command = first_line(&p.input);
         item.unseen = lead.is_some_and(|l| l.unseen);
         item.label = lead.map(label).unwrap_or_default();
-        asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
+        item.lead = lead.map(|l| l.session_id.clone()).unwrap_or_default();
+        asks.push(item);
     }
-    asks.retain(|(_, item)| !hidden.contains(&item.target));
-    let busy: BTreeSet<String> = asks.iter().map(|(lead, _)| lead.clone()).filter(|id| !id.is_empty()).collect();
+    asks.retain(|item| !hidden.contains(&item.target));
+    let busy: BTreeSet<String> = asks.iter().map(|item| item.lead.clone()).filter(|id| !id.is_empty()).collect();
 
-    let mut needs: Vec<Item> = asks.into_iter().map(|(_, item)| item).collect();
+    let mut needs: Vec<Item> = asks;
     let mut review = Vec::new();
     let mut working = Vec::new();
     let mut stopped = Vec::new();
@@ -656,6 +666,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             let mut item =
                 Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), String::new(), since);
             item.label = label(lead);
+            item.lead = lead.session_id.clone();
             item.unseen = lead.unseen;
             item
         };
@@ -861,6 +872,43 @@ fn waiting_status(waiting_on: &str) -> String {
 /// A lead's `@handle`, as its row shows it.
 pub fn lead_handle(lead: &Lead) -> String {
     handle(&lead.handle, &lead.session_id)
+}
+
+/// The most characters an asked or brief line shows, before any "via @x".
+pub const ASKED_MAX: usize = 200;
+
+/// The most characters of a chief ask's question an answer's asked line shows, so the answer
+/// after it fits in [`ASKED_MAX`].
+pub const ASKED_QUESTION_MAX: usize = 120;
+
+/// What Brodie asked that started `lead`, beside its label on its cards and in its row's
+/// tooltip, clipped to [`ASKED_MAX`]: "You asked: <first line>", or "You answered '<question>': <first line>" for his
+/// answer to a chief ask, its question first clipped to [`ASKED_QUESTION_MAX`] so the answer shows, ending "via @x" when the chief inherited it from lead x's report.
+/// Its `kind` picks the form; none when the host doesn't say or names a kind this GUI
+/// doesn't know.
+pub fn asked_line(lead: &Lead) -> Option<String> {
+    let asked = lead.asked.as_ref()?;
+    let first = first_line(&asked.text);
+    let line = match asked.kind.as_str() {
+        "answer" => format!("You answered '{}': {first}", crate::readable::clip(&asked.question, ASKED_QUESTION_MAX)),
+        "prompt" => format!("You asked: {first}"),
+        _ => return None,
+    };
+    let mut line = crate::readable::clip(&line, ASKED_MAX);
+    if !asked.via.is_empty() {
+        line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
+    }
+    Some(line)
+}
+
+/// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say in a
+/// form this GUI knows, "Brief: <brief>" from the lead's first message as read for its card,
+/// clipped to [`ASKED_MAX`].
+/// Empty when neither is known.
+pub fn asked_or_brief(lead: &Lead, brief: Option<&str>) -> String {
+    asked_line(lead)
+        .or_else(|| brief.filter(|brief| !brief.is_empty()).map(|brief| crate::readable::clip(&format!("Brief: {brief}"), ASKED_MAX)))
+        .unwrap_or_default()
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -1278,6 +1326,110 @@ mod tests {
         assert_eq!(row("@waits").0, "");
         assert_eq!(row("@quiet").0, "idle");
         assert_eq!(row("@busy"), (String::new(), "busy label".into()));
+    }
+
+    #[test]
+    fn a_lead_says_what_brodie_asked_that_started_it() {
+        let asked = |value: Value| {
+            let lead: Lead = serde_json::from_value(json!({"session_id": "l", "asked": value})).unwrap();
+            asked_line(&lead).unwrap_or_default()
+        };
+        assert_eq!(
+            asked(json!({"kind": "prompt", "text": "\n  Ship tally's CSV export \nand its docs\nAttached: spec.png"})),
+            "You asked: Ship tally's CSV export"
+        );
+        assert_eq!(
+            asked(json!({"kind": "answer", "question": "Point ferry at v0.1.1?", "text": "Yes\nafter CI"})),
+            "You answered 'Point ferry at v0.1.1?': Yes"
+        );
+        assert_eq!(asked(json!({"kind": "prompt", "text": "Ship it", "via": "tidepool-sync"})), "You asked: Ship it via @tidepool-sync");
+        assert_eq!(
+            asked(json!({"kind": "answer", "question": "Tag it?", "text": "Yes", "via": "tidepool-sync"})),
+            "You answered 'Tag it?': Yes via @tidepool-sync"
+        );
+        assert_eq!(
+            asked(json!({"kind": "prompt", "question": "Tag it?", "text": "Ship it"})),
+            "You asked: Ship it",
+            "the kind, not a question, makes it an answer"
+        );
+        assert_eq!(asked(json!({"kind": "guessed", "text": "Ship it"})), "", "a kind this GUI doesn't know says nothing");
+        assert_eq!(asked(json!({"kind": "inherited", "text": "Ship it", "via": "tidepool-sync"})), "", "the host sends no such kind");
+        assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
+        let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
+        assert_eq!(asked_line(&none), None);
+    }
+
+    #[test]
+    fn a_long_asked_or_brief_is_clipped_to_one_short_line() {
+        let long = "Ship tally's CSV export ".repeat(25);
+        let lead = |asked: Value| -> Lead { serde_json::from_value(json!({"session_id": "l", "asked": asked})).unwrap() };
+        let prompt = asked_or_brief(&lead(json!({"kind": "prompt", "text": long, "via": "tidepool-sync"})), None);
+        assert_eq!(prompt, format!("{} via @tidepool-sync", crate::readable::clip(&format!("You asked: {long}"), ASKED_MAX)));
+        assert!(prompt.chars().count() < ASKED_MAX + 20, "{prompt}");
+        let answer = asked_or_brief(&lead(json!({"kind": "answer", "question": long, "text": long})), None);
+        assert!(answer.chars().count() <= ASKED_MAX && answer.chars().count() > ASKED_MAX - 10, "{answer}");
+        assert!(answer.ends_with('…'));
+        let brief = asked_or_brief(&lead(Value::Null), Some(&long));
+        assert_eq!(brief, crate::readable::clip(&format!("Brief: {long}"), ASKED_MAX));
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("Fix it")), "Brief: Fix it", "a short one stays whole");
+    }
+
+    #[test]
+    fn a_long_question_is_clipped_so_the_answer_still_shows() {
+        let question = "Point ferry at v0.1.1 ".repeat(30);
+        assert!(question.chars().count() >= 600);
+        let lead: Lead =
+            serde_json::from_value(json!({"session_id": "l", "asked": {"kind": "answer", "question": question, "text": "Yes"}})).unwrap();
+        let line = asked_line(&lead).unwrap();
+        assert_eq!(line, format!("You answered '{}': Yes", crate::readable::clip(&question, ASKED_QUESTION_MAX)));
+        assert!(line.chars().count() <= ASKED_MAX, "{line}");
+    }
+
+    #[test]
+    fn a_lead_with_no_asked_shows_its_brief_instead() {
+        let lead = |asked: Value| -> Lead { serde_json::from_value(json!({"session_id": "l", "asked": asked})).unwrap() };
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("Fix the ferry timetable")), "Brief: Fix the ferry timetable");
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("")), "", "an empty brief says nothing");
+        assert_eq!(asked_or_brief(&lead(Value::Null), None), "", "a brief not read yet");
+        assert_eq!(asked_or_brief(&lead(json!({"kind": "prompt", "text": "Ship it"})), Some("Fix it")), "You asked: Ship it");
+        assert_eq!(
+            asked_or_brief(&lead(json!({"kind": "guessed", "text": "Ship it"})), Some("Fix it")),
+            "Brief: Fix it",
+            "an asked of a kind this GUI doesn't know shows the brief"
+        );
+    }
+
+    #[test]
+    fn every_row_naming_a_lead_carries_its_session_for_its_tooltip() {
+        let mut model = two_hosts();
+        for (id, state) in [("asker", "working"), ("finished", "done"), ("broke", "error"), ("permitted", "working"), ("idle", "idle")] {
+            let data = json!({"session_id": id, "handle": id, "chief_session_id": "c-topics", "display_state": state});
+            model.apply_event("chief", event("lead.changed", &format!("lead:{id}"), data));
+        }
+        model.apply_event(
+            "chief",
+            event(
+                "lead_question.changed",
+                "question:1",
+                json!({"question_id": 1, "lead_id": "asker", "chief_id": "c-topics", "state": "open", "body": "Tag it?", "updated_at": 1}),
+            ),
+        );
+        model.apply_event(
+            "chief",
+            event(
+                "permission.requested",
+                "permission:p",
+                json!({"id": "p", "session_id": "sub-1", "root_session_id": "permitted", "input": "make test"}),
+            ),
+        );
+        let rows: BTreeMap<Target, String> =
+            queue(&model, &BTreeSet::new()).into_iter().flat_map(|g| g.items).map(|item| (item.target, item.lead)).collect();
+        assert_eq!(rows[&Target::Question(1)], "asker");
+        assert_eq!(rows[&Target::Permission("p".into())], "permitted", "a subagent's permission names its lead");
+        assert_eq!(rows[&Target::Lead("finished".into())], "finished");
+        assert_eq!(rows[&Target::Lead("broke".into())], "broke");
+        assert_eq!(rows[&Target::Lead("idle".into())], "idle");
+        assert!(!rows.contains_key(&Target::Lead("asker".into())), "its question's row stands for it");
     }
 
     #[test]

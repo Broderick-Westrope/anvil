@@ -152,11 +152,12 @@ type (
 	mcpStateChangedMsg struct {
 		states map[string]mcp.ClientInfo
 	}
-	// sendMessageMsg is sent to send a message.
-	// currently only used for mcp prompts.
+	// sendMessageMsg is sent to send a message the user didn't type: an
+	// MCP prompt, or /init's prompt, which is Untyped.
 	sendMessageMsg struct {
 		Content     string
 		Attachments []message.Attachment
+		Untyped     bool
 	}
 
 	// closeDialogMsg is sent to close the current dialog.
@@ -918,7 +919,7 @@ func (m *UI) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case sendMessageMsg:
-		cmds = append(cmds, m.sendMessage(msg.Content, msg.Attachments...))
+		cmds = append(cmds, m.sendInput(msg.Content, msg.input()))
 	case sendDoneMsg:
 		cmds = append(cmds, m.handleSendDone(msg))
 	case reloadPreflightMsg:
@@ -5161,8 +5162,12 @@ func (m *UI) initializeProject() tea.Cmd {
 				Msg:  fmt.Sprintf("Failed to initialize project: %v", err),
 			}
 		}
-		return sendMessageMsg{Content: initPrompt}
+		return sendMessageMsg{Content: initPrompt, Untyped: true}
 	})
+}
+
+func (msg sendMessageMsg) input() agent.QueuedInput {
+	return agent.QueuedInput{Text: msg.Content, Attachments: msg.Attachments, Untyped: msg.Untyped}
 }
 
 // sendMessage sends a message with the given content and attachments.

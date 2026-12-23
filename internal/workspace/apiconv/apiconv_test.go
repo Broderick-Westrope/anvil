@@ -482,3 +482,62 @@ func TestLinksIsNilUntilOptionsLinksIsSet(t *testing.T) {
 		&api.Links{GitHubOwners: []string{"tally"}, LinearWorkspace: "https://linear.app/tally", LinearTeams: []string{"QA"}},
 		apiconv.Links(&config.Config{Options: &config.Options{Links: links}}))
 }
+
+func TestWhatALeadWasAskedSurvivesTheWire(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		asked *session.LeadAsked
+		want  *api.LeadAsked
+	}{
+		"inherited answer": {
+			asked: &session.LeadAsked{
+				Kind: session.LeadAskedAnswer, Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
+				ChiefMessageID: "msg-7", Via: "tidepool-sync",
+			},
+			want: &api.LeadAsked{
+				Kind: "answer", Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
+				ChiefMessageID: "msg-7", Via: "tidepool-sync",
+			},
+		},
+		"none": {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire := apiconv.Lead("chief", workspace.ChiefLead{ChiefLead: session.ChiefLead{Asked: tc.asked}})
+
+			require.Equal(t, tc.want, wire.Asked)
+			require.Equal(t, tc.asked, apiconv.FromLead(wire).Asked)
+			encoded, err := json.Marshal(wire)
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.NotContains(t, string(encoded), `"asked"`)
+				return
+			}
+			require.Contains(t, string(encoded), `"asked":{"kind":"answer","text":"Yes","question":"Point ferry at v0.1.1?","at":1700000000000,"chief_message_id":"msg-7","via":"tidepool-sync"}`)
+		})
+	}
+}
+
+func TestAQueuedInputKeepsItsMarksOverTheWire(t *testing.T) {
+	t.Parallel()
+	tests := map[string]agent.QueuedInput{
+		"a forward":   {Text: "About tally-lint: also the docs", Forwarded: true},
+		"untyped":     {Text: "Review ferry", Untyped: true},
+		"typed as is": {Text: "About tally-lint: also the docs"},
+	}
+	for name, in := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire := apiconv.QueuedInput(in)
+			require.Equal(t, in.Forwarded, wire.Forwarded)
+			require.Equal(t, in.Untyped, wire.Untyped)
+			raw, err := json.Marshal(wire)
+			require.NoError(t, err)
+			var back api.QueuedInput
+			require.NoError(t, json.Unmarshal(raw, &back))
+
+			require.Equal(t, in, apiconv.FromQueuedInput(back))
+		})
+	}
+}

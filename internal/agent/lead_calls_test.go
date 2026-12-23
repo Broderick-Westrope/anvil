@@ -75,7 +75,7 @@ func TestMessageLeadForwardsAStoppedLeadsMessageToTheChief(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 
-	got, err := f.c.MessageLead(t.Context(), f.leadID, "use main", false)
+	got, err := f.c.MessageLead(t.Context(), f.leadID, "use main", MessageLeadOptions{})
 	require.NoError(t, err)
 
 	require.Equal(t, LeadMessageToChief, got.Delivered)
@@ -86,7 +86,7 @@ func TestMessageLeadRefusesAnUnknownLead(t *testing.T) {
 	t.Parallel()
 	f := newLeadQuestionFixture(t)
 
-	_, err := f.c.MessageLead(t.Context(), "no-such-session", "x", false)
+	_, err := f.c.MessageLead(t.Context(), "no-such-session", "x", MessageLeadOptions{})
 
 	require.ErrorIs(t, err, ErrLeadNotFound)
 }
@@ -127,7 +127,7 @@ func TestMessageLeadForwardsWhenTheLeadIsFinishing(t *testing.T) {
 	t.Parallel()
 	f := newQuestionFixtureWithFinishingLease(t)
 
-	got, err := f.c.MessageLead(t.Context(), f.leadID, "use main", false)
+	got, err := f.c.MessageLead(t.Context(), f.leadID, "use main", MessageLeadOptions{})
 	require.NoError(t, err)
 
 	require.Equal(t, LeadMessageToChief, got.Delivered, "a lead building its result can't read a steer")
@@ -164,7 +164,7 @@ func TestAnUnreadLeadMessageGoesToTheChief(t *testing.T) {
 	c := &coordinator{}
 	lease, err := c.leases.acquire("lead", "chief", "call", func(error) {})
 	require.NoError(t, err)
-	require.NoError(t, c.steerLead("lead", "use main", false))
+	require.NoError(t, c.steerLead("lead", "use main", MessageLeadOptions{}))
 
 	unread := lease.finalise()
 

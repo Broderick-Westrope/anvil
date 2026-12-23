@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -142,6 +143,36 @@ func TestAParkedPromptGoesToTheHostWithItsSkillsInFront(t *testing.T) {
 	require.Equal(t, []string{"s1: " + skills.FormatContentXML("go", "write Go") + "\n\nfix it"}, got)
 	require.Equal(t, map[string][]reload.ParkedItem{"s1": {{Text: "and this", Skills: []string{"gone"}}, {Text: "after"}}}, left,
 		"a skill that's no longer active stays parked, so the TUI can say it dropped it")
+}
+
+func TestAParkedPromptGoesToTheHostWithItsMarks(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "anvil-attach")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "h.sock")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
+	require.NoError(t, err)
+	inputs := make(chan api.QueuedInput, 2)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p struct {
+			Input api.QueuedInput `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		inputs <- p.Input
+		_ = json.NewEncoder(w).Encode(api.CallResponse{})
+	}), ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	submit := submitParkedToHost(t.Context(), apiclient.New(sock, apiclient.NewID("tui")), func(string) *skills.Skill { return nil })
+
+	left := submit(map[string][]reload.ParkedItem{
+		"s1": {{Text: "About tally-lint: go on", Forwarded: true}, {Text: "Initialize tally", Untyped: true}},
+	})
+
+	require.Empty(t, left)
+	require.Equal(t, api.QueuedInput{Text: "About tally-lint: go on", Forwarded: true}, <-inputs)
+	require.Equal(t, api.QueuedInput{Text: "Initialize tally", Untyped: true}, <-inputs)
 }
 
 func TestParkedPromptsTheHostRefusesStayParked(t *testing.T) {

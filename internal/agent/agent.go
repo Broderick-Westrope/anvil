@@ -118,6 +118,10 @@ type SessionAgentCall struct {
 	// boundary of a subagent run.
 	steering  *subagentLease
 	restarted *restart.Marker
+	// asked follows what started the run, for the leads it starts: set
+	// only on a run the user's input or a wake started, nil otherwise. A
+	// continuation carries it, so it still names the run's start.
+	asked *askedRun
 
 	// OnAuthRefresh, when non-nil, is called by fantasy when a stream
 	// fails with an authentication error (HTTP 401). rejected is the
@@ -419,6 +423,10 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	if err := a.beginAttempt(ctx, call); err != nil {
 		return nil, err
 	}
+	// A lead's or specialist's run starts inside its parent's task call, so
+	// this replaces the parent's tracker in its context with nil, as only
+	// the user's submissions and wakes carry one.
+	ctx = withAskedRun(ctx, call.asked)
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
 	t := &turn{
@@ -685,6 +693,7 @@ func (a *sessionAgent) RunWake(ctx context.Context, call SessionAgentCall, eligi
 	call.Prompt = ""
 	call.Attachments = nil
 	call.state = &runState{}
+	call.asked = &askedRun{}
 	return a.admission.execute(owner, submission{wake: true, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		result, err := a.runOwned(ctx, call)
 		if call.resume != nil {

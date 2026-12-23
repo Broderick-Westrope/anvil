@@ -81,6 +81,9 @@ pub struct State {
     pub transcript: Option<Transcript>,
     /// The selected lead's session stream, and where such streams come from.
     pub follower: Option<Follow>,
+    /// Each lead's brief as read for its card, the first line of its first message, shown when
+    /// the host doesn't say what Brodie asked.
+    pub briefs: BTreeMap<String, crate::focus::Brief>,
     pub sessions: Sessions,
     /// When the selection last changed, on the window clock.
     pub chosen_at: f64,
@@ -195,6 +198,7 @@ impl State {
             usage_asked: None,
             transcript: None,
             follower: None,
+            briefs: BTreeMap::new(),
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
             presence: home::Presence { input_at: now, ..home::Presence::default() },
@@ -256,6 +260,7 @@ impl State {
     pub fn fixture() -> State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
         s.transcript = Some(fixture::gate_transcript());
+        s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
         s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
@@ -279,6 +284,7 @@ impl State {
                     true
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
+                Update::Brief { lead, line } => self.brief_arrived(lead, line),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -346,6 +352,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.meet_asks();
     s.notify_new();
     s.prune_reviews();
+    s.prune_briefs();
     if s.data_dir.is_some() {
         let now = now_ms();
         changed |= now / 60_000 != s.now / 60_000;
@@ -368,6 +375,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         s.revealed = s.selected.clone();
     }
     s.follow_selected();
+    s.read_brief();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {
@@ -1793,6 +1801,190 @@ mod tests {
         let rt = runtime(Some(Target::Question(41)));
         assert_eq!(text_of(&rt, "focus-subtitle"), "Stop flaky e2e tests blocking the deploy gate", "a question keeps its title");
         assert_eq!(text_of(&rt, "focus-handle"), "· @pipeline-retry");
+    }
+
+    #[test]
+    fn each_card_says_what_brodie_asked_beside_the_label() {
+        let asked_of = |target: Target| {
+            let rt = runtime(Some(target));
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text)
+        };
+        assert_eq!(
+            asked_of(Target::Question(41)).as_deref(),
+            Some("You answered 'Make the deploy gate retry flaky e2e runs?': Yes, but keep it bounded"),
+            "the question card"
+        );
+        assert_eq!(
+            asked_of(Target::Lead("lead-lint".into())).as_deref(),
+            Some("You asked: Add a lint rule so every deploy gate names an owner, as a warning until January")
+        );
+        assert_eq!(
+            asked_of(Target::Lead("lead-decay".into())).as_deref(),
+            Some("You asked: Get tidepool's tides current before the ferry milestone via @tidepool-sync"),
+            "the failed card"
+        );
+        assert_eq!(
+            asked_of(Target::Lead("lead-sse".into())).as_deref(),
+            Some("Brief: Add an SSE event stream to anvil serve for the GUI"),
+            "a lead with no asked shows its brief"
+        );
+        assert_eq!(
+            asked_of(Target::Question(57)).as_deref(),
+            Some("Brief: Pick how studio-site escalates unacked pages"),
+            "a question card's lead with no asked"
+        );
+
+        let rt = runtime(None);
+        let help = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.help);
+        assert_eq!(
+            help("row-lead-lead-lint").as_deref(),
+            Some(
+                "@tally-lint · Add lint rules for deploy-gate owners · You asked: Add a lint rule so every deploy gate names an owner, as a warning until January"
+            )
+        );
+        assert_eq!(
+            help("row-lead-lead-sse").as_deref(),
+            Some("@anvil-serve-sse · serve: SSE event stream for the GUI · Brief: Add an SSE event stream to anvil serve for the GUI")
+        );
+        assert_eq!(
+            help("row-lead-lead-docs").as_deref(),
+            Some("@serve-docs · Document the serve contract's v1 writes"),
+            "a brief not read"
+        );
+    }
+
+    #[test]
+    fn a_card_whose_lead_has_no_asked_reads_its_brief_once_the_selection_holds() {
+        let briefs = |rt: &rune::Runtime<State>| -> Vec<serde_json::Value> {
+            rt.state.actions.reads().iter().filter(|c| c.method == "message.list_user").map(|c| c.params.clone()).collect()
+        };
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-sse".into()))));
+        rt.frame(0.0);
+        assert!(briefs(&rt).is_empty(), "nothing read before the selection holds");
+        rt.frame(crate::focus::DWELL + 0.05);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(briefs(&rt), vec![json!({"session_id": "lead-sse"})], "read once");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-sse".into(), Some("Stream serve events".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Stream serve events"));
+
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt)[1..], [json!({"session_id": "lead-alerts"})], "a question card reads its lead's");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-alerts".into(), None);
+        });
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0);
+        assert_eq!(briefs(&rt).len(), 2, "a failed read isn't repeated while the selection holds");
+        assert!(rt.find("focus-asked").is_none(), "a failed read shows nothing");
+
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-lint".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 2, "a lead with an asked reads nothing");
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt)[2..], [json!({"session_id": "lead-alerts"})], "a failed read is tried again on the next selection");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-alerts".into(), Some(String::new()));
+        });
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-lint".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 4, "and so is one that found no brief");
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-alerts".into(), Some("Escalate pages".into()));
+        });
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-lint".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Question(57))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 4, "a found brief is kept for the run");
+    }
+
+    #[test]
+    fn a_closed_leads_sheet_reads_its_brief_from_its_chiefs_host() {
+        let briefs = |rt: &rune::Runtime<State>| -> Vec<(String, serde_json::Value)> {
+            let reads = rt.state.actions.reads();
+            reads.iter().filter(|c| c.method == "message.list_user").map(|c| (c.socket.clone(), c.params.clone())).collect()
+        };
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-muninn".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        let socket = rt.state.model.chief_socket("chief-topics").unwrap();
+        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-muninn"}))]);
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-muninn".into(), Some("Fix muninn's sync".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Fix muninn's sync"));
+
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 1, "a permission's card draws no asked, so reads no brief");
+    }
+
+    #[test]
+    fn a_late_failed_or_empty_brief_read_keeps_a_found_brief() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.briefs.insert("lead-alerts".into(), crate::focus::Brief::Found("Escalate pages".into()));
+            s.brief_arrived("lead-alerts".into(), None);
+            s.brief_arrived("lead-alerts".into(), Some(String::new()));
+        });
+        assert_eq!(rt.state.briefs.get("lead-alerts"), Some(&crate::focus::Brief::Found("Escalate pages".into())));
+    }
+
+    #[test]
+    fn briefs_of_leads_that_left_are_forgotten() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            for lead in ["lead-muninn", "lead-gone"] {
+                s.briefs.insert(lead.into(), crate::focus::Brief::Found("Fix it".into()));
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        let kept: Vec<&str> = rt.state.briefs.keys().map(String::as_str).collect();
+        assert_eq!(kept, ["lead-alerts", "lead-muninn", "lead-sse"], "an open or closed lead's stays");
+    }
+
+    #[test]
+    fn a_card_whose_lead_has_an_asked_of_an_unknown_kind_reads_its_brief() {
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        let lead = serde_json::from_value(json!({
+            "type": "lead.changed", "key": "lead:lead-lint", "class": "state", "scope": "global",
+            "data": {"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+                "asked": {"kind": "guessed", "text": "Add a lint rule"}}
+        }))
+        .unwrap();
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.model.apply_event("chief", lead);
+            s.select(Some(Target::Lead("lead-lint".into())));
+        });
+        rt.frame(crate::focus::DWELL + 0.05);
+        let reads = rt.state.actions.reads().iter().filter(|c| c.method == "message.list_user").count();
+        assert_eq!(reads, 1);
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-lint".into(), Some("Lint deploy gates".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Lint deploy gates"));
     }
 
     #[test]

@@ -39,6 +39,10 @@ type ParkedItem struct {
 	Text        string       `json:"text"`
 	Skills      []string     `json:"skills,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Untyped and Forwarded carry agent.QueuedInput's marks of the same
+	// names.
+	Untyped   bool `json:"untyped,omitempty"`
+	Forwarded bool `json:"forwarded,omitempty"`
 	// Held marks a prompt a restart refused, which is sent again as Sent,
 	// the prompt as first sent, once the window reattaches.
 	Held bool   `json:"held,omitempty"`

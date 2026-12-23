@@ -220,3 +220,58 @@ func TestSetWorkingDirMovesTheSession(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.ErrorContains(t, err, "move session missing to /new")
 }
+
+func TestALeadKeepsWhatTheUserAsked(t *testing.T) {
+	sessions, _ := newLeadTestService(t)
+	ctx := t.Context()
+	chief, err := sessions.Create(ctx, "chief", "/tmp")
+	require.NoError(t, err)
+	asked := &session.LeadAsked{
+		Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes",
+		At: 1_700_000_000_000, ChiefMessageID: "msg-7", Via: "tidepool-sync",
+	}
+	withAsked := newLead(t, sessions, chief.ID, "call-1", session.Lead{Asked: asked})
+	without := newLead(t, sessions, chief.ID, "call-2", session.Lead{})
+
+	got, _, err := sessions.GetLead(ctx, withAsked.ID)
+	require.NoError(t, err)
+	require.Equal(t, asked, got.Asked)
+	got, _, err = sessions.GetLead(ctx, without.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.Asked, "no asked is stored as none")
+
+	listed, err := sessions.ChiefLeads(ctx, chief.ID, false)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	require.Equal(t, asked, listed[0].Asked)
+	require.Nil(t, listed[1].Asked)
+}
+
+func TestAnAskedOfAKindItDoesntKnowReadsAsNone(t *testing.T) {
+	tests := map[string]struct {
+		stored string
+	}{
+		"an inherited kind":      {stored: `{"kind":"inherited","text":"Ship ferry","at":5,"via":"tidepool-sync"}`},
+		"a kind it doesn't know": {stored: `{"kind":"guessed","text":"Ship ferry","at":5}`},
+		"no kind":                {stored: `{"text":"Ship ferry","at":5}`},
+		"not JSON":               {stored: `Ship ferry`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			sessions, conn := newLeadTestService(t)
+			ctx := t.Context()
+			chief, err := sessions.Create(ctx, "chief", "/tmp")
+			require.NoError(t, err)
+			lead := newLead(t, sessions, chief.ID, "call-1", session.Lead{})
+			_, err = conn.ExecContext(ctx, "UPDATE leads SET asked = ? WHERE session_id = ?", tc.stored, lead.ID)
+			require.NoError(t, err)
+
+			got, _, err := sessions.GetLead(ctx, lead.ID)
+			require.NoError(t, err)
+			require.Nil(t, got.Asked)
+			listed, err := sessions.ChiefLeads(ctx, chief.ID, false)
+			require.NoError(t, err)
+			require.Nil(t, listed[0].Asked)
+		})
+	}
+}

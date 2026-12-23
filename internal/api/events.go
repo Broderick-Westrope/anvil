@@ -223,6 +223,28 @@ type Lead struct {
 	Changes []LeadChange `json:"changes,omitempty"`
 	// Recorded are its changes in those notes repos, one per worktree.
 	Recorded []LeadChange `json:"recorded,omitempty"`
+	// Asked is what the user asked that led the chief to start it; absent
+	// when that isn't known for sure, and on leads from before it.
+	Asked *LeadAsked `json:"asked,omitempty"`
+}
+
+// LeadAsked is what the user asked that led the chief to start a lead.
+type LeadAsked struct {
+	// Kind is prompt (his prompt to the chief) or answer (his answer to a
+	// chief ask), inherited or not.
+	Kind string `json:"kind"`
+	// Text is the prompt as typed or the answer, up to 500 characters,
+	// with attachments named on a last line.
+	Text string `json:"text"`
+	// Question is the ask he answered.
+	Question string `json:"question,omitempty"`
+	// At is when the chief's run started, Unix ms.
+	At int64 `json:"at"`
+	// ChiefMessageID is the chief's message holding the prompt or answer.
+	ChiefMessageID string `json:"chief_message_id,omitempty"`
+	// Via, when set, is the handle of the lead it was inherited from: the
+	// one lead whose report the chief acted on.
+	Via string `json:"via,omitempty"`
 }
 
 // LeadChange is what a lead changed in one worktree.
@@ -375,6 +397,12 @@ type QueuedInput struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Skills      []string     `json:"skills,omitempty"`
 	EndsEdit    bool         `json:"ends_edit,omitempty"`
+	// Forwarded marks a message the user sent a stopped lead, which goes
+	// to the chief headed "About <handle>: ".
+	Forwarded bool `json:"forwarded,omitempty"`
+	// Untyped marks a prompt the user didn't type, such as one an agent or
+	// Anvil wrote, which no lead its run starts says the user asked.
+	Untyped bool `json:"untyped,omitempty"`
 }
 
 // QueuedItem is one entry of a session's queue.

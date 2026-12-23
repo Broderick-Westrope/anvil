@@ -16,7 +16,7 @@ import (
 // contract's lead calls.
 type LeadCaller interface {
 	CloseLead(ctx context.Context, leadSessionID string) (callID string, err error)
-	MessageLead(ctx context.Context, leadSessionID, text string, interrupt bool) (LeadMessage, error)
+	MessageLead(ctx context.Context, leadSessionID, text string, opts MessageLeadOptions) (LeadMessage, error)
 	// AnswerChiefAsk sends text, the user's answer to the chief's ask id,
 	// to the chief as a turn, marking the ask answered if it's still open,
 	// and returns the turn's ID.
@@ -37,6 +37,16 @@ type ClientSteerer interface {
 // LocalClient is the sender of a steer this process's own TUI sent, as
 // opposed to an anvil serve client.
 const LocalClient = ""
+
+// MessageLeadOptions says how MessageLead delivers its text.
+type MessageLeadOptions struct {
+	// Interrupt cancels the lead's current step so it reads the text now.
+	Interrupt bool
+	// Untyped marks text the user didn't type, such as a review, so the
+	// chief's run doesn't take it as what the user asked if it's
+	// forwarded there.
+	Untyped bool
+}
 
 type LeadMessageDelivery string
 
@@ -75,7 +85,7 @@ func (c *coordinator) CloseLead(ctx context.Context, leadSessionID string) (stri
 	return c.sessions.CreateAgentToolSessionID(messageID, toolCallID), nil
 }
 
-func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text string, interrupt bool) (LeadMessage, error) {
+func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text string, opts MessageLeadOptions) (LeadMessage, error) {
 	lead, err := c.chiefLead(ctx, leadSessionID)
 	if err != nil {
 		return LeadMessage{}, err
@@ -83,22 +93,23 @@ func (c *coordinator) MessageLead(ctx context.Context, leadSessionID, text strin
 	if lead.ClosedAt != 0 {
 		return LeadMessage{}, ErrLeadClosed
 	}
-	switch err := c.steerLead(leadSessionID, text, interrupt); {
+	switch err := c.steerLead(leadSessionID, text, opts); {
 	case err == nil:
 		return LeadMessage{Delivered: LeadMessageSteer}, nil
 	case !errors.Is(err, errSteerRejected):
 		return LeadMessage{}, err
 	}
-	turnID, err := c.forwardToChief(ctx, c.chiefID(), lead.Handle, text)
+	turnID, err := c.forwardToChief(ctx, c.chiefID(), lead.Handle, text, opts.Untyped)
 	if err != nil {
 		return LeadMessage{}, err
 	}
 	return LeadMessage{Delivered: LeadMessageToChief, TurnID: turnID}, nil
 }
 
-func (c *coordinator) forwardToChief(ctx context.Context, chiefID, handle, text string) (string, error) {
+func (c *coordinator) forwardToChief(ctx context.Context, chiefID, handle, text string, untyped bool) (string, error) {
 	prompt := "About " + handle + ": " + text
-	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, QueuedInput{Text: prompt})
+	input := QueuedInput{Text: prompt, Forwarded: true, Untyped: untyped}
+	ticket, err := c.SubmitInput(context.WithoutCancel(ctx), chiefID, prompt, input)
 	if err != nil {
 		slog.Warn("Failed to forward a message about a lead to the chief", "lead", handle, "error", err)
 		return "", err
@@ -124,10 +135,10 @@ func (c *coordinator) chiefLead(ctx context.Context, leadSessionID string) (sess
 
 // steerLead steers a running lead with a message lead.message sent, which
 // goes to its chief if the lead never reads it.
-func (c *coordinator) steerLead(leadSessionID, text string, interrupt bool) error {
+func (c *coordinator) steerLead(leadSessionID, text string, opts MessageLeadOptions) error {
 	lease := c.leases.get(leadSessionID)
 	if lease == nil {
 		return errSteerRejected
 	}
-	return lease.steer(text, interrupt, steerSender{toChief: true})
+	return lease.steer(text, opts.Interrupt, steerSender{toChief: true, untyped: opts.Untyped})
 }

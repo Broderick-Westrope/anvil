@@ -20,7 +20,7 @@ func submitParkedToHost(ctx context.Context, client *apiclient.Client, skill fun
 		params := map[string]any{
 			"session_id": sessionID,
 			"prompt":     prompt,
-			"input":      api.QueuedInput{Text: item.Text, Skills: item.Skills},
+			"input":      api.QueuedInput{Text: item.Text, Skills: item.Skills, Untyped: item.Untyped, Forwarded: item.Forwarded},
 		}
 		_, err := client.Call(ctx, "turn.submit", params, nil)
 		return err
