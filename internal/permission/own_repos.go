@@ -111,7 +111,8 @@ func ghHost() (defaultHost string, known bool) {
 // as !!binary can spell any name).
 func redirects(node *yaml.Node) bool {
 	if node.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(node.Content); i += 2 {
+		// A mapping's content alternates key and value.
+		for i := 0; i < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
 			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
 				return true

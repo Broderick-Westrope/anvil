@@ -156,6 +156,7 @@ func TestGHHost(t *testing.T) {
 		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n", known: true},
 		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n", known: true},
 		"no hosts.yml":           {known: true},
+		"api_host, no hosts.yml": {config: "api_host: x\n"},
 		"api_host in hosts.yml":  {hosts: "github.com:\n  api_host: proxy.example.com\n"},
 		"api_host in config.yml": {hosts: "github.com:\n", config: "hosts:\n  github.com:\n    api_host: x\n"},
 		"escaped key":            {hosts: "github.com:\n  \"api_\\u0068ost\": x\n"},
