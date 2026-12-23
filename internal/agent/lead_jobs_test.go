@@ -42,6 +42,7 @@ func TestALeadKeepsTheJobsStillRunningWhenItsTurnEnds(t *testing.T) {
 	require.NotContains(t, notice.Text, jobevents.JobsHanded)
 	require.Contains(t, notice.Text, jobevents.JobsWaiting+watcher+" (sleep 30)")
 	require.Equal(t, jobevents.WakeNever, notice.Wake, "a waiting lead hasn't reported, so the chief isn't woken")
+	require.True(t, notice.Aside, "nor has it reported anything to act on")
 	require.Equal(t, "job: sleep 30", LeadWaitingOn(f.leadID))
 	list := runTool(t, f.chiefLeadTool(t, LeadListToolName), f.chief.ID, map[string]any{})
 	require.Contains(t, list.Content, ": waiting on job: sleep 30 for ")

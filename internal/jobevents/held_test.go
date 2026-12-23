@@ -99,7 +99,7 @@ func TestHasNoticesSeesAReadyResultOrAPendingEvent(t *testing.T) {
 
 	s.ReserveChildResult("call-1", "parent")
 	require.False(t, s.HasNotices("parent"), "a reserved result has nothing to deliver yet")
-	s.CompleteChildResult("call-1", "", "done", WakeNever)
+	s.CompleteChildResult(ChildResult{CallID: "call-1", Text: "done", Wake: WakeNever})
 	require.True(t, s.HasNotices("parent"))
 	s.SettleChildResults([]string{"call-1"})
 

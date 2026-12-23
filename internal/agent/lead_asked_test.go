@@ -51,18 +51,23 @@ func askedProbe(onCall func(call int)) (fantasy.AgentTool, func() []askedSeen) {
 // of parentID, as a lead's would arrive, and returns the child's session.
 func leadReport(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string) string {
 	t.Helper()
-	return reportWaking(t, env, store, parentID, callID, jobevents.WakeFree)
+	return reportNotice(t, env, store, parentID, callID, jobevents.ChildResult{Wake: jobevents.WakeFree})
 }
 
-// reportWaking is leadReport with the notice's wake.
-func reportWaking(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string, wake jobevents.Wake) string {
+// reportNotice is leadReport with the notice's wake and aside as in r,
+// and no source when r's is "-".
+func reportNotice(t *testing.T, env fakeEnv, store *jobevents.Store, parentID, callID string, r jobevents.ChildResult) string {
 	t.Helper()
 	finishedBackgroundCall(t, env, parentID, callID, "- Subagent done")
 	call, err := env.sessions.GetSubagentCall(t.Context(), callID)
 	require.NoError(t, err)
-	store.AddChildResult(jobevents.ChildResult{
-		CallID: callID, SessionID: parentID, Source: call.SessionID, Text: "- Subagent done", Wake: wake,
-	})
+	r.CallID, r.SessionID, r.Text = callID, parentID, "- Subagent done"
+	if r.Source != "-" {
+		r.Source = call.SessionID
+	} else {
+		r.Source = ""
+	}
+	store.AddChildResult(r)
 	return call.SessionID
 }
 
@@ -169,26 +174,43 @@ func TestARunThatHeardAReportBeforeStartingALeadAsksNothing(t *testing.T) {
 	require.Equal(t, askedSeen{}, got[1], "the lead may follow the report, not the prompt")
 }
 
-func TestARunThatHeardOnlyANonWakingNoticeKeepsItsPrompt(t *testing.T) {
+func TestARunKeepsItsPromptOnlyThroughNoticesThatReportNothing(t *testing.T) {
 	t.Parallel()
-	env := testEnv(t)
-	sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
-	require.NoError(t, err)
-	store, _ := newJobEventsStore()
-	probe, seen := askedProbe(func(call int) {
-		if call == 0 {
-			reportWaking(t, env, store, sess.ID, "msg-1$$call-1", jobevents.WakeNever)
-		}
-	})
-	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
+	tests := map[string]struct {
+		notice jobevents.ChildResult
+		keeps  bool
+	}{
+		"a closed or waiting lead's notice": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Aside: true}, keeps: true},
+		"a cancelled or interrupted call's": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever}},
+		"a recovered notice with no source": {notice: jobevents.ChildResult{Wake: jobevents.WakeNever, Source: "-"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testEnv(t)
+			sess, err := env.sessions.Create(t.Context(), "Chief", t.TempDir())
+			require.NoError(t, err)
+			store, _ := newJobEventsStore()
+			probe, seen := askedProbe(func(call int) {
+				if call == 0 {
+					reportNotice(t, env, store, sess.ID, "msg-1$$call-1", tc.notice)
+				}
+			})
+			a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
 
-	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
+			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
 
-	require.NoError(t, err)
-	got := seen()
-	require.Len(t, got, 2)
-	require.NotNil(t, got[1].asked, "a closed lead's notice reports nothing to act on")
-	require.Equal(t, "Ship it", got[1].asked.Text)
+			require.NoError(t, err)
+			got := seen()
+			require.Len(t, got, 2)
+			if !tc.keeps {
+				require.Equal(t, askedSeen{}, got[1], "the chief may redo that work under its prompt")
+				return
+			}
+			require.NotNil(t, got[1].asked)
+			require.Equal(t, "Ship it", got[1].asked.Text)
+		})
+	}
 }
 
 func TestARunWhoseBackstopCarriedAReportAsksNothing(t *testing.T) {
@@ -255,6 +277,9 @@ func TestAskedRunRules(t *testing.T) {
 		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeFree}
 	}
 	closed := func(source string) jobevents.ChildResult {
+		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever, Aside: true}
+	}
+	cancelled := func(source string) jobevents.ChildResult {
 		return jobevents.ChildResult{Kind: jobevents.ResultChild, Source: source, Wake: jobevents.WakeNever}
 	}
 	question := jobevents.ChildResult{Kind: jobevents.ResultQuestion, Source: "lead-a"}
@@ -336,6 +361,22 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 			r.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "J01", Kind: message.NoticeSourceJob}, {ID: "call-1", Kind: message.NoticeSourceResult}}})
+		}},
+		"a prompt then a cancelled call's notice": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{cancelled("lead-a")}, false)
+		}},
+		"a prompt then a notice with no source": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{cancelled("")}, false)
+		}},
+		"a wake by a report beside a cancelled call's notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{cancelled("lead-b"), report("lead-a")}, false)
+		}},
+		"a wake by a report beside a notice with no source": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{report("lead-a"), cancelled("")}, false)
 		}},
 		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
