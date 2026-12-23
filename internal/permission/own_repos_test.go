@@ -145,18 +145,22 @@ func TestOwnRepoStillMeetsTheBouncer(t *testing.T) {
 
 func TestGHHost(t *testing.T) {
 	tests := map[string]struct {
-		ghHost *string
-		hosts  string
-		config string
-		want   string
-		known  bool
+		ghHost   *string
+		hosts    string
+		config   string
+		hostsDir bool
+		want     string
+		known    bool
 	}{
 		"only github.com":        {hosts: "github.com:\n    user: octocat\n    git_protocol: ssh\n", want: "github.com", known: true},
 		"comment and blank line": {hosts: "# gh\n\ngithub.com:\n  user: octocat\n", want: "github.com", known: true},
 		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n", known: true},
 		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n", known: true},
 		"no hosts.yml":           {known: true},
+		"hosts.yml unreadable":   {hostsDir: true},
 		"api_host, no hosts.yml": {config: "api_host: x\n"},
+		"hosts in config.yml":    {hosts: "github.com:\n", config: "hosts:\n  ghe.example.com:\n    user: b\n"},
+		"api_host as a list":     {hosts: "github.com:\n  api_host: [x]\n"},
 		"api_host in hosts.yml":  {hosts: "github.com:\n  api_host: proxy.example.com\n"},
 		"api_host in config.yml": {hosts: "github.com:\n", config: "hosts:\n  github.com:\n    api_host: x\n"},
 		"escaped key":            {hosts: "github.com:\n  \"api_\\u0068ost\": x\n"},
@@ -182,6 +186,9 @@ func TestGHHost(t *testing.T) {
 			t.Setenv("GH_CONFIG_DIR", dir)
 			if tc.hosts != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(tc.hosts), 0o600))
+			}
+			if tc.hostsDir {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, "hosts.yml"), 0o755))
 			}
 			if tc.config != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yml"), []byte(tc.config), 0o600))

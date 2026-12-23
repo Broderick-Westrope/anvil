@@ -200,9 +200,11 @@ needs nobody's OK.
 only when `GH_HOST` is `github.com`, or when it is unset and github.com is
 the one host in gh's `hosts.yml`. Otherwise name the host:
 `--repo github.com/OWNER/REPO`. Nothing counts as your own when gh's
-config sets `api_host` or `http_unix_socket`, doesn't parse, when its config directory is relative or on
-Windows (where gh keeps it elsewhere), when `PATH` has a relative entry,
-or when the `gh` it finds is inside the command's directory. GitHub follows a renamed or transferred repository's
+config sets `api_host` or `http_unix_socket`, lists hosts in
+`config.yml`, or doesn't parse; when its config directory is relative or
+on Windows (where gh keeps it elsewhere); when `PATH` has a relative
+entry; or when the `gh` it finds is inside the command's directory.
+GitHub follows a renamed or transferred repository's
 old name, so drop an owner from the list once its repositories move
 elsewhere. Only your user config can set the option; a project's
 `.anvil/anvil.json` can't add owners.

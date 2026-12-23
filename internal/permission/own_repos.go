@@ -92,6 +92,10 @@ func ghHost() (defaultHost string, known bool) {
 		if err != nil || yaml.Unmarshal(data, &doc) != nil || redirects(&doc) {
 			return "", false
 		}
+		if file == "config.yml" && slices.Contains(topKeys(&doc), "hosts") {
+			// gh reads hosts here before hosts.yml.
+			return "", false
+		}
 		if file == "hosts.yml" {
 			hostNames = topKeys(&doc)
 		}
