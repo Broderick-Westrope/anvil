@@ -159,8 +159,7 @@ pub struct Lead {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LeadAsked {
-    /// prompt, answer (to a chief ask) or inherited (from the one lead whose report the chief
-    /// acted on, named by `via`).
+    /// prompt, or answer (to a chief ask); other kinds show as no asked.
     pub kind: String,
     /// His prompt as typed or his answer, up to 500 characters.
     pub text: String,
@@ -169,7 +168,8 @@ pub struct LeadAsked {
     /// When the chief's run started, Unix ms.
     pub at: i64,
     pub chief_message_id: String,
-    /// The handle of the lead it was inherited from.
+    /// The handle of the lead it was inherited from (the one lead whose report the chief acted
+    /// on); empty when it wasn't.
     pub via: String,
 }
 

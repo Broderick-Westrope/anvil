@@ -246,3 +246,41 @@ func TestALeadKeepsWhatTheUserAsked(t *testing.T) {
 	require.Equal(t, asked, listed[0].Asked)
 	require.Nil(t, listed[1].Asked)
 }
+
+func TestAStrayInheritedAskedReadsAsTheKindItCameFrom(t *testing.T) {
+	tests := map[string]struct {
+		stored string
+		want   *session.LeadAsked
+	}{
+		"with a question": {
+			stored: `{"kind":"inherited","text":"Yes","question":"Point ferry at v0.1.1?","at":5,"via":"tidepool-sync"}`,
+			want:   &session.LeadAsked{Kind: session.LeadAskedAnswer, Text: "Yes", Question: "Point ferry at v0.1.1?", At: 5, Via: "tidepool-sync"},
+		},
+		"without one": {
+			stored: `{"kind":"inherited","text":"Ship ferry","at":5,"via":"tidepool-sync"}`,
+			want:   &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 5, Via: "tidepool-sync"},
+		},
+		"a kind it doesn't know": {
+			stored: `{"kind":"guessed","text":"Ship ferry","at":5}`,
+			want:   &session.LeadAsked{Kind: "guessed", Text: "Ship ferry", At: 5},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			sessions, conn := newLeadTestService(t)
+			ctx := t.Context()
+			chief, err := sessions.Create(ctx, "chief", "/tmp")
+			require.NoError(t, err)
+			lead := newLead(t, sessions, chief.ID, "call-1", session.Lead{})
+			_, err = conn.ExecContext(ctx, "UPDATE leads SET asked = ? WHERE session_id = ?", tc.stored, lead.ID)
+			require.NoError(t, err)
+
+			got, _, err := sessions.GetLead(ctx, lead.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Asked)
+			listed, err := sessions.ChiefLeads(ctx, chief.ID, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, listed[0].Asked)
+		})
+	}
+}

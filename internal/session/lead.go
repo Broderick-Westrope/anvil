@@ -70,7 +70,7 @@ type Lead struct {
 	Asked *LeadAsked
 }
 
-// LeadAskedKind says where a lead's Asked came from.
+// LeadAskedKind says what the user wrote that a lead's Asked holds.
 type LeadAskedKind string
 
 const (
@@ -78,9 +78,9 @@ const (
 	LeadAskedPrompt LeadAskedKind = "prompt"
 	// LeadAskedAnswer is the user's answer to one of the chief's asks.
 	LeadAskedAnswer LeadAskedKind = "answer"
-	// LeadAskedInherited is the Asked of the one lead whose report the
-	// chief was acting on, named by Via.
-	LeadAskedInherited LeadAskedKind = "inherited"
+	// leadAskedInherited is the kind an earlier build gave an inherited
+	// Asked, which reads as the prompt or answer it came from.
+	leadAskedInherited LeadAskedKind = "inherited"
 )
 
 // LeadAsked is what the user asked that led the chief to start a lead.
@@ -95,7 +95,8 @@ type LeadAsked struct {
 	At int64 `json:"at"`
 	// ChiefMessageID is the chief's message holding the prompt or answer.
 	ChiefMessageID string `json:"chief_message_id,omitempty"`
-	// Via is the handle of the lead it was inherited from.
+	// Via is the handle of the lead it was inherited from: the one lead
+	// whose report the chief was acting on.
 	Via string `json:"via,omitempty"`
 }
 
@@ -119,6 +120,12 @@ func decodeAsked(stored sql.NullString) *LeadAsked {
 	var asked LeadAsked
 	if err := json.Unmarshal([]byte(stored.String), &asked); err != nil {
 		return nil
+	}
+	if asked.Kind == leadAskedInherited {
+		asked.Kind = LeadAskedPrompt
+		if asked.Question != "" {
+			asked.Kind = LeadAskedAnswer
+		}
 	}
 	return &asked
 }

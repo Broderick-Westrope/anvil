@@ -225,7 +225,7 @@ pub fn model() -> Model {
                     "session_id": "lead-decay", "chief_session_id": "chief-topics", "handle": "tide-decay",
                     "label": "Apply the daily tide decay", "display_state": "error", "state_since": ago(23), "created_at": ago(40),
                     "cost": 0.87,
-                    "asked": {"kind": "inherited", "text": "Get tidepool's tides current before the ferry milestone", "at": ago(90), "via": "tidepool-sync"},
+                    "asked": {"kind": "prompt", "text": "Get tidepool's tides current before the ferry milestone", "at": ago(90), "via": "tidepool-sync"},
                     "result": "go test ./tides/decay/... failed to build\n\n$ go test ./tides/decay/...\n# tidepool/tides/decay\ndecay/apply.go:41:2: undefined: ledger.Snapshot\ndecay/apply.go:58:9: cannot use rate (variable of type float32) as float64 value in argument to ledger.Scale\nFAIL\ttidepool/tides/decay [build failed]\nexit status 1"
                 },
                 {

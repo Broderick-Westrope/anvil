@@ -423,11 +423,17 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 		},
 		"inherited from the lead that reported": {
 			run:  func(leads map[string]string) *askedRun { return woken(leads["tidepool-sync"]) },
-			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync"},
+			want: &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync"},
 		},
 		"inherited again, through the latest lead": {
 			run:  func(leads map[string]string) *askedRun { return woken(leads["studio-site"]) },
-			want: &session.LeadAsked{Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "studio-site"},
+			want: &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "studio-site"},
+		},
+		"inherited from a lead started by an answer": {
+			run: func(leads map[string]string) *askedRun { return woken(leads["harbour-tags"]) },
+			want: &session.LeadAsked{
+				Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes", At: 6, ChiefMessageID: "msg-8", Via: "harbour-tags",
+			},
 		},
 		"the reporting lead asked nothing": {
 			run: func(leads map[string]string) *askedRun { return woken(leads["bare-lead"]) },
@@ -446,7 +452,10 @@ func TestANewLeadStoresWhatItWasAsked(t *testing.T) {
 			leads := map[string]string{
 				"tidepool-sync": storeLead(t, c, chief.ID, "tidepool-sync", prompt),
 				"studio-site": storeLead(t, c, chief.ID, "studio-site", &session.LeadAsked{
-					Kind: session.LeadAskedInherited, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync",
+					Kind: session.LeadAskedPrompt, Text: "Ship ferry", At: 7, ChiefMessageID: "msg-9", Via: "tidepool-sync",
+				}),
+				"harbour-tags": storeLead(t, c, chief.ID, "harbour-tags", &session.LeadAsked{
+					Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes", At: 6, ChiefMessageID: "msg-8",
 				}),
 				"bare-lead": storeLead(t, c, chief.ID, "bare-lead", nil),
 			}

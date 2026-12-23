@@ -211,7 +211,6 @@ func (c *coordinator) leadAsked(ctx context.Context) *session.LeadAsked {
 		return nil
 	}
 	inherited := *lead.Asked
-	inherited.Kind = session.LeadAskedInherited
 	inherited.Via = sub.Handle
 	return &inherited
 }

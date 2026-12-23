@@ -52,10 +52,13 @@ impl State {
     }
 
     /// Reads the brief of the selected card's lead once the selection has held, when the host
-    /// doesn't say what Brodie asked and it hasn't been read: one read per lead per run.
+    /// doesn't say what Brodie asked in a form this GUI knows and it hasn't been read: one read
+    /// per lead per run.
     pub fn read_brief(&mut self) {
         let Some(target) = &self.selected else { return };
-        let Some(lead) = self.card_lead(target).filter(|lead| lead.asked.is_none()).map(|lead| lead.session_id.clone()) else { return };
+        let Some(lead) = self.card_lead(target).filter(|lead| model::asked_line(lead).is_none()).map(|lead| lead.session_id.clone()) else {
+            return;
+        };
         if self.briefs.contains_key(&lead) || !self.dwelt() {
             return;
         }

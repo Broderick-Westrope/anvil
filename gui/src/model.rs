@@ -561,7 +561,7 @@ pub struct Item {
     /// The asking or listed lead's label, for the row's tooltip; the sheet shows it as its title.
     pub label: String,
     /// What Brodie asked that started the lead ([`asked_line`]), for the row's tooltip after its
-    /// label; empty when the host doesn't say.
+    /// label; empty when the host doesn't say in a form this GUI knows.
     pub asked: String,
     /// A permission's command, shown after "Wants to run".
     pub command: String,
@@ -636,7 +636,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             );
             item.unseen = model.lead(&q.lead_id).is_some_and(|l| l.unseen);
             item.label = model.lead(&q.lead_id).map(label).unwrap_or_default();
-            item.asked = model.lead(&q.lead_id).map(asked_line).unwrap_or_default();
+            item.asked = model.lead(&q.lead_id).and_then(asked_line).unwrap_or_default();
             asks.push((q.lead_id.clone(), item));
         }
     }
@@ -648,7 +648,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
         item.command = first_line(&p.input);
         item.unseen = lead.is_some_and(|l| l.unseen);
         item.label = lead.map(label).unwrap_or_default();
-        item.asked = lead.map(asked_line).unwrap_or_default();
+        item.asked = lead.and_then(asked_line).unwrap_or_default();
         asks.push((lead.map(|l| l.session_id.clone()).unwrap_or_default(), item));
     }
     asks.retain(|(_, item)| !hidden.contains(&item.target));
@@ -666,7 +666,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
             let mut item =
                 Item::new(Target::Lead(lead.session_id.clone()), kind, handle(&lead.handle, &lead.session_id), String::new(), since);
             item.label = label(lead);
-            item.asked = asked_line(lead);
+            item.asked = asked_line(lead).unwrap_or_default();
             item.unseen = lead.unseen;
             item
         };
@@ -877,32 +877,27 @@ pub fn lead_handle(lead: &Lead) -> String {
 /// What Brodie asked that started `lead`, beside its label on its cards and in its row's
 /// tooltip: "You asked: <first line>", or "You answered '<question>': <first line>" for his
 /// answer to a chief ask, ending "via @x" when the chief inherited it from lead x's report.
-/// Its `kind` picks the form; empty when the host doesn't say or names a kind this GUI
+/// Its `kind` picks the form; none when the host doesn't say or names a kind this GUI
 /// doesn't know.
-pub fn asked_line(lead: &Lead) -> String {
-    let Some(asked) = &lead.asked else { return String::new() };
+pub fn asked_line(lead: &Lead) -> Option<String> {
+    let asked = lead.asked.as_ref()?;
     let first = first_line(&asked.text);
-    let answered = match asked.kind.as_str() {
-        "answer" => true,
-        "prompt" => false,
-        "inherited" => !asked.question.is_empty(),
-        _ => return String::new(),
+    let mut line = match asked.kind.as_str() {
+        "answer" => format!("You answered '{}': {first}", asked.question),
+        "prompt" => format!("You asked: {first}"),
+        _ => return None,
     };
-    let mut line = if answered { format!("You answered '{}': {first}", asked.question) } else { format!("You asked: {first}") };
     if !asked.via.is_empty() {
         line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
     }
-    line
+    Some(line)
 }
 
-/// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say,
-/// "Brief: <brief>" from the lead's first message as read for its card. Empty when neither is
-/// known.
+/// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say in a
+/// form this GUI knows, "Brief: <brief>" from the lead's first message as read for its card.
+/// Empty when neither is known.
 pub fn asked_or_brief(lead: &Lead, brief: Option<&str>) -> String {
-    if lead.asked.is_some() {
-        return asked_line(lead);
-    }
-    brief.filter(|brief| !brief.is_empty()).map(|brief| format!("Brief: {brief}")).unwrap_or_default()
+    asked_line(lead).or_else(|| brief.filter(|brief| !brief.is_empty()).map(|brief| format!("Brief: {brief}"))).unwrap_or_default()
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -1326,7 +1321,7 @@ mod tests {
     fn a_lead_says_what_brodie_asked_that_started_it() {
         let asked = |value: Value| {
             let lead: Lead = serde_json::from_value(json!({"session_id": "l", "asked": value})).unwrap();
-            asked_line(&lead)
+            asked_line(&lead).unwrap_or_default()
         };
         assert_eq!(
             asked(json!({"kind": "prompt", "text": "\n  Ship tally's CSV export \nand its docs\nAttached: spec.png"})),
@@ -1336,9 +1331,9 @@ mod tests {
             asked(json!({"kind": "answer", "question": "Point ferry at v0.1.1?", "text": "Yes\nafter CI"})),
             "You answered 'Point ferry at v0.1.1?': Yes"
         );
-        assert_eq!(asked(json!({"kind": "inherited", "text": "Ship it", "via": "tidepool-sync"})), "You asked: Ship it via @tidepool-sync");
+        assert_eq!(asked(json!({"kind": "prompt", "text": "Ship it", "via": "tidepool-sync"})), "You asked: Ship it via @tidepool-sync");
         assert_eq!(
-            asked(json!({"kind": "inherited", "question": "Tag it?", "text": "Yes", "via": "tidepool-sync"})),
+            asked(json!({"kind": "answer", "question": "Tag it?", "text": "Yes", "via": "tidepool-sync"})),
             "You answered 'Tag it?': Yes via @tidepool-sync"
         );
         assert_eq!(
@@ -1346,11 +1341,15 @@ mod tests {
             "You asked: Ship it",
             "the kind, not a question, makes it an answer"
         );
-        assert_eq!(asked(json!({"kind": "inherited", "question": "", "text": "Ship it"})), "You asked: Ship it");
-        assert_eq!(asked(json!({"kind": "guessed", "text": "Ship it"})), "", "a kind this GUI doesn't know shows nothing");
+        assert_eq!(asked(json!({"kind": "guessed", "text": "Ship it"})), "", "a kind this GUI doesn't know says nothing");
+        assert_eq!(
+            asked(json!({"kind": "inherited", "text": "Ship it", "via": "tidepool-sync"})),
+            "",
+            "the host reads that kind as its own"
+        );
         assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
         let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
-        assert_eq!(asked_line(&none), "");
+        assert_eq!(asked_line(&none), None);
     }
 
     #[test]
@@ -1362,8 +1361,8 @@ mod tests {
         assert_eq!(asked_or_brief(&lead(json!({"kind": "prompt", "text": "Ship it"})), Some("Fix it")), "You asked: Ship it");
         assert_eq!(
             asked_or_brief(&lead(json!({"kind": "guessed", "text": "Ship it"})), Some("Fix it")),
-            "",
-            "only a lead with no asked shows its brief"
+            "Brief: Fix it",
+            "an asked of a kind this GUI doesn't know shows the brief"
         );
     }
 
@@ -1371,10 +1370,12 @@ mod tests {
     fn every_row_naming_a_lead_carries_what_brodie_asked_for_its_tooltip() {
         let mut model = two_hosts();
         let asked = json!({"kind": "prompt", "text": "Ship it"});
-        for (id, state) in [("asker", "working"), ("finished", "done"), ("broke", "error"), ("unasked", "done")] {
+        for (id, state) in [("asker", "working"), ("finished", "done"), ("broke", "error"), ("unasked", "done"), ("unknown", "done")] {
             let mut data = json!({"session_id": id, "handle": id, "label": format!("{id} label"), "chief_session_id": "c-topics", "display_state": state});
-            if id != "unasked" {
-                data["asked"] = asked.clone();
+            match id {
+                "unasked" => {}
+                "unknown" => data["asked"] = json!({"kind": "guessed", "text": "Ship it"}),
+                _ => data["asked"] = asked.clone(),
             }
             model.apply_event("chief", event("lead.changed", &format!("lead:{id}"), data));
         }
@@ -1392,6 +1393,7 @@ mod tests {
         assert_eq!(rows["@finished"], "You asked: Ship it");
         assert_eq!(rows["@broke"], "You asked: Ship it");
         assert_eq!(rows["@unasked"], "");
+        assert_eq!(rows["@unknown"], "");
     }
 
     #[test]

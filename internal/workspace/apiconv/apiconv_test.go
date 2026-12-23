@@ -491,11 +491,11 @@ func TestWhatALeadWasAskedSurvivesTheWire(t *testing.T) {
 	}{
 		"inherited answer": {
 			asked: &session.LeadAsked{
-				Kind: session.LeadAskedInherited, Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
+				Kind: session.LeadAskedAnswer, Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
 				ChiefMessageID: "msg-7", Via: "tidepool-sync",
 			},
 			want: &api.LeadAsked{
-				Kind: "inherited", Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
+				Kind: "answer", Text: "Yes", Question: "Point ferry at v0.1.1?", At: 1_700_000_000_000,
 				ChiefMessageID: "msg-7", Via: "tidepool-sync",
 			},
 		},
@@ -514,7 +514,7 @@ func TestWhatALeadWasAskedSurvivesTheWire(t *testing.T) {
 				require.NotContains(t, string(encoded), `"asked"`)
 				return
 			}
-			require.Contains(t, string(encoded), `"asked":{"kind":"inherited","text":"Yes","question":"Point ferry at v0.1.1?","at":1700000000000,"chief_message_id":"msg-7","via":"tidepool-sync"}`)
+			require.Contains(t, string(encoded), `"asked":{"kind":"answer","text":"Yes","question":"Point ferry at v0.1.1?","at":1700000000000,"chief_message_id":"msg-7","via":"tidepool-sync"}`)
 		})
 	}
 }

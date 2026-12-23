@@ -1889,6 +1889,32 @@ mod tests {
     }
 
     #[test]
+    fn a_card_whose_lead_has_an_asked_of_an_unknown_kind_reads_its_brief() {
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        let lead = serde_json::from_value(json!({
+            "type": "lead.changed", "key": "lead:lead-lint", "class": "state", "scope": "global",
+            "data": {"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+                "asked": {"kind": "guessed", "text": "Add a lint rule"}}
+        }))
+        .unwrap();
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.model.apply_event("chief", lead);
+            s.select(Some(Target::Lead("lead-lint".into())));
+        });
+        rt.frame(crate::focus::DWELL + 0.05);
+        let reads = rt.state.actions.reads().iter().filter(|c| c.method == "message.list_user").count();
+        assert_eq!(reads, 1);
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-lint".into(), Some("Lint deploy gates".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Lint deploy gates"));
+    }
+
+    #[test]
     fn every_row_kind_shows_one_status_line_under_its_handle() {
         let mut rt = runtime_at((1440.0, 1400.0), None);
         kinds(&mut rt.state, Some(Target::Question(41)));
