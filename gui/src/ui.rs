@@ -22,6 +22,7 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.zoom(s.zoom);
     let p = theme::palette();
     let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;

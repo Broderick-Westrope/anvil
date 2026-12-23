@@ -161,6 +161,8 @@ pub struct State {
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
+    /// The window's page zoom, one of `sizing::ZOOMS`.
+    pub zoom: f32,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -240,6 +242,7 @@ impl State {
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
+            zoom: 1.0,
         }
     }
 
@@ -740,6 +743,9 @@ pub fn hooks(app: App<State>) -> App<State> {
         .on_power(|s: &mut State, event, tx| s.power(event, tx.clock(), tx.pressing()))
         .on_key_capture(|s: &mut State, ev, tx| {
             s.input(tx.clock());
+            if s.size_key(ev) {
+                return true;
+            }
             let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;
             let cmd_k = only_cmd && ev.is_command('k');
             if cmd_k && s.link_in_field(tx.focused()) {
