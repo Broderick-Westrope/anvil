@@ -4,7 +4,7 @@
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::fit::{flowing, prose};
-use super::sheet::{self, markdown, rendered};
+use super::sheet::{self, rendered};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
@@ -280,7 +280,8 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
         let (size, line) = sheet::BODY;
-        let body = memo("proposal-md", (q.proposal.clone(), s.linking().version), || markdown(s, &q.proposal, size, line, p));
+        let look = sheet::Look::page(serif(size, 400.0).lh(line), true, p);
+        let body = memo("proposal-md", (q.proposal.clone(), s.linking().version), || rendered(s, &q.proposal, look, p));
         return card.child(col().key("proposal-text").w_full().child(body));
     }
     let edit = &s.dock.answer;

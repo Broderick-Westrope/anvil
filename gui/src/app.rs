@@ -1246,6 +1246,30 @@ mod tests {
     }
 
     #[test]
+    fn a_proposals_first_line_stays_a_line_of_its_own() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "lead_question.changed".into(),
+                key: "question:41".into(),
+                data: json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+                    "handle": "pipeline-retry", "body": "Cap retries at 5?", "proposal": "Cap at 5 attempts\nThe gate already retries 3 times",
+                    "created_at": crate::fixture::NOW, "updated_at": i64::MAX}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Question(41)));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let proposal = rect_of(&rt, "proposal-text");
+        let lines: Vec<String> =
+            texts_of(&rt, "proposal-text").iter().flat_map(|t| t.lines().map(str::to_string).collect::<Vec<_>>()).collect();
+        assert_eq!(lines, ["Cap at 5 attempts", "The gate already retries 3 times"]);
+        assert!((proposal[3] - 2.0 * 28.0).abs() < 1.0, "two 28pt lines: {proposal:?}");
+    }
+
+    #[test]
     fn the_chiefs_reason_is_its_own_markdown_block_under_the_proposal_heading() {
         let rt = scene_runtime("question-structured");
         let heading = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("The chief proposes")).expect("the heading").rect;

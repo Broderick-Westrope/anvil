@@ -222,9 +222,9 @@ impl Look {
         Look { body, typed, ink: p.ink, muted: p.ink2, link: p.accent, gap: 12.0, link_look, bare_prs: false, own_selection: true }
     }
 
-    /// [`Look::page`] in the quiet ink of a note beside the main text, paragraphs closer.
+    /// Typed [`Look::page`] in the quiet ink of a note beside the main text, paragraphs closer.
     pub(super) fn muted(body: rune::TextStyle, p: &Palette) -> Look {
-        Look { ink: p.ink3, muted: p.ink3, gap: 8.0, ..Look::page(body, false, p) }
+        Look { ink: p.ink3, muted: p.ink3, gap: 8.0, ..Look::page(body, true, p) }
     }
 
     /// A Today item's: the item's own ink for text and links, paragraphs flush, bare `#N`
@@ -424,7 +424,7 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
     facts = facts.child(fact("Scope", prose(text("this command, once").selectable(true).font(FACT).color(p.ink2)), p));
     if command && lead.is_some() && !perm.description.is_empty() {
         let says = memo("permission-says-md", (perm.description.clone(), s.linking().version), || {
-            rendered(s, &perm.description, Look { ink: p.ink2, ..Look::page(FACT, false, p) }, p)
+            rendered(s, &perm.description, Look { ink: p.ink2, ..Look::page(FACT, true, p) }, p)
         });
         facts = facts.child(fact("The lead says", col().key("permission-says").w_full().child(says), p));
     }
