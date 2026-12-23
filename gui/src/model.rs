@@ -877,16 +877,20 @@ pub fn lead_handle(lead: &Lead) -> String {
 /// The most characters an asked or brief line shows, before any "via @x".
 pub const ASKED_MAX: usize = 200;
 
+/// The most characters of a chief ask's question an answer's asked line shows, so the answer
+/// after it fits in [`ASKED_MAX`].
+pub const ASKED_QUESTION_MAX: usize = 120;
+
 /// What Brodie asked that started `lead`, beside its label on its cards and in its row's
 /// tooltip, clipped to [`ASKED_MAX`]: "You asked: <first line>", or "You answered '<question>': <first line>" for his
-/// answer to a chief ask, ending "via @x" when the chief inherited it from lead x's report.
+/// answer to a chief ask, its question first clipped to [`ASKED_QUESTION_MAX`] so the answer shows, ending "via @x" when the chief inherited it from lead x's report.
 /// Its `kind` picks the form; none when the host doesn't say or names a kind this GUI
 /// doesn't know.
 pub fn asked_line(lead: &Lead) -> Option<String> {
     let asked = lead.asked.as_ref()?;
     let first = first_line(&asked.text);
     let line = match asked.kind.as_str() {
-        "answer" => format!("You answered '{}': {first}", asked.question),
+        "answer" => format!("You answered '{}': {first}", crate::readable::clip(&asked.question, ASKED_QUESTION_MAX)),
         "prompt" => format!("You asked: {first}"),
         _ => return None,
     };
@@ -1368,6 +1372,17 @@ mod tests {
         let brief = asked_or_brief(&lead(Value::Null), Some(&long));
         assert_eq!(brief, crate::readable::clip(&format!("Brief: {long}"), ASKED_MAX));
         assert_eq!(asked_or_brief(&lead(Value::Null), Some("Fix it")), "Brief: Fix it", "a short one stays whole");
+    }
+
+    #[test]
+    fn a_long_question_is_clipped_so_the_answer_still_shows() {
+        let question = "Point ferry at v0.1.1 ".repeat(30);
+        assert!(question.chars().count() >= 600);
+        let lead: Lead =
+            serde_json::from_value(json!({"session_id": "l", "asked": {"kind": "answer", "question": question, "text": "Yes"}})).unwrap();
+        let line = asked_line(&lead).unwrap();
+        assert_eq!(line, format!("You answered '{}': Yes", crate::readable::clip(&question, ASKED_QUESTION_MAX)));
+        assert!(line.chars().count() <= ASKED_MAX, "{line}");
     }
 
     #[test]
