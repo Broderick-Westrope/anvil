@@ -311,8 +311,8 @@ const TOAST_TOP: f32 = 60.0;
 
 /// The toasts, over the top of the focus pane, which is inset `left` from the left edge of the
 /// window's `width` and `right` from its right edge, and above the chief's overlay and the
-/// palette's: what was sent and, while the send is held, Undo and a bar that drains as the hold
-/// runs out.
+/// palette's: what was sent and, while the send is held, Undo (live over the Settings panel's
+/// modal) and a bar that drains as the hold runs out.
 pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Option<El> {
     let toasts = s.actions.toasts();
     if toasts.is_empty() {
@@ -367,6 +367,7 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
                 row()
                     .key("toast-undo")
                     .label("Undo")
+                    .modal_exempt(true)
                     .h(30.0)
                     .px(12.0)
                     .gap(8.0)

@@ -1,7 +1,7 @@
 //! The Settings panel (⌘,): the text size and the reading column, over a scrim as the keys
 //! overlay is.
 
-use rune::{Key, KeyEvent};
+use rune::{Key, KeyEvent, Tx};
 
 use crate::app::State;
 
@@ -25,12 +25,16 @@ impl State {
         self.settings_open = false;
     }
 
-    /// The window's keys while the panel is open: `esc` closes it, Tab, Return and Space are left
-    /// to its controls, and the rest do nothing under it.
-    pub fn settings_key(&mut self, ev: &KeyEvent) -> bool {
+    /// The window's keys while the panel is open: `esc` closes it, `z` takes back a held send,
+    /// Tab, Return and Space are left to its controls, and the rest do nothing under it.
+    pub fn settings_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match &ev.key {
             Key::Escape => {
                 self.close_settings();
+                true
+            }
+            Key::Text(typed) if typed == "z" && self.actions.held_toast().is_some() => {
+                self.undo(tx);
                 true
             }
             Key::Tab | Key::Enter => false,
@@ -187,6 +191,41 @@ mod tests {
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.column, Column::Full, "Tab reaches the column");
         assert!(rt.state.settings_open);
+    }
+
+    fn held_answer_under_the_panel() -> rune::Runtime<State> {
+        let mut rt = runtime((1440.0, 900.0));
+        rt.state.select(Some(Target::Question(41)));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, Key::Text("y".into()));
+        assert_eq!(rt.state.actions.pending().len(), 1);
+        cmd(&mut rt, ',');
+        assert!(rt.state.settings_open && rt.find("toast-undo").is_some());
+        rt
+    }
+
+    #[test]
+    fn z_takes_back_a_held_send_under_the_panel() {
+        let mut rt = held_answer_under_the_panel();
+        press(&mut rt, Key::Text("z".into()));
+        assert!(rt.state.actions.pending().is_empty(), "z undid it");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert!(rt.state.settings_open, "and left the panel open");
+        rt.frame(6.0);
+        assert!(rt.state.actions.captured().is_empty());
+        press(&mut rt, Key::Text("z".into()));
+        assert_ne!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Nothing to undo"), "with nothing held, z does nothing");
+    }
+
+    #[test]
+    fn the_toasts_undo_works_over_the_panel() {
+        let mut rt = held_answer_under_the_panel();
+        click(&mut rt, "toast-undo");
+        assert!(rt.state.actions.pending().is_empty(), "Undo undid it");
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert!(rt.state.settings_open, "and left the panel open");
+        rt.frame(6.0);
+        assert!(rt.state.actions.captured().is_empty());
     }
 
     #[test]

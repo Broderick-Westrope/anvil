@@ -332,7 +332,7 @@ impl State {
             return true;
         }
         if self.settings_open {
-            return self.settings_key(ev);
+            return self.settings_key(ev, tx);
         }
         if self.keys_open {
             if ev.key == Key::Escape || ev.key == Key::Text("?".into()) {
