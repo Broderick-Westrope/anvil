@@ -109,7 +109,7 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 	}
 	if r.answer != nil {
 		r.origin = &session.LeadAsked{
-			Kind: session.LeadAskedAnswer, Question: firstLine(r.answer.ask.Body), Text: cutChars(r.answer.text, askedMaxChars),
+			Kind: session.LeadAskedAnswer, Question: cutChars(firstLine(r.answer.ask.Body), askedMaxChars), Text: cutChars(r.answer.text, askedMaxChars),
 			At: at.UnixMilli(), ChiefMessageID: messageID,
 		}
 		return
