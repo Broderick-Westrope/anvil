@@ -133,7 +133,7 @@ fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             }
             out.child(button("dock-close", accept, "y", Look::Primary, p, |s, tx| s.close_lead(tx)))
         }
-        _ => return None,
+        DisplayState::Idle | DisplayState::Closed | DisplayState::Unknown => return None,
     })
 }
 

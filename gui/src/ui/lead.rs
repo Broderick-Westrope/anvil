@@ -18,7 +18,12 @@ pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
     match lead.display_state {
         DisplayState::Error => failed(s, lead, p),
         DisplayState::Done => super::review::done(s, lead, p),
-        _ => running(s, lead, p),
+        DisplayState::Working
+        | DisplayState::Waiting
+        | DisplayState::Interrupted
+        | DisplayState::Idle
+        | DisplayState::Closed
+        | DisplayState::Unknown => running(s, lead, p),
     }
 }
 
@@ -62,7 +67,9 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         DisplayState::Idle => (&theme::DASH, "Idle"),
         DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
         DisplayState::Interrupted => (&theme::STOP, "Stopped"),
-        _ => (&theme::DOT, "Working"),
+        DisplayState::Working | DisplayState::Error | DisplayState::Done | DisplayState::Closed | DisplayState::Unknown => {
+            (&theme::DOT, "Working")
+        }
     };
     let stopped = lead.display_state == DisplayState::Interrupted;
     let mut out = col()

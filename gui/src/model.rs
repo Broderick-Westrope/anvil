@@ -708,7 +708,7 @@ pub fn queue(model: &Model, hidden: &BTreeSet<Target>) -> Vec<Group> {
                 item.status = "stopped".into();
                 stopped.push(item);
             }
-            _ => {}
+            DisplayState::Closed | DisplayState::Unknown => {}
         }
     }
 
