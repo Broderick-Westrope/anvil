@@ -289,7 +289,7 @@ impl State {
 
     /// Something covers the sheet, so nothing on it counts as seen.
     pub fn overlay_open(&self) -> bool {
-        self.cost_open || self.palette.open || self.keys_open
+        self.cost_open || self.palette.open || self.keys_open || self.settings_open
     }
 
     /// The selected row's sheet doesn't skip its dot unless Brodie is looking at it.

@@ -35,7 +35,7 @@ pub(super) const MODAL_FOOT: f32 = 24.0;
 
 /// The mock's `.modal`: a card on the page colour with its light edge and deep shadow, its top at
 /// 12% of the window's `height` and no taller than the window leaves it.
-fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El {
+pub(super) fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El {
     let y = height * 0.12;
     col()
         .key(key.to_string())
@@ -50,7 +50,7 @@ fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El
         .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
 }
 
-fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
+pub(super) fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
     el().key(key.to_string()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(p.scrim).on_press(close)
 }
 
@@ -152,7 +152,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
 }
 
 /// The mock's `.k`: a key on a faint chip.
-fn chip(key: String, label: &str, p: &Palette) -> El {
+pub(super) fn chip(key: String, label: &str, p: &Palette) -> El {
     row()
         .key(key)
         .h(18.0)

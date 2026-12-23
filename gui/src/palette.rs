@@ -38,6 +38,7 @@ pub enum Command {
     Cost,
     Undo,
     Keys,
+    Settings,
     BiggerText,
     SmallerText,
     ActualTextSize,
@@ -46,7 +47,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 14] = [
+    pub const ALL: [Command; 15] = [
         Command::NextNeeding,
         Command::OpenPr,
         Command::Revu,
@@ -56,6 +57,7 @@ impl Command {
         Command::Cost,
         Command::Undo,
         Command::Keys,
+        Command::Settings,
         Command::BiggerText,
         Command::SmallerText,
         Command::ActualTextSize,
@@ -74,6 +76,7 @@ impl Command {
             Command::Cost => "Open cost today",
             Command::Undo => "Undo the last send",
             Command::Keys => "Show keys",
+            Command::Settings => "Settings",
             Command::BiggerText => "Increase text size",
             Command::SmallerText => "Decrease text size",
             Command::ActualTextSize => "Reset text size",
@@ -93,6 +96,7 @@ impl Command {
             Command::Cost => "",
             Command::Undo => "z",
             Command::Keys => "?",
+            Command::Settings => "⌘,",
             Command::BiggerText => "⌘=",
             Command::SmallerText => "⌘-",
             Command::ActualTextSize => "⌘0",
@@ -226,7 +230,7 @@ impl State {
                 Command::Revu => change.is_some_and(|c| !c.worktree.is_empty()),
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
-                Command::Home | Command::NextNeeding | Command::Keys => true,
+                Command::Home | Command::NextNeeding | Command::Keys | Command::Settings => true,
                 Command::BiggerText => self.zoom < crate::sizing::ZOOM_MAX,
                 Command::SmallerText => self.zoom > crate::sizing::ZOOM_MIN,
                 Command::ActualTextSize => self.zoom != 1.0,
@@ -363,10 +367,11 @@ impl State {
         self.palette = Pal::default();
     }
 
-    /// Closes the palette, the keys overlay and the cost popover.
+    /// Closes the palette, the keys overlay, the Settings panel and the cost popover.
     pub fn close_overlays(&mut self) {
         self.close_palette();
         self.keys_open = false;
+        self.settings_open = false;
         self.cost_open = false;
     }
 
@@ -456,6 +461,7 @@ impl State {
             }
             Command::Undo => self.undo(tx),
             Command::Keys => self.open_keys(),
+            Command::Settings => self.toggle_settings(),
             Command::BiggerText => self.step_zoom(1),
             Command::SmallerText => self.step_zoom(-1),
             Command::ActualTextSize => self.reset_zoom(),

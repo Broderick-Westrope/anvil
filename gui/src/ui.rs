@@ -11,6 +11,7 @@ mod home;
 mod lead;
 mod palette;
 mod review;
+mod settings;
 mod sheet;
 mod today;
 
@@ -22,8 +23,9 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let zoom = crate::sizing::effective_zoom(s.zoom, cx.window_width() * s.view_zoom());
-    s.laid_out_at(zoom);
+    let window_width = cx.window_width() * s.view_zoom();
+    let zoom = crate::sizing::effective_zoom(s.zoom, window_width);
+    s.laid_out_at(zoom, window_width);
     cx.zoom(zoom);
     cx.titlebar_height(theme::TOP_BAR * zoom);
     let p = theme::palette();
@@ -49,6 +51,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(cost::popover(s, height, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
+        .children(settings::panel(s, width, height, &p).into_iter().flatten())
         .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { theme::PANE_INSET }, &p))
 }
 

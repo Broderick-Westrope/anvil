@@ -47,6 +47,7 @@ fn every_scene_renders_a_full_window() {
         "palette",
         "palette-steer",
         "keys",
+        "settings",
         "chief",
         "chief-discuss",
         "handled",

@@ -29,6 +29,11 @@ pub enum Column {
     Full,
 }
 
+/// A zoom as a whole percentage.
+pub fn percent(zoom: f32) -> i32 {
+    (zoom * 100.0).round() as i32
+}
+
 fn step(at: f32, by: isize) -> f32 {
     let here = (0..ZOOMS.len()).min_by(|a, b| (ZOOMS[*a] - at).abs().total_cmp(&(ZOOMS[*b] - at).abs())).unwrap_or_default();
     ZOOMS[here.saturating_add_signed(by).min(ZOOMS.len() - 1)]
@@ -65,9 +70,21 @@ impl State {
         self.zoom_changed();
     }
 
+    /// The size the window shows: the chosen one, less where the window is too narrow for it.
+    pub fn shown_zoom(&self) -> f32 {
+        effective_zoom(self.zoom, self.window_width())
+    }
+
+    /// Toasts the new size, and the size shown when the window caps it, unless the Settings
+    /// panel is open to show it.
     fn zoom_changed(&mut self) {
         self.save_sizes();
-        self.actions.say(format!("Text size {}%", (self.zoom * 100.0).round() as i32), self.clock);
+        if self.settings_open {
+            return;
+        }
+        let (chosen, shown) = (percent(self.zoom), percent(self.shown_zoom()));
+        let words = if shown == chosen { format!("Text size {chosen}%") } else { format!("Text size {chosen}% (showing {shown}%)") };
+        self.actions.say(words, self.clock);
     }
 
     /// Switches the column and toasts it.
@@ -222,6 +239,29 @@ mod tests {
         cmd(&mut rt, '-', Mods::default());
         assert_eq!(notice(&rt).as_deref(), Some("Text size 90%"));
         assert!(rt.find("toast-notice").is_some());
+    }
+
+    #[test]
+    fn a_capped_size_says_the_size_shown_and_the_settings_panel_says_it_instead() {
+        let mut rt = hooks(App::new(spec())).headless_runtime((1100.0, 800.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = 1.75);
+        rt.frame(0.0);
+        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
+        cmd(&mut rt, '=', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Text size 200% (showing 172%)"));
+        cmd(&mut rt, '0', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Text size 100%"));
+        rt.frame(10.0);
+        assert_eq!(notice(&rt), None);
+        cmd(&mut rt, ',', Mods::default());
+        cmd(&mut rt, '=', Mods::default());
+        cmd(&mut rt, '-', Mods::default());
+        cmd(&mut rt, '0', Mods::default());
+        rt.click("settings-zoom-up");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.zoom, 1.1);
+        assert_eq!(notice(&rt), None, "no toast while the panel shows the size");
     }
 
     #[test]
@@ -528,7 +568,7 @@ mod tests {
     #[test]
     fn under_large_text_the_toasts_stay_inside_the_pane() {
         let long = "Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890";
-        for (window, notice) in [1100.0, 1200.0, 1280.0].into_iter().flat_map(|w| [(w, "Full-width column"), (w, long)]) {
+        for (window, notice) in [1100.0, 1200.0, 1280.0].into_iter().flat_map(|w| [(w, "Text size 200% (showing 172%)"), (w, long)]) {
             let rt = held_answer_and_notice((window, 800.0), 2.0, false, notice);
             let pane = rect_of(&rt, "focus");
             for key in ["toast", "toast-undo", "toast-notice"] {
@@ -548,7 +588,7 @@ mod tests {
 
     #[test]
     fn the_toast_draws_over_the_chiefs_overlay() {
-        let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true, "Full-width column");
+        let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true, "Text size 100%");
         let (undo, chief) = (rect_of(&rt, "toast-undo"), rect_of(&rt, "chief-pane"));
         assert!(undo[0] + undo[2] > chief[0] + 4.0, "Undo {undo:?} reaches over the chief {chief:?}");
         let (x, y) = ((chief[0] + undo[0] + undo[2]) / 2.0, undo[1] + undo[3] / 2.0);
@@ -559,11 +599,11 @@ mod tests {
     }
 
     #[test]
-    fn at_every_text_size_the_keys_and_the_palette_fit_the_window() {
+    fn at_every_text_size_the_keys_the_palette_and_settings_fit_the_window() {
         let mut outside = Vec::new();
         for zoom in super::ZOOMS {
             for size in [(1440.0, 900.0), (1280.0, 800.0)] {
-                for card in ["keys", "palette"] {
+                for card in ["keys", "palette", "settings"] {
                     let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
                     rt.window_focus(true);
                     rt.update(|s: &mut State, _: &mut rune::Tx| {
@@ -571,6 +611,8 @@ mod tests {
                         s.zoom = zoom;
                         if card == "keys" {
                             s.open_keys();
+                        } else if card == "settings" {
+                            s.toggle_settings();
                         } else {
                             s.toggle_palette();
                             s.palette.query = rune::TextEdit::new(">");
@@ -583,7 +625,10 @@ mod tests {
                     if r[1] + r[3] > bottom + 0.5 {
                         outside.push(format!("{card} in {size:?} at {zoom}x ends at {}, the window at {bottom}", r[1] + r[3]));
                     }
-                    let foot = if card == "keys" { "keys-body" } else { "palette-foot" };
+                    let foot = match card {
+                        "palette" => "palette-foot",
+                        _ => &format!("{card}-body"),
+                    };
                     let f = rect_of(&rt, foot);
                     if f[1] + f[3] > r[1] + r[3] + 0.5 {
                         outside.push(format!("{foot} in {size:?} at {zoom}x ends at {}, its card at {}", f[1] + f[3], r[1] + r[3]));

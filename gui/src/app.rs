@@ -152,9 +152,10 @@ pub struct State {
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
     pub compactions_open: BTreeSet<String>,
-    /// The ⌘K palette, and whether the keys overlay is open.
+    /// The ⌘K palette, and whether the keys overlay and the Settings panel are open.
     pub palette: Pal,
     pub keys_open: bool,
+    pub settings_open: bool,
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
     pub alerts: Alerts,
@@ -167,6 +168,8 @@ pub struct State {
     /// back: chrome that keeps its window size divides by it, and the view's width times it is
     /// the window's.
     view_zoom: std::cell::Cell<f32>,
+    /// The window's width in window points at the last layout; unbounded until the first.
+    window_width: std::cell::Cell<f32>,
     pub column: crate::sizing::Column,
     /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
     /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
@@ -247,11 +250,13 @@ impl State {
             compactions_open: BTreeSet::new(),
             palette: Pal::default(),
             keys_open: false,
+            settings_open: false,
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
             zoom: 1.0,
             view_zoom: std::cell::Cell::new(1.0),
+            window_width: std::cell::Cell::new(f32::INFINITY),
             column: crate::sizing::Column::Normal,
             saves_sizes: false,
         }
@@ -272,9 +277,16 @@ impl State {
         self.view_zoom.get()
     }
 
-    /// Records the zoom the view lays out at, from the view, which can only read `State`.
-    pub fn laid_out_at(&self, zoom: f32) {
+    /// The window's width in window points at the last layout.
+    pub fn window_width(&self) -> f32 {
+        self.window_width.get()
+    }
+
+    /// Records the zoom the view lays out at and the window's width, from the view, which can
+    /// only read `State`.
+    pub fn laid_out_at(&self, zoom: f32, window_width: f32) {
         self.view_zoom.set(zoom);
+        self.window_width.set(window_width);
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
@@ -698,6 +710,10 @@ pub fn spec() -> AppSpec<State> {
                 scene(s, Some(Target::Question(41)));
                 s.open_keys();
             }),
+            ("settings", |s| {
+                scene(s, Some(Target::Question(41)));
+                s.toggle_settings();
+            }),
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
@@ -774,6 +790,12 @@ pub fn hooks(app: App<State>) -> App<State> {
                 return true;
             }
             let only_cmd = ev.mods.cmd && !ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl;
+            if only_cmd && ev.is_command(',') {
+                if !tx.key_repeat() {
+                    s.toggle_settings();
+                }
+                return true;
+            }
             let cmd_k = only_cmd && ev.is_command('k');
             if cmd_k && s.link_in_field(tx.focused()) {
                 return true;

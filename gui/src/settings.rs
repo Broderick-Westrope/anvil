@@ -1,0 +1,201 @@
+//! The Settings panel (⌘,): the text size and the reading column, over a scrim as the keys
+//! overlay is.
+
+use rune::{Key, KeyEvent};
+
+use crate::app::State;
+
+impl State {
+    /// ⌘, (or the palette's Settings): opens the panel, closing any other overlay, or closes it.
+    /// Nothing counts as seen while it is open.
+    pub fn toggle_settings(&mut self) {
+        if self.settings_open {
+            self.close_settings();
+            return;
+        }
+        self.close_overlays();
+        self.dock.answer.focused = false;
+        self.dock.followup.focused = false;
+        self.dock.steer.focused = false;
+        self.composer.focused = false;
+        self.settings_open = true;
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+    }
+
+    /// The window's keys while the panel is open: `esc` closes it, Tab, Return and Space are left
+    /// to its controls, and the rest do nothing under it.
+    pub fn settings_key(&mut self, ev: &KeyEvent) -> bool {
+        match &ev.key {
+            Key::Escape => {
+                self.close_settings();
+                true
+            }
+            Key::Tab | Key::Enter => false,
+            Key::Text(typed) => typed != " ",
+            _ => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, Env, Key, KeyEvent, Mods};
+
+    use crate::app::{State, hooks, spec};
+    use crate::model::Target;
+    use crate::sizing::Column;
+
+    fn runtime(window: (f32, f32)) -> rune::Runtime<State> {
+        let mut rt = hooks(App::new(spec())).headless_runtime(window, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.select(Some(Target::Lead("lead-lint".into())));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn cmd(rt: &mut rune::Runtime<State>, c: char) {
+        rt.key(KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ..Mods::default() } });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn press(rt: &mut rune::Runtime<State>, key: Key) {
+        rt.key(KeyEvent { key, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str) {
+        rt.click(key);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
+        rt.elements().into_iter().filter(|e| e.path.contains("/settings/")).filter_map(|e| e.text).collect()
+    }
+
+    #[test]
+    fn command_comma_opens_settings_and_esc_command_comma_or_a_click_outside_closes_it() {
+        let mut rt = runtime((1440.0, 900.0));
+        cmd(&mut rt, ',');
+        assert!(rt.state.settings_open && rt.find("settings").is_some());
+        assert!(rt.state.overlay_open(), "nothing is seen under it");
+        let texts = texts(&rt);
+        for want in ["Settings", "Text size", "Reading column", "Normal", "Full width", "100%"] {
+            assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
+        }
+        press(&mut rt, Key::Text("y".into()));
+        assert!(rt.state.actions.pending().is_empty(), "keys under the panel don't act");
+        cmd(&mut rt, ',');
+        assert!(!rt.state.settings_open && rt.find("settings").is_none(), "⌘, again closes it");
+        cmd(&mut rt, ',');
+        press(&mut rt, Key::Escape);
+        assert!(!rt.state.settings_open);
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "esc only closes it");
+        cmd(&mut rt, ',');
+        rt.pointer_down(40.0, 860.0);
+        rt.pointer_up(40.0, 860.0);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.settings_open, "a click outside closes it");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "and lands on nothing under it");
+    }
+
+    #[test]
+    fn command_comma_opens_settings_from_a_field_and_over_the_palette() {
+        let mut rt = runtime((1440.0, 900.0));
+        rt.state.select(None);
+        rt.frame(1.0 / 60.0);
+        click(&mut rt, "composer-field");
+        cmd(&mut rt, ',');
+        assert!(rt.state.settings_open, "from the composer");
+        assert_eq!(rt.state.composer.text, "", "typing nothing");
+        cmd(&mut rt, 'k');
+        assert!(rt.state.palette.open && !rt.state.settings_open, "⌘K swaps it for the palette");
+        cmd(&mut rt, ',');
+        assert!(rt.state.settings_open && !rt.state.palette.open, "and ⌘, back");
+    }
+
+    #[test]
+    fn the_panel_steps_resets_and_shows_the_text_size() {
+        let mut rt = runtime((1440.0, 900.0));
+        cmd(&mut rt, ',');
+        assert!(rt.find("settings-zoom-reset").is_none(), "no Reset at 100%");
+        click(&mut rt, "settings-zoom-up");
+        assert_eq!(rt.state.zoom, 1.1);
+        assert!(texts(&rt).iter().any(|t| t == "110%"));
+        click(&mut rt, "settings-zoom-reset");
+        assert_eq!(rt.state.zoom, 1.0);
+        assert!(rt.find("settings-zoom-reset").is_none(), "Reset goes at 100%");
+        click(&mut rt, "settings-zoom-down");
+        assert_eq!(rt.state.zoom, 0.9);
+        cmd(&mut rt, '=');
+        cmd(&mut rt, '=');
+        assert_eq!(rt.state.zoom, 1.1, "⌘= works with it open");
+        cmd(&mut rt, '-');
+        cmd(&mut rt, '0');
+        assert_eq!(rt.state.zoom, 1.0, "⌘- and ⌘0 too");
+        assert!(rt.state.settings_open, "and leave it open");
+    }
+
+    #[test]
+    fn the_panel_shows_the_size_a_narrow_window_caps_it_at() {
+        let mut rt = runtime((1100.0, 800.0));
+        rt.state.zoom = 2.0;
+        cmd(&mut rt, ',');
+        let texts = texts(&rt);
+        assert!(texts.iter().any(|t| t == "200% (showing 172% at this width)"), "{texts:?}");
+    }
+
+    #[test]
+    fn the_panel_switches_the_reading_column() {
+        let mut rt = runtime((2560.0, 1440.0));
+        cmd(&mut rt, ',');
+        click(&mut rt, "settings-column-full");
+        assert_eq!(rt.state.column, Column::Full);
+        click(&mut rt, "settings-column-normal");
+        assert_eq!(rt.state.column, Column::Normal);
+        assert!(rt.state.settings_open);
+    }
+
+    #[test]
+    fn the_panels_controls_take_the_keyboard() {
+        let mut rt = runtime((1440.0, 900.0));
+        cmd(&mut rt, ',');
+        let focused = |rt: &rune::Runtime<State>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            if let Some(key) = focused(&rt) {
+                seen.push(key);
+            }
+            if focused(&rt).as_deref() == Some("settings-zoom-up") {
+                break;
+            }
+            press(&mut rt, Key::Tab);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "Tab reaches +: {seen:?}");
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.zoom, 1.1, "Return presses it");
+        press(&mut rt, Key::Text(" ".into()));
+        assert_eq!(rt.state.zoom, 1.25, "and Space");
+        for _ in 0..6 {
+            if focused(&rt).as_deref() == Some("settings-column-full") {
+                break;
+            }
+            press(&mut rt, Key::Tab);
+        }
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.column, Column::Full, "Tab reaches the column");
+        assert!(rt.state.settings_open);
+    }
+
+    #[test]
+    fn the_palette_opens_settings() {
+        let mut rt = runtime((1440.0, 900.0));
+        let entries: Vec<(String, String)> = rt.state.palette_entries(">settings").into_iter().map(|e| (e.title, e.hint)).collect();
+        assert_eq!(entries, [("Settings".to_string(), "⌘,".to_string())]);
+        rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::Settings, tx));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.settings_open && rt.find("settings").is_some());
+    }
+}

@@ -331,6 +331,9 @@ impl State {
             }
             return true;
         }
+        if self.settings_open {
+            return self.settings_key(ev);
+        }
         if self.keys_open {
             if ev.key == Key::Escape || ev.key == Key::Text("?".into()) {
                 self.keys_open = false;
@@ -448,7 +451,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
         "Chief and app",
         &[("c", "discuss this item with the chief"), ("\\", "show or hide the chief"), ("⌘K", "search and commands"), ("?", "this list")],
     ),
-    ("View", &[("⌘= ⌘-", "bigger or smaller text"), ("⌘0", "actual text size")]),
+    ("View", &[("⌘= ⌘-", "increase or decrease text size"), ("⌘0", "reset text size"), ("⌘,", "settings")]),
 ];
 
 impl State {
@@ -516,7 +519,7 @@ mod tests {
         assert_eq!(printable, handled_keys());
         let named: BTreeSet<&str> = listed.iter().copied().filter(|k| k.chars().count() > 1).collect();
         let writing = ["Enter", "Tab", "⇧Tab", "⌘B", "⌘I", "⌘E"];
-        let view = ["⌘=", "⌘-", "⌘0"];
+        let view = ["⌘=", "⌘-", "⌘0", "⌘,"];
         assert_eq!(
             named,
             BTreeSet::from_iter(["esc", "⌘↵", "⌘K"].into_iter().chain(writing).chain(view)),
