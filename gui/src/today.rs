@@ -182,8 +182,8 @@ fn pr_numbers(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, i64, 
     })
 }
 
-/// What Today's references can link to: the questions showing in the queue, and the PRs of open
-/// leads by number.
+/// What `q<id>` and bare `#N` link to wherever Markdown is drawn (`links::Linking::targets`): the
+/// questions showing in the queue, and the PRs of open leads by number.
 #[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub struct Targets {
     pub questions: BTreeSet<i64>,
@@ -207,7 +207,7 @@ impl Targets {
     }
 }
 
-/// Links in a plain run of a Today item: `q<id>` to a question showing in the queue, and a bare
+/// Links in a plain run of text: `q<id>` to a question showing in the queue, and a bare
 /// `#N` to the one open lead's PR with that number.
 pub fn links(run: &str, targets: &Targets) -> Vec<TextLink> {
     references(run, targets).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()

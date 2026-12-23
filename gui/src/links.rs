@@ -1,8 +1,9 @@
 //! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
 //! or the handle as inline code) opens that lead's sheet, closed leads included, a path to
-//! something that exists opens in its default app, and compact references (`repo#12`, `ENG-123`)
-//! open on GitHub or Linear (`crate::refs`). Unknown handles, missing paths and references
-//! nothing resolves stay text.
+//! something that exists opens in its default app, compact references (`repo#12`, `ENG-123`)
+//! open on GitHub or Linear (`crate::refs`), and a `q<id>` showing in the queue or a bare `#N` one
+//! open lead's PR has opens that row or PR (`crate::today::Targets`). Unknown handles, missing
+//! paths and references nothing resolves stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -153,7 +154,7 @@ pub enum Destination {
     Lead(String),
     File(PathBuf),
     Copy(String),
-    /// A question's queue row, from a q-ref in Today.
+    /// A question's queue row, from a q-ref.
     Question(i64),
     Refused,
 }
