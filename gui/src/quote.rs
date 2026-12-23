@@ -320,6 +320,17 @@ mod tests {
         assert_eq!((e.text.as_str(), e.focus), ("one\n\n> q\n\ntwo", 10));
     }
 
+    /// `internal/agent/lead_asked.go` (`quoteHeading`, `replyHeading`, `withoutQuotes`) parses
+    /// these exact forms to keep quotes out of what a lead says Brodie asked.
+    #[test]
+    fn the_quote_forms_the_server_parses_stay_as_it_reads_them() {
+        assert_eq!(chat::sheet_heading("@tally-lint", "report"), "About @tally-lint (report):");
+        let attach = crate::app::Attach { handle: "@tally-lint".into(), kind: "done".into(), snippet: "Add lint rules".into() };
+        assert_eq!(format!("{}{}", chat::ABOUT, attach.quote()), "About @tally-lint (done): Add lint rules");
+        assert_eq!(CHIEF_WROTE, "You wrote:");
+        assert_eq!(blockquote("Fixed.\n\nShipped."), "> Fixed.\n>\n> Shipped.");
+    }
+
     #[test]
     fn a_quote_never_lands_between_a_heading_and_what_it_heads() {
         let text = "About @tally-lint (report):\n\n> Fixed.\n\n";

@@ -64,7 +64,10 @@ var forwardPrefix = regexp.MustCompile(`^About @?[a-z0-9][a-z0-9-]*: `)
 
 // quoteHeading heads a quote the GUI puts on a prompt: "About @<handle>
 // (<kind>):" over its "> " lines, or "About @<handle> (<kind>): <snippet>"
-// on one line when it attaches an item to discuss.
+// on one line when it attaches an item to discuss. The GUI writes these in
+// gui/src/chat.rs (sheet_heading), gui/src/app.rs (Attach::quote) and
+// gui/src/quote.rs (CHIEF_WROTE, blockquote), whose tests pin them; change
+// them together.
 var quoteHeading = regexp.MustCompile(`^About @[a-z0-9][a-z0-9-]* \([^)\n]*\):(?: [^\n]*)?(?:\n|$)`)
 
 // replyHeading heads a quote of the chief's reply on a prompt that's about
