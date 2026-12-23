@@ -3,7 +3,7 @@
 
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::fit::{clipped, flowing, prose};
+use super::fit::{flowing, prose};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
@@ -81,7 +81,7 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
         return row()
             .flex_wrap()
             .justify_end()
-            .child(clipped(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3)).pr(16.0))
+            .child(flowing(text("Your answer goes to the chief").key("dock-cue").font(sans(13.0, 400.0)).color(p.ink3)).grow(1.0).pr(16.0))
             .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
             .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
             .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));

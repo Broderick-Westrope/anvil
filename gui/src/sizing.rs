@@ -545,6 +545,24 @@ mod tests {
         assert!(outside.is_empty(), "{outside:#?}");
     }
 
+    #[test]
+    fn under_large_text_the_asks_cue_wraps_rather_than_cuts() {
+        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "ask").expect("an ask scene");
+        for window in [1100.0, 1280.0, 1440.0] {
+            let mut rt = hooks(App::new(spec())).headless_runtime((window, 800.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                setup(s);
+                s.zoom = 2.0;
+            });
+            rt.frame(0.0);
+            rt.frame(5.0);
+            let elements = rt.elements();
+            let cue = elements.iter().find(|e| e.key.as_deref() == Some("dock-cue")).expect("the cue");
+            assert!(!cue.text_cut, "the cue {:?} is cut at {window}pt", cue.text);
+        }
+    }
+
     fn held_answer_and_notice(size: (f32, f32), zoom: f32, chief: bool, notice: &'static str) -> rune::Runtime<State> {
         let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "answer-held").expect("an answer-held scene");
         let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
