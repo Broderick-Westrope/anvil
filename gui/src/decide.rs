@@ -360,7 +360,7 @@ impl State {
             }
             return true;
         }
-        if ev.key == Key::Enter && ev.mods.cmd && !self.chief_open {
+        if crate::compose::is_send(ev) && !self.chief_open {
             let field_open = self.selected_question().is_some_and(|(_, proposal)| self.question_mode(&proposal) != Mode::Proposal);
             let feedback_open = self.dock.mode == Mode::Feedback;
             let steer_typed = !self.dock.steer.text.trim().is_empty();
@@ -523,6 +523,8 @@ mod tests {
         assert_eq!(s.selected, None);
         s.select(Some(Target::Question(57)));
         s.dock.answer = TextEdit::new("Ten minutes.");
+        let shifted = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, shift: true, ..Mods::default() } };
+        assert!(!s.key(&shifted, &mut Tx::default()), "⇧⌘↵ doesn't send");
         let send = KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Mods::default() } };
         assert!(s.key(&send, &mut Tx::default()), "⌘↵ sends");
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));

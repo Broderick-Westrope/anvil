@@ -1311,7 +1311,7 @@ mod tests {
         typed(&mut rt, "Why staging?");
         assert_eq!(rt.state.selected, Some(Target::Permission("perm-1".into())), "keys type into the field");
         assert!(rt.find("followup-send").is_some());
-        assert!(texts(&rt).iter().any(|t| t == "Sends as deny with your question; the lead will ask again. · ⌘Enter sends"));
+        assert!(texts(&rt).iter().any(|t| t == "⌘Enter sends as deny with your question; the lead will ask again."));
         command_enter(&mut rt);
         hold_ends(&mut rt);
         assert_eq!(
