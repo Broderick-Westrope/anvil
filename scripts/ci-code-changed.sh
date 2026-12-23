@@ -70,7 +70,7 @@ is_gui_file() {
 # git quotes unusual paths, which this can't read, so a quoted path counts.
 touches_gui() {
     case "$1" in
-    \"* | gui/* | .github/workflows/gui.yml | .github/workflows/_changes.yml | scripts/ci-code-changed.sh | internal/ui/model/file_open.go | internal/jobevents/format.go | internal/agent/subagent_background.go | internal/agent/subagent_call.go | internal/message/content.go | internal/db/sql/messages.sql) return 0 ;;
+    \"* | gui/* | .github/workflows/gui.yml | .github/workflows/_changes.yml | scripts/ci-code-changed.sh | internal/ui/model/file_open.go | internal/session/chief_leads.go | internal/jobevents/format.go | internal/agent/subagent_background.go | internal/agent/subagent_call.go | internal/message/content.go | internal/db/sql/messages.sql) return 0 ;;
     esac
     return 1
 }

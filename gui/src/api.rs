@@ -611,4 +611,27 @@ mod tests {
         assert_eq!(state(serde_json::json!({"display_state": ""})), DisplayState::Unknown);
         assert_eq!(state(serde_json::json!({})), DisplayState::Unknown);
     }
+
+    #[test]
+    fn the_display_states_match_gos_lead_states() {
+        use DisplayState::*;
+        const KNOWN: [DisplayState; 7] = [Working, Error, Done, Waiting, Interrupted, Idle, Closed];
+        let listed = |s: DisplayState| match s {
+            Working | Error | Done | Waiting | Interrupted | Idle | Closed => KNOWN.contains(&s),
+            Unknown => true,
+        };
+        let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/session/chief_leads.go")).unwrap();
+        let block = &go[go.find("type LeadState string").unwrap()..];
+        let block = &block[block.find("const (").unwrap()..block.find("\n)").unwrap()];
+        let mut words: Vec<&str> =
+            block.lines().filter_map(|l| l.split_once("LeadState = \"").map(|(_, rest)| rest.trim_end().trim_end_matches('"'))).collect();
+        let mut ours: Vec<&str> = KNOWN.iter().map(|s| s.as_str()).collect();
+        words.sort();
+        ours.sort();
+        assert_eq!(words, ours);
+        for word in words {
+            let read = state(serde_json::json!({"display_state": word}));
+            assert!(listed(read) && read != Unknown, "{word}");
+        }
+    }
 }
