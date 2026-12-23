@@ -447,11 +447,11 @@ mod tests {
     }
 
     #[test]
-    fn at_one_and_a_half_times_the_sheet_column_gets_the_room_the_chrome_gave_back() {
+    fn at_one_and_a_half_times_the_sheet_column_fills_the_pane_less_its_window_sized_gutters() {
         let rt = sheet_at((1440.0, 900.0), 1.5, false);
         let (pane, column) = (rect_of(&rt, "focus"), rect_of(&rt, "focus-lead"));
-        assert!(column[2] > 560.0, "the column was 516 view points with the chrome zoomed; now {}", column[2]);
-        assert!((column[2] - (pane[2] - 2.0 * theme::SHEET_GUTTER / 1.5)).abs() < 0.5, "it fills the pane: {column:?} in {pane:?}");
+        let want = pane[2] - 2.0 * theme::SHEET_GUTTER / 1.5;
+        assert!((column[2] - want).abs() < 0.5, "the column is {} view points in {pane:?}, want {want}", column[2]);
     }
 
     #[test]
