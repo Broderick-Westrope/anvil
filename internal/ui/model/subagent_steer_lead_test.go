@@ -553,7 +553,7 @@ func TestAFailedAnswerNoLongerHoldsTheLeadAsStarting(t *testing.T) {
 	s.pressSettled(interruptKey)
 	s.pressSettled(steerEnter)
 
-	require.Equal(t, []agent.QueuedInput{{Text: "About fix-env: go left"}}, s.host.submitted)
+	require.Equal(t, []agent.QueuedInput{agent.QueuedInput{Text: "About fix-env: go left"}.AsForward()}, s.host.submitted)
 }
 
 func TestOnlyThisLeadsSettledAnswersAreForgotten(t *testing.T) {
