@@ -74,9 +74,9 @@ impl Command {
             Command::Cost => "Open cost today",
             Command::Undo => "Undo the last send",
             Command::Keys => "Show keys",
-            Command::BiggerText => "Bigger text",
-            Command::SmallerText => "Smaller text",
-            Command::ActualTextSize => "Actual text size",
+            Command::BiggerText => "Increase text size",
+            Command::SmallerText => "Decrease text size",
+            Command::ActualTextSize => "Reset text size",
             Command::FullColumn => "Full-width column",
             Command::NormalColumn => "Normal column",
         }
@@ -259,7 +259,7 @@ impl State {
         let q = query.trim_start();
         if let Some(rest) = q.strip_prefix('>') {
             let rest = rest.trim();
-            return self.commands().into_iter().filter(|c| fuzzy(c.title(), rest)).map(command_entry).collect();
+            return self.matching_commands(rest).into_iter().map(command_entry).collect();
         }
         if let Some(rest) = q.strip_prefix('@') {
             return self.at_entries(rest);
@@ -276,8 +276,16 @@ impl State {
             hint: String::new(),
             pick: Pick::Jump(row.item.target),
         });
-        let commands = self.commands().into_iter().filter(|c| !s.is_empty() && fuzzy(c.title(), s)).take(COMMANDS).map(command_entry);
-        leads.chain(commands).collect()
+        let commands = if s.is_empty() { Vec::new() } else { self.matching_commands(s) };
+        leads.chain(commands.into_iter().take(COMMANDS).map(command_entry)).collect()
+    }
+
+    /// The commands that do something now and match `query`, those whose title holds it first.
+    fn matching_commands(&self, query: &str) -> Vec<Command> {
+        let mut commands: Vec<Command> = self.commands().into_iter().filter(|c| fuzzy(c.title(), query)).collect();
+        let q = query.to_lowercase();
+        commands.sort_by_key(|c| !c.title().to_lowercase().contains(&q));
+        commands
     }
 
     /// `@handle`: the leads whose handle holds it, each completing to `@handle `; `@handle text`
@@ -537,28 +545,28 @@ mod tests {
         assert!(retry.iter().all(|p| matches!(p, Pick::Jump(_))), "no command matches");
         assert!(!picks(&s, "chief").contains(&Pick::Run(Command::ToggleChief)), "home is the chief: nothing to show or hide");
         let next = s.palette_entries("next");
-        let last = next.last().unwrap();
-        assert_eq!((last.title.as_str(), last.hint.as_str()), ("Next that needs you", "n"));
+        let first = next.iter().find(|e| matches!(e.pick, Pick::Run(_))).unwrap();
+        assert_eq!((first.title.as_str(), first.hint.as_str()), ("Next that needs you", "n"), "a title holding the query first");
     }
 
     #[test]
     fn the_palette_sizes_the_text_and_the_column() {
         let mut rt = runtime(None);
-        let text: Vec<(String, String)> = rt.state.palette_entries(">text").into_iter().map(|e| (e.title, e.hint)).collect();
-        let want = [("Bigger text", "⌘="), ("Smaller text", "⌘-")];
-        assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Actual text size at 100%");
-        let titles = |s: &State| -> Vec<String> { s.palette_entries(">text").into_iter().map(|e| e.title).collect() };
+        let text: Vec<(String, String)> = rt.state.palette_entries("text size").into_iter().map(|e| (e.title, e.hint)).collect();
+        let want = [("Increase text size", "⌘="), ("Decrease text size", "⌘-")];
+        assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Reset text size at 100%");
+        let titles = |s: &State| -> Vec<String> { s.palette_entries("text size").into_iter().map(|e| e.title).collect() };
         rt.state.zoom = crate::sizing::ZOOM_MAX;
-        assert_eq!(titles(&rt.state), ["Smaller text", "Actual text size"], "no Bigger text at the largest");
+        assert_eq!(titles(&rt.state), ["Decrease text size", "Reset text size"], "no Increase text size at the largest");
         rt.state.zoom = crate::sizing::ZOOM_MIN;
-        assert_eq!(titles(&rt.state), ["Bigger text", "Actual text size"], "no Smaller text at the smallest");
+        assert_eq!(titles(&rt.state), ["Increase text size", "Reset text size"], "no Decrease text size at the smallest");
         rt.state.zoom = 1.0;
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
             rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
         };
         assert_eq!(column(&rt), [("Full-width column".to_string(), String::new())], "one command, for the state it leads to");
         open(&mut rt);
-        typed(&mut rt, ">bigger");
+        typed(&mut rt, ">increase");
         press(&mut rt, Key::Enter, Mods::default());
         assert!(!rt.state.palette.open);
         assert_eq!(rt.state.zoom, 1.1);
