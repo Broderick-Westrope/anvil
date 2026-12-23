@@ -284,7 +284,7 @@ impl State {
                 title: "Steer ".into(),
                 handle: row.item.handle.clone(),
                 subtitle,
-                hint: "↵".into(),
+                hint: "⌘↵".into(),
                 pick: Pick::Steer { lead: id, text: text.trim().to_string() },
             }];
         }
@@ -338,8 +338,8 @@ impl State {
     }
 
     /// The palette field's keys, before the field edits: arrows (and ctrl+n, ctrl+p) move and
-    /// bring the highlighted entry into view, Tab completes, Enter runs, `esc` closes; anything
-    /// else goes to the field.
+    /// bring the highlighted entry into view, Tab completes, Enter runs (a steer only on ⌘↵, as
+    /// every prompt sends), `esc` closes; anything else goes to the field.
     pub fn palette_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let (entries, sel) = self.palette_now();
         let last = entries.len().saturating_sub(1);
@@ -360,7 +360,10 @@ impl State {
                 return true;
             }
             Key::Enter => {
-                self.palette_pick(sel, tx);
+                let steer = matches!(entries.get(sel).map(|e| &e.pick), Some(Pick::Steer { .. }));
+                if !steer || crate::compose::is_send(ev) {
+                    self.palette_pick(sel, tx);
+                }
                 return true;
             }
             _ => return false,
@@ -605,17 +608,18 @@ mod tests {
     }
 
     #[test]
-    fn tab_completes_a_handle_and_enter_steers_through_the_hold() {
+    fn tab_completes_a_handle_and_cmd_enter_steers_through_the_hold() {
         let mut rt = runtime(Some(Target::Question(57)));
         open(&mut rt);
         typed(&mut rt, "@gate");
         press(&mut rt, Key::Tab, Mods::default());
         assert_eq!(rt.state.palette.query.text, "@gate-owners ");
         assert!(rt.state.palette.open);
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods::CMD);
         assert!(rt.state.palette.open, "no steer typed: stays open");
         typed(&mut rt, "Use the root CODEOWNERS");
-        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.palette_now().0[0].hint, "⌘↵");
+        press(&mut rt, Key::Enter, Mods::CMD);
         assert!(!rt.state.palette.open);
         assert_eq!(rt.state.selected, Some(Target::Question(57)), "the selection stays");
         assert!(rt.state.actions.captured().is_empty(), "held");
@@ -636,11 +640,26 @@ mod tests {
     }
 
     #[test]
+    fn enter_without_cmd_alone_never_steers() {
+        let mut rt = runtime(None);
+        open(&mut rt);
+        typed(&mut rt, "@gate-owners Use the root file");
+        for mods in [Mods::default(), Mods { shift: true, ..Mods::default() }, Mods { cmd: true, ctrl: true, ..Mods::default() }] {
+            press(&mut rt, Key::Enter, mods);
+            assert!(rt.state.palette.open, "{mods:?}");
+        }
+        assert_eq!(rt.state.palette.query.text, "@gate-owners Use the root file");
+        rt.frame(actions::HOLD + 0.1);
+        assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty());
+        assert!(rt.state.actions.held_toast().is_none());
+    }
+
+    #[test]
     fn undoing_a_palette_steer_puts_the_text_in_the_leads_box() {
         let mut rt = runtime(None);
         open(&mut rt);
         typed(&mut rt, "@gate-owners Use the root file");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods::CMD);
         typed(&mut rt, "z");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
         assert_eq!(rt.state.dock.steer.text, "Use the root file");
@@ -716,7 +735,7 @@ mod tests {
         assert_eq!(rt.state.dock.answer.text, "Ten minutes.");
         open(&mut rt);
         typed(&mut rt, "@gate-owners Use the root file");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods::CMD);
         typed(&mut rt, "z");
         assert!(rt.state.actions.pending().is_empty(), "undone");
         assert_eq!(rt.state.selected, Some(Target::Question(57)), "the selection stays");
@@ -730,7 +749,7 @@ mod tests {
         let mut rt = runtime(None);
         open(&mut rt);
         typed(&mut rt, "@tide-decay Retry with the cache cleared");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods::CMD);
         assert_eq!(
             rt.state.actions.held_toast().map(|t| t.text()).as_deref(),
             Some("Steer sent to @tide-decay · held 5s before the lead reads it")
@@ -741,7 +760,7 @@ mod tests {
         rt.state.go_home();
         open(&mut rt);
         typed(&mut rt, "@tide-decay Retry with the cache cleared");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods::CMD);
         rt.frame(actions::HOLD + 0.1);
         rt.frame(1.0 / 60.0);
         assert_eq!(

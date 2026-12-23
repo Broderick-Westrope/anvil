@@ -189,7 +189,7 @@ impl State {
         visible
     }
 
-    /// Enter in the composer: sends to the chief at once (no hold), with what the tray holds,
+    /// ⌘Enter in the composer: sends to the chief at once (no hold), with what the tray holds,
     /// showing the prompt now.
     pub fn send_chief(&mut self, tx: &mut Tx) {
         let text = crate::compose::sendable(&self.composer.text);
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_sends_to_the_chief_at_once_and_a_queued_prompt_shows_under_the_composer() {
+    fn cmd_enter_sends_to_the_chief_at_once_and_a_queued_prompt_shows_under_the_composer() {
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "\\");
         rt.click("composer-field");
@@ -570,7 +570,7 @@ mod tests {
         typed(&mut rt, "j");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "typing in the composer never moves the queue");
         typed(&mut rt, "ust a thought");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         let sent = calls(&rt, "turn.submit");
         assert_eq!(sent.len(), 1, "sent straight away, no hold");
         assert_eq!(sent[0].params, json!({"session_id": "chief-topics", "prompt": "just a thought"}));
@@ -585,7 +585,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "Queued just a thought"));
 
         typed(&mut rt, "again");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         feed(&mut rt, vec![Update::Turned { local, prompt: "again".into(), files: Vec::new(), result: Err("busy: try later".into()) }]);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Not sent to the chief: busy: try later"));
@@ -593,25 +593,27 @@ mod tests {
     }
 
     #[test]
-    fn the_composer_continues_a_list_on_enter_and_cmd_enter_sends_from_inside_it() {
+    fn enter_in_the_composer_adds_a_line_or_list_item_and_only_cmd_enter_sends() {
         let mut rt = runtime(None);
         rt.click("composer-field");
         rt.frame(1.0 / 60.0);
+        assert!(texts(&rt).iter().any(|t| t == "⌘Enter sends · queues while the chief works"));
         typed(&mut rt, "Two things:");
-        press(&mut rt, Key::Enter, Mods { shift: true, ..Mods::default() });
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(calls(&rt, "turn.submit").is_empty(), "Enter never sends");
+        assert_eq!(rt.state.composer.text, "Two things:\n", "outside a list Enter adds a line");
         typed(&mut rt, "- one");
         press(&mut rt, Key::Enter, Mods::default());
         typed(&mut rt, "two");
         press(&mut rt, Key::Enter, Mods::default());
-        assert!(calls(&rt, "turn.submit").is_empty(), "Enter in a list makes the next item");
-        assert_eq!(rt.state.composer.text, "Two things:\n- one\n- two\n- ");
-        assert!(texts(&rt).iter().any(|t| t == "Enter adds a line · ⌘Enter sends"), "the hint says Enter won't send here");
+        assert!(calls(&rt, "turn.submit").is_empty());
+        assert_eq!(rt.state.composer.text, "Two things:\n- one\n- two\n- ", "Enter in a list makes the next item");
         press(&mut rt, Key::Enter, Mods::default());
         assert_eq!(rt.state.composer.text, "Two things:\n- one\n- two\n", "Enter on the empty item ends the list");
         typed(&mut rt, "- three");
         press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
-        assert_eq!(calls(&rt, "turn.submit").len(), 1, "⌘Enter sends from inside a list");
         let sent = calls(&rt, "turn.submit");
+        assert_eq!(sent.len(), 1, "⌘Enter sends from inside a list");
         assert_eq!(sent[0].params["prompt"], "Two things:\n- one\n- two\n- three");
     }
 
@@ -658,7 +660,7 @@ mod tests {
         assert_eq!(rt.state.composer.text, "", "the image isn't pasted as text");
 
         typed(&mut rt, "what is this");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         let sent = calls(&rt, "turn.submit");
         let png = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
         let attachment =
@@ -684,7 +686,7 @@ mod tests {
 
         composing(&mut rt);
         typed(&mut rt, " again");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         let files = vec![attachment.clone()];
         typed(&mut rt, "a new draft");
@@ -818,7 +820,7 @@ mod tests {
             composing(&mut rt);
             rt.state.tray.paste(&big).unwrap();
             typed(&mut rt, prompt);
-            press(&mut rt, Key::Enter, Mods::default());
+            press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
             let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
             let files = vec![Attachment {
                 path: "paste_1.png".into(),
@@ -836,7 +838,7 @@ mod tests {
         composing(&mut rt);
         rt.state.tray.paste(&big[..16]).unwrap();
         typed(&mut rt, "third");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         assert_eq!(calls(&rt, "turn.submit").len(), 2, "every copy of the queue would carry all three");
         assert_eq!(
             rt.state.actions.notice().map(|t| t.text()).as_deref(),
@@ -851,7 +853,7 @@ mod tests {
         composing(&mut rt);
         rt.paste_content(screenshot());
         rt.frame(1.0 / 60.0);
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         assert!(calls(&rt, "turn.submit").is_empty());
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Write a message to go with the attachments"));
         assert_eq!(rt.state.tray.items.len(), 1);
@@ -868,7 +870,7 @@ mod tests {
             Some("@pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?")
         );
         typed(&mut rt, "Would 503s ever need more?");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         let prompt = calls(&rt, "turn.submit")[0].params["prompt"].as_str().unwrap().to_string();
         assert_eq!(
             prompt,

@@ -89,7 +89,7 @@ impl State {
         }
     }
 
-    /// Enter in a steer box: the text reaches the lead at its next tool boundary.
+    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary.
     pub fn send_steer(&mut self, tx: &mut Tx) {
         let Some((id, _)) = self.lead_in(STEERABLE) else { return };
         let text = crate::compose::sendable(&self.dock.steer.text);
@@ -214,14 +214,22 @@ mod tests {
         let mut rt = runtime("lead-gate");
         rt.click("steer-field");
         rt.frame(1.0 / 60.0);
+        typed(&mut rt, "Two things");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.dock.steer.text, "Two things\n", "outside a list Enter adds a line");
         typed(&mut rt, "- use the root file");
         press(&mut rt, Key::Enter, Mods::default());
-        assert_eq!(rt.state.dock.steer.text, "- use the root file\n- ");
-        assert!(texts(&rt).iter().any(|t| t == "Enter adds a line · ⌘Enter steers"));
-        rt.state.dock.steer.set_selection(6, 9);
+        assert_eq!(rt.state.dock.steer.text, "Two things\n- use the root file\n- ");
+        assert!(texts(&rt).iter().any(|t| t == "⌘Enter steers at the lead's next tool boundary"));
+        rt.state.dock.steer.set_selection(17, 20);
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
-        assert_eq!(rt.state.dock.steer.text, "- use [the]() root file\n- ");
+        assert_eq!(rt.state.dock.steer.text, "Two things\n- use [the]() root file\n- ");
         assert!(!rt.state.palette.open);
+        hold_ends(&mut rt);
+        assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty(), "Enter never steers");
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
+        hold_ends(&mut rt);
+        assert_eq!(rt.state.actions.captured(), &[steer("lead-gate", "Two things\n- use [the]() root file")]);
     }
 
     fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
@@ -299,7 +307,7 @@ mod tests {
         typed(&mut rt, "a");
         assert!(rt.find("steerbox").is_some() && rt.state.dock.steer.focused);
         typed(&mut rt, "Pin ledger to v2 and rebuild");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         typed(&mut rt, "x");
         assert_eq!(rt.state.actions.held_toast().map(|t| t.text()).as_deref(), Some("Closing @tide-decay"));
         hold_ends(&mut rt);
@@ -327,7 +335,7 @@ mod tests {
         assert!(rt.state.actions.held_toast().is_none(), "nothing runs to stop");
         typed(&mut rt, "a");
         typed(&mut rt, "Stop watching; the PR is merged");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[steer("lead-gate", "Stop watching; the PR is merged")]);
         reply(&mut rt, Ok(json!({"delivered": "chief"})));
@@ -406,7 +414,7 @@ mod tests {
         }
         typed(&mut rt, "a");
         typed(&mut rt, "Use the 2026 CODEOWNERS");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[steer("lead-gate", "Use the 2026 CODEOWNERS")]);
         reply(&mut rt, Ok(json!({"delivered": "steer"})));
@@ -430,7 +438,7 @@ mod tests {
         let mut rt = runtime("lead-gate");
         typed(&mut rt, "a");
         typed(&mut rt, "Skip vendored");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
         reply(&mut rt, Ok(json!({"delivered": "steer"})));
         let at = rt.state.receipts.last().unwrap().at;
@@ -457,7 +465,7 @@ mod tests {
         let mut rt = runtime("lead-gate");
         typed(&mut rt, "a");
         typed(&mut rt, "Wrap up");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
         let before = rt.state.receipts.len();
         reply(&mut rt, Ok(json!({"delivered": "chief"})));
@@ -570,17 +578,17 @@ mod tests {
     fn an_idle_leads_steer_says_it_goes_to_the_chief_and_gets_no_receipt() {
         let mut rt = runtime("lead-docs");
         assert!(texts(&rt).iter().any(|t| t == "Sent to the chief, who resumes @serve-docs"));
-        assert!(!texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        assert!(!texts(&rt).iter().any(|t| t == "⌘Enter steers at the lead's next tool boundary"));
         typed(&mut rt, "a");
         typed(&mut rt, "Write the writes section next");
-        press(&mut rt, Key::Enter, Mods::default());
+        press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
         hold_ends(&mut rt);
         reply(&mut rt, Ok(json!({"delivered": "chief"})));
         assert_eq!(notice(&rt).as_deref(), Some("Sent to the chief about @serve-docs"));
         assert!(rt.find("receipts").is_none());
 
         let rt = runtime("lead-gate");
-        assert!(texts(&rt).iter().any(|t| t == "Enter steers at the lead's next tool boundary"));
+        assert!(texts(&rt).iter().any(|t| t == "⌘Enter steers at the lead's next tool boundary"));
         assert!(rt.find("receipts").is_some());
     }
 
