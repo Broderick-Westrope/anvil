@@ -458,7 +458,7 @@ type Options struct {
 
 	NotesRoots []string `json:"notes_roots,omitempty" jsonschema:"description=Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review,example=~/notes"`
 
-	OwnGitHubOwners []string `json:"own_github_owners,omitempty" jsonschema:"description=GitHub users and organisations whose repositories are yours. A confirm permission rule doesn't hold a gh pr\\, issue\\, release\\, label or api command that acts only on their repositories\\, so yolo can run it; commands on other repositories\\, or whose repository can't be told\\, still ask,example=octocat"`
+	OwnGitHubOwners []string `json:"own_github_owners,omitempty" jsonschema:"description=GitHub users and organisations whose repositories are yours. A confirm permission rule doesn't hold a plain gh pr or gh issue write naming one of their repositories with --repo\\, or a gh api call to one of their issues or pull requests\\, so yolo can run it; anything else still confirms,example=octocat"`
 }
 
 // LinksOptions tells the GUI where compact references point when the

@@ -1,7 +1,6 @@
 package ghtarget_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/permission/ghtarget"
@@ -15,90 +14,83 @@ var (
 
 func TestRepos(t *testing.T) {
 	t.Parallel()
-	forkRemotes := []ghtarget.Remote{
-		{Name: "origin", URL: "git@github.com-personal:octocat/tally.git", Resolved: "base"},
-		{Name: "upstream", URL: "git@github.com-personal:ferryco/ferry.git"},
-	}
 	tests := map[string]struct {
-		cmd     string
-		remotes []ghtarget.Remote
-		err     error
-		want    []ghtarget.Repo
-		wantOK  bool
+		cmd    string
+		want   []ghtarget.Repo
+		wantOK bool
 	}{
-		"--repo":                          {cmd: "gh pr edit 309 --repo octocat/tally --title x", want: []ghtarget.Repo{tally}, wantOK: true},
-		"--repo=":                         {cmd: "gh pr ready 309 --repo=octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
-		"-R":                              {cmd: "gh issue comment 4 -R ferryco/ferry --body hi", want: []ghtarget.Repo{ferry}, wantOK: true},
-		"-R joined":                       {cmd: "gh issue close 4 -Rferryco/ferry", want: []ghtarget.Repo{ferry}, wantOK: true},
-		"host in --repo":                  {cmd: "gh pr edit 1 --repo github.com/octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
-		"other host in --repo":            {cmd: "gh pr edit 1 --repo ghe.example.com/octocat/tally"},
-		"--repo missing its value":        {cmd: "gh pr edit 1 --repo"},
-		"quoted --repo":                   {cmd: `gh pr edit 1 --repo "octocat/tally"`, want: []ghtarget.Repo{tally}, wantOK: true},
-		"--repo from a variable":          {cmd: "gh pr edit 1 --repo $REPO"},
-		"PR URL adds to the current repo": {cmd: "gh pr comment https://github.com/ferryco/ferry/pull/9 --body hi", remotes: forkRemotes, want: []ghtarget.Repo{ferry, tally}, wantOK: true},
-		"URL in a body adds to the current repo": {
-			cmd:     "gh pr comment 5 --body https://github.com/octocat/tally/pull/1",
-			remotes: []ghtarget.Remote{{Name: "origin", URL: "git@github.com:ferryco/ferry.git"}},
-			want:    []ghtarget.Repo{tally, ferry}, wantOK: true,
-		},
-		"URL to another host":          {cmd: "gh pr comment https://example.com/ferryco/ferry/pull/9 --body hi"},
-		"URL and --repo":               {cmd: "gh pr comment https://github.com/ferryco/ferry/pull/9 -R octocat/tally", want: []ghtarget.Repo{tally, ferry}, wantOK: true},
-		"GH_REPO prefix":               {cmd: "GH_REPO=ferryco/ferry gh pr edit 1", want: []ghtarget.Repo{ferry}, wantOK: true},
-		"GH_HOST elsewhere":            {cmd: "GH_HOST=ghe.example.com gh pr edit 1 --repo octocat/tally"},
-		"--hostname elsewhere":         {cmd: "gh api --hostname ghe.example.com repos/octocat/tally/issues -f title=x"},
-		"--hostname github.com":        {cmd: "gh api --hostname github.com repos/octocat/tally/issues -f title=x", want: []ghtarget.Repo{tally}, wantOK: true},
-		"api repos path":               {cmd: "gh api -X PATCH repos/octocat/tally/pulls/3 -f title=x", want: []ghtarget.Repo{tally}, wantOK: true},
-		"api leading slash":            {cmd: "gh api /repos/octocat/tally/issues --method POST", want: []ghtarget.Repo{tally}, wantOK: true},
-		"api full URL":                 {cmd: "gh api https://api.github.com/repos/ferryco/ferry/issues -f title=x", want: []ghtarget.Repo{ferry}, wantOK: true},
-		"api flag value before path":   {cmd: "gh api -H 'Accept: x' -X POST repos/octocat/tally/labels", want: []ghtarget.Repo{tally}, wantOK: true},
-		"api placeholders use remotes": {cmd: "gh api repos/{owner}/{repo}/pulls/3 -X PATCH", remotes: forkRemotes, want: []ghtarget.Repo{tally}, wantOK: true},
-		"api half placeholder":         {cmd: "gh api repos/{owner}/ferry/pulls/3 -X PATCH", remotes: forkRemotes},
-		"api graphql":                  {cmd: "gh api graphql -f query='mutation{x}'", remotes: forkRemotes},
-		"api user":                     {cmd: "gh api -X PATCH user -f bio=x", remotes: forkRemotes},
-		"set-default remote":           {cmd: "gh pr edit 309 --title x", remotes: forkRemotes, want: []ghtarget.Repo{tally}, wantOK: true},
-		"old gh-resolved name": {
-			cmd:     "gh pr edit 309",
-			remotes: []ghtarget.Remote{{Name: "origin", URL: "https://github.com/octocat/tally.git", Resolved: "ferryco/ferry"}},
-			want:    []ghtarget.Repo{ferry}, wantOK: true,
-		},
-		"only GitHub remote": {
-			cmd:     "gh pr edit 309",
-			remotes: []ghtarget.Remote{{Name: "origin", URL: "ssh://git@github.com/octocat/tally.git"}, {Name: "mirror", URL: "git@gitlab.com:octocat/tally.git"}},
-			want:    []ghtarget.Repo{tally}, wantOK: true,
-		},
-		"several remotes, none chosen": {
-			cmd:     "gh pr edit 309",
-			remotes: []ghtarget.Remote{{Name: "origin", URL: "https://github.com/octocat/tally"}, {Name: "upstream", URL: "https://github.com/ferryco/ferry"}},
-		},
-		"no GitHub remote":      {cmd: "gh pr edit 309", remotes: []ghtarget.Remote{{Name: "origin", URL: "git@gitlab.com:octocat/tally.git"}}},
-		"remotes unreadable":    {cmd: "gh pr edit 309", err: errors.New("not a git repository")},
-		"not gh":                {cmd: "git push origin main"},
-		"gh repo edit":          {cmd: "gh repo edit ferryco/ferry --visibility public", remotes: forkRemotes},
-		"gh gist":               {cmd: "gh gist create notes.md", remotes: forkRemotes},
-		"bare gh":               {cmd: "gh"},
-		"two commands":          {cmd: "gh pr edit 1 --repo octocat/tally; gh pr edit 2 --repo octocat/tally"},
-		"unparseable":           {cmd: "gh pr edit 'unterminated"},
-		"release with --repo":   {cmd: "gh release create v1 -R octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
-		"label in current repo": {cmd: "gh label create bug", remotes: forkRemotes, want: []ghtarget.Repo{tally}, wantOK: true},
-		"issue URL with .git":   {cmd: "gh issue view https://github.com/octocat/tally.git", remotes: forkRemotes, want: []ghtarget.Repo{tally, tally}, wantOK: true},
-		"URL without a repo":    {cmd: "gh pr comment https://github.com/octocat --body hi"},
-		"empty owner in --repo": {cmd: "gh pr edit 1 --repo /tally"},
-		"--hostname at the end": {cmd: "gh api repos/octocat/tally/issues --hostname"},
-		"-R at the end":         {cmd: "gh pr edit 1 -R"},
+		"--repo":                    {cmd: "gh pr edit 309 --repo octocat/tally --title x", want: []ghtarget.Repo{tally}, wantOK: true},
+		"--repo=":                   {cmd: "gh pr ready 309 --repo=octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
+		"-R":                        {cmd: "gh issue comment 4 -R ferryco/ferry --body hi", want: []ghtarget.Repo{ferry}, wantOK: true},
+		"-R joined":                 {cmd: "gh issue close 4 -Rferryco/ferry", want: []ghtarget.Repo{ferry}, wantOK: true},
+		"-R=":                       {cmd: "gh issue close 4 -R=ferryco/ferry", want: []ghtarget.Repo{ferry}, wantOK: true},
+		"host in --repo":            {cmd: "gh pr edit 1 --repo github.com/octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
+		"two --repo":                {cmd: "gh pr edit 1 -R octocat/tally -R ferryco/ferry", want: []ghtarget.Repo{tally, ferry}, wantOK: true},
+		"other host in --repo":      {cmd: "gh pr edit 1 --repo ghe.example.com/octocat/tally"},
+		"--repo missing its value":  {cmd: "gh pr edit 1 --repo"},
+		"bad --repo value":          {cmd: "gh pr edit 1 --repo tally"},
+		"quoted --repo":             {cmd: `gh pr edit 1 --repo "octocat/tally"`, want: []ghtarget.Repo{tally}, wantOK: true},
+		"--repo from a variable":    {cmd: "gh pr edit 1 --repo $REPO"},
+		"no --repo":                 {cmd: "gh pr edit 1 --title x"},
+		"URL adds its repo":         {cmd: "gh pr comment https://github.com/ferryco/ferry/pull/9 -R octocat/tally", want: []ghtarget.Repo{ferry, tally}, wantOK: true},
+		"URL alone":                 {cmd: "gh pr comment https://github.com/ferryco/ferry/pull/9 --body hi"},
+		"URL to another host":       {cmd: "gh pr comment https://example.com/x/y -R octocat/tally"},
+		"URL without a repo":        {cmd: "gh pr comment https://github.com/octocat -R octocat/tally"},
+		"http URL with .git":        {cmd: "gh pr comment http://github.com/octocat/tally.git -R octocat/tally", want: []ghtarget.Repo{tally, tally}, wantOK: true},
+		"plain positional":          {cmd: "gh pr comment 5 -R octocat/tally --body hello", want: []ghtarget.Repo{tally}, wantOK: true},
+		"short-flag cluster with R": {cmd: "gh pr comment 1 -eR ferryco/ferry --repo octocat/tally"},
+		"--repo as a flag's value":  {cmd: "gh pr comment 1 --body --repo=octocat/tally"},
+		"-R after a bool flag":      {cmd: "gh pr ready 1 --undo -R octocat/tally"},
+		"-R after a flag=value":     {cmd: "gh pr edit 1 --title=x -R octocat/tally", want: []ghtarget.Repo{tally}, wantOK: true},
+		"env prefix":                {cmd: "GH_REPO=ferryco/ferry gh pr edit 1 -R octocat/tally"},
+		"chain":                     {cmd: "cd ../ferry && gh pr edit 1 -R octocat/tally"},
+		"pipe":                      {cmd: "echo x | gh pr edit 1 -R octocat/tally"},
+		"redirect":                  {cmd: "gh pr edit 1 -R octocat/tally > out"},
+		"background":                {cmd: "gh pr edit 1 -R octocat/tally &"},
+		"negated":                   {cmd: "! gh pr edit 1 -R octocat/tally"},
+		"subshell":                  {cmd: "(gh pr edit 1 -R octocat/tally)"},
+		"unparseable":               {cmd: "gh pr edit 'unterminated"},
+		"not gh":                    {cmd: "git push origin main"},
+		"bare gh":                   {cmd: "gh pr"},
+		"verb not listed":           {cmd: "gh issue transfer 1 ferryco/ferry -R octocat/tally"},
+		"command not listed":        {cmd: "gh repo delete octocat/tally"},
+		"api":                       {cmd: "gh api -X PATCH repos/octocat/tally/pulls/3 -f title=x", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api leading slash":         {cmd: "gh api /repos/octocat/tally/issues/3/comments --method POST", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api full URL":              {cmd: "gh api https://api.github.com/repos/ferryco/ferry/issues -f title=x", want: []ghtarget.Repo{ferry}, wantOK: true},
+		"api value flags":           {cmd: "gh api -H 'Accept: x' -X=POST --jq .id repos/octocat/tally/pulls/1/reviews", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api --hostname github.com": {cmd: "gh api --hostname github.com repos/octocat/tally/issues", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api --hostname elsewhere":  {cmd: "gh api --hostname ghe.example.com repos/octocat/tally/issues"},
+		"api value flag at the end": {cmd: "gh api repos/octocat/tally/issues -f"},
+		"api flag cluster":          {cmd: "gh api -iH repos/octocat/tally/issues repos/ferryco/ferry/issues"},
+		"api two endpoints":         {cmd: "gh api repos/octocat/tally/issues repos/ferryco/ferry/issues"},
+		"api no endpoint":           {cmd: "gh api -X POST"},
+		"api bool flag":             {cmd: "gh api --paginate repos/octocat/tally/issues", want: []ghtarget.Repo{tally}, wantOK: true},
+		"api repo itself":           {cmd: "gh api -X DELETE repos/octocat/tally"},
+		"api settings":              {cmd: "gh api -X PATCH repos/octocat/tally/collaborators/x"},
+		"api dot-dot":               {cmd: "gh api repos/octocat/tally/../../ferryco/ferry/issues"},
+		"api encoded":               {cmd: "gh api repos/octocat/tally/issues%2F..%2F"},
+		"api placeholders":          {cmd: "gh api repos/{owner}/{repo}/issues"},
+		"api double slash":          {cmd: "gh api repos//tally/issues"},
+		"api graphql":               {cmd: "gh api graphql -f query='mutation{x}'"},
+		"api empty owner":           {cmd: "gh api repos/ /tally/issues"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			called := false
-			got, ok := ghtarget.Repos(tc.cmd, func() ([]ghtarget.Remote, error) {
-				called = true
-				return tc.remotes, tc.err
-			})
+			got, ok := ghtarget.Repos(tc.cmd)
 			require.Equal(t, tc.wantOK, ok)
-			require.Equal(t, tc.want, got)
-			if tc.remotes == nil && tc.err == nil {
-				require.False(t, called, "a command that names its repository never reads the remotes")
+			if tc.wantOK {
+				require.Equal(t, tc.want, got)
 			}
 		})
 	}
+}
+
+func TestReposRefusesAnotherGHHost(t *testing.T) {
+	t.Setenv("GH_HOST", "ghe.example.com")
+	_, ok := ghtarget.Repos("gh pr edit 1 -R octocat/tally")
+	require.False(t, ok)
+	t.Setenv("GH_HOST", "github.com")
+	_, ok = ghtarget.Repos("gh pr edit 1 -R octocat/tally")
+	require.True(t, ok)
 }

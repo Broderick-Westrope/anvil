@@ -170,17 +170,22 @@ that act only on them:
 ```
 
 Such a command is then judged by your other rules, so standard yolo runs
-it. `deny` rules still hold. This covers `gh pr`, `gh issue`, `gh release`,
-`gh label` and `gh api` under `repos/`. Anvil reads the repository from
-`--repo` (or `-R`, or `GH_REPO`), from a `github.com` URL argument and,
-when the command names none, from the directory's remotes: the one
-`gh repo set-default` chose, or the only GitHub remote. A URL argument
-always counts as a target too, since a URL in `--body` can't be told from
-one that picks the pull request. A command whose repository can't be told
-still confirms: one with no GitHub remote, several remotes and no default,
-a `cd` or `GH_REPO` earlier in the chain, another host, or a `gh api`
-endpoint outside `repos/`, such as `graphql`. Remote hosts count as GitHub
-when they are `github.com` or an SSH alias named `github.com-*`.
+it, and `deny` rules still hold. It must be one plain command (no chain,
+pipe, redirection, environment prefix or variable) that is one of:
+
+- `gh pr edit`, `ready`, `comment`, `review`, `close` or `reopen`, or
+  `gh issue create`, `edit`, `comment`, `close` or `reopen`, naming its
+  repository with `--repo` or `-R`. Without it gh picks a repository from
+  the directory's git remotes, which the command doesn't show, so it still
+  confirms. A `github.com` URL argument must be one of your repositories
+  too, since a URL that picks the pull request looks like one in `--body`.
+- `gh api` to an issue or pull request under `repos/OWNER/REPO/issues` or
+  `repos/OWNER/REPO/pulls`, not the repository's settings or the
+  repository itself.
+
+Anything Anvil can't read for certain, such as `--repo` straight after
+another flag (`--body --repo=x` sets the body), a short-flag cluster with
+`R` in it, or `GH_HOST` set to another host, still confirms.
 
 ## Yolo Mode
 

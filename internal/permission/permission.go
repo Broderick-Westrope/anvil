@@ -16,7 +16,6 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
-	"github.com/Broderick-Westrope/anvil/internal/permission/ghtarget"
 	"github.com/Broderick-Westrope/anvil/internal/permission/match"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/google/uuid"
@@ -260,10 +259,7 @@ type permissionService struct {
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
-	sessionRoot func(ctx context.Context, sessionID string) string
-	// remotes reads a directory's git remotes, to tell which repository a
-	// gh command naming none acts on.
-	remotes         func(dir string) ([]ghtarget.Remote, error)
+	sessionRoot     func(ctx context.Context, sessionID string) string
 	slotsMu         sync.Mutex
 	slots           map[string]*promptSlot
 	active          []*PermissionRequest
@@ -628,7 +624,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		inputs = []string{opts.Input}
 	}
 	result := evaluateAll(opts.ToolName, inputs, configRules, sessionRules,
-		ownRepoInputs(inputs, ownGitHubOwners(s.configStore), opts.Path, s.remotes))
+		ownRepoInputs(opts, inputs, ownGitHubOwners(s.configStore)))
 
 	slog.Debug("Permission evaluation result",
 		"tool", opts.ToolName,
@@ -879,7 +875,6 @@ func NewPermissionService(workingDir string, yoloLevel config.YoloLevel, configR
 		pendingRequests:     csync.NewMap[string, chan permissionResponse](),
 		slots:               make(map[string]*promptSlot),
 		configStore:         configStore,
-		remotes:             gitRemotes,
 	}
 	svc.allowCache.Store(csync.NewMap[string, struct{}]())
 	svc.yoloLevel.Store(int32(yoloLevel))
