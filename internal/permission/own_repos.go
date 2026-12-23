@@ -43,11 +43,12 @@ func ownRepo(opts CreatePermissionRequest, owners []string, defaultHost func() s
 // env can arrange, could do anything once confirm rules are dropped.
 func trustedGH(dir string) bool {
 	path, err := exec.LookPath("gh")
-	if err != nil || !filepath.IsAbs(path) {
+	if err != nil {
+		// Including a gh found through a relative PATH entry (exec.ErrDot).
 		return false
 	}
 	rel, err := filepath.Rel(dir, path)
-	return err != nil || strings.HasPrefix(rel, "..")
+	return err == nil && strings.HasPrefix(rel, "..")
 }
 
 func ownGitHubOwners(store *config.ConfigStore) []string {

@@ -223,6 +223,10 @@ func TestTrustedGH(t *testing.T) {
 	}
 	t.Setenv("PATH", outside)
 	require.True(t, trustedGH(project))
+	require.False(t, trustedGH(""), "a request with no directory")
+	t.Setenv("PATH", "tools")
+	t.Chdir(project)
+	require.False(t, trustedGH(outside), "a gh through a relative PATH entry")
 	t.Setenv("PATH", filepath.Join(project, "tools")+string(os.PathListSeparator)+outside)
 	require.False(t, trustedGH(project), "a gh inside the project runs first")
 	t.Setenv("PATH", t.TempDir())
