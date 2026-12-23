@@ -481,6 +481,13 @@ func TestAskedRunRules(t *testing.T) {
 			closedSteered.Unsteered = false
 			r.delivered([]jobevents.ChildResult{closedSteered, report("lead-a")}, false)
 		}, from: "lead-a"},
+		"a wake by a question, however it's marked": {run: func(r *askedRun) {
+			r.beginWake()
+			q := question
+			q.Wake = jobevents.WakeFree
+			q.Unsteered = true
+			r.delivered([]jobevents.ChildResult{q}, false)
+		}},
 		"nothing begun": {run: func(r *askedRun) { r.delivered([]jobevents.ChildResult{report("lead-a")}, false) }},
 	}
 	for name, tc := range tests {
