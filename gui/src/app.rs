@@ -1912,6 +1912,31 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_leads_sheet_reads_its_brief_from_its_chiefs_host() {
+        let briefs = |rt: &rune::Runtime<State>| -> Vec<(String, serde_json::Value)> {
+            let reads = rt.state.actions.reads();
+            reads.iter().filter(|c| c.method == "message.list_user").map(|c| (c.socket.clone(), c.params.clone())).collect()
+        };
+        let mut rt = runtime(None);
+        rt.state.briefs.clear();
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-muninn".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        let socket = rt.state.model.chief_socket("chief-topics").unwrap();
+        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-muninn"}))]);
+
+        rt.update(|s: &mut State, _: &mut Tx| {
+            s.brief_arrived("lead-muninn".into(), Some("Fix muninn's sync".into()));
+        });
+        rt.frame(1.0 / 60.0);
+        let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
+        assert_eq!(asked.as_deref(), Some("Brief: Fix muninn's sync"));
+
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
+        rt.frame(crate::focus::DWELL + 0.05);
+        assert_eq!(briefs(&rt).len(), 1, "a permission's card draws no asked, so reads no brief");
+    }
+
+    #[test]
     fn a_card_whose_lead_has_an_asked_of_an_unknown_kind_reads_its_brief() {
         let mut rt = runtime(None);
         rt.state.briefs.clear();

@@ -46,15 +46,6 @@ impl State {
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }
 
-    /// The lead a card is about: a lead's own, or the asking lead's for a question.
-    pub fn card_lead(&self, target: &Target) -> Option<&Lead> {
-        match target {
-            Target::Lead(id) => self.model.lead(id),
-            Target::Question(id) => self.model.lead(&self.model.question(*id)?.lead_id),
-            _ => None,
-        }
-    }
-
     /// What Brodie asked that started `lead`, or its brief when the host doesn't say
     /// ([`model::asked_or_brief`]).
     pub fn asked_or_brief_line(&self, lead: &Lead) -> String {
@@ -65,12 +56,17 @@ impl State {
         model::asked_or_brief(lead, brief)
     }
 
-    /// Reads the brief of the selected card's lead once the selection has held, when the host
-    /// doesn't say what Brodie asked in a form this GUI knows: once a run when it's found, and
-    /// again on a later selection when a read failed or found none.
+    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's
+    /// asker's; a permission's card draws no asked) from its chief's host once the selection has
+    /// held, when the host doesn't say what Brodie asked in a form this GUI knows: once a run
+    /// when it's found, and again on a later selection when a read failed or found none.
     pub fn read_brief(&mut self) {
-        let Some(target) = &self.selected else { return };
-        let Some(lead) = self.card_lead(target).filter(|lead| model::asked_line(lead).is_none()).map(|lead| lead.session_id.clone()) else {
+        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_))) = &self.selected else { return };
+        let Some((lead, chief)) = self
+            .lead_of(target)
+            .filter(|lead| model::asked_line(lead).is_none())
+            .map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone()))
+        else {
             return;
         };
         let read = match self.briefs.get(&lead) {
@@ -81,7 +77,7 @@ impl State {
         if !read || !self.dwelt() {
             return;
         }
-        let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
+        let Some(socket) = self.model.chief_socket(&chief) else { return };
         self.actions
             .read(Call { socket, method: "message.list_user".into(), params: json!({"session_id": lead}) }, Read::Brief(lead.clone()));
         self.briefs.insert(lead, Brief::Reading(self.chosen_at));
@@ -119,7 +115,7 @@ impl State {
         if self.transcript.is_some() || !self.dwelt() {
             return;
         }
-        let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
+        let Some(socket) = self.model.chief_socket(&chief) else { return };
         self.actions
             .read(Call { socket, method: "message.list".into(), params: json!({"session_id": lead}) }, Read::Messages(lead.clone()));
         self.transcript = Some(Transcript::new(&lead, &chief));
