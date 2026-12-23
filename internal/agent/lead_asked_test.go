@@ -918,3 +918,45 @@ func TestAPromptARestartCarriedAsksNothing(t *testing.T) {
 	require.Nil(t, asked, "the carry lost whether an agent wrote it or it answered an ask")
 	require.Empty(t, from)
 }
+
+func TestWhatWasTypedReachesALeadStartedInTheRun(t *testing.T) {
+	t.Parallel()
+	c, chief, store := newChiefBackgroundCoordinator(t)
+	c.cfg.Overrides().ChiefSessionID = chief.ID
+	probe, seen := askedProbe(nil)
+	chiefAgent := jobEventsAgent(fakeEnv{sessions: c.sessions}, c.messages, &dispatchModel{toolName: "probe"}, store, probe)
+	done := make(chan error, 1)
+	// The real agent runs in a context of its own: the coordinator's
+	// carries its admission's claim on the session.
+	orch := newMockAgent(reloadTestProvider, 1000, func(_ context.Context, call SessionAgentCall) (*fantasy.AgentResult, error) {
+		call.NonInteractive = true
+		result, err := chiefAgent.Run(dispatchCtx(t), call)
+		done <- err
+		return result, err
+	})
+	orch.model.ModelCfg.Model = reloadTestModel
+	c.setOrchestratorForTest(orch)
+	typed := "About @tally-lint (report):\n\n> Fixed the lint.\n\nShip the CSV export"
+	skill := skills.FormatContentXML("tally-release", "Cut a release of tally.")
+	notes := []message.Attachment{{FileName: "notes.md", MimeType: "text/markdown", Content: []byte("Columns: date, total")}}
+
+	_, err := c.SubmitInput(t.Context(), chief.ID, skill+"\n\n"+typed, QueuedInput{Text: typed, Attachments: notes, Skills: []string{"tally-release"}})
+	require.NoError(t, err)
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the prompt never ran")
+	}
+	got := seen()
+	require.Len(t, got, 1)
+	require.Empty(t, got[0].from)
+	require.NotNil(t, got[0].asked)
+	require.Equal(t, session.LeadAskedPrompt, got[0].asked.Kind)
+	require.Equal(t, "Ship the CSV export\nAttached: notes.md", got[0].asked.Text)
+	msgs, err := c.messages.List(t.Context(), chief.ID)
+	require.NoError(t, err)
+	require.Equal(t, message.User, msgs[0].Role)
+	require.Equal(t, msgs[0].ID, got[0].asked.ChiefMessageID)
+}
