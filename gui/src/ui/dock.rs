@@ -1,9 +1,10 @@
 //! The decision dock at the foot of the focus sheet (the mock's `#fbar`), the proposal card it
 //! edits, and the toast above it.
 
-use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::fit::{flowing, prose};
+use super::sheet::{self, rendered};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
@@ -255,26 +256,32 @@ fn permission_bar(s: &State, p: &Palette) -> El {
 }
 
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false
-/// once the answer is sent: the card only shows what was proposed.
+/// once the answer is sent: the card only shows what was proposed. The proposal and the chief's
+/// reason for being unsure render as Markdown, the proposal at the sheet's body size
+/// ([`super::sheet::body`]) whatever its length, so a long one reads as the question above it does.
 pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
-    let mut head = row().w_full().flex_wrap().gap(12.0).items_start().pb(12.0);
-    if q.proposal.is_empty() {
-        head = head.child(text("The chief has no proposal").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
-    } else {
-        head = head.child(text("The chief proposes").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
-        if let Some(chief) = q.chief.as_ref().filter(|chief| !chief.reason.is_empty()) {
-            let line = format!("Unsure: {}", chief.reason);
-            let lead_in = Span::new(0, "Unsure:".len()).bold().color(p.ink2);
-            head = head.child(flowing(
-                rich(line, vec![lead_in]).key("proposal-unsure").selectable(true).font(sans(13.0, 400.0).lh(18.2)).color(p.ink3),
-            ));
-        }
+    let proposed = !q.proposal.is_empty();
+    let heading = if proposed { "The chief proposes" } else { "The chief has no proposal" };
+    let mut card = col()
+        .key("proposal")
+        .w_full()
+        .mt(40.0)
+        .pt(24.0)
+        .px(28.0)
+        .pb(20.0)
+        .fill(p.wash)
+        .radius(12.0)
+        .child(text(heading).font(sans(13.0, 600.0).lh(18.0)).color(p.ink2).pb(12.0));
+    if let Some(reason) = q.chief.as_ref().map(|chief| chief.reason.trim()).filter(|reason| proposed && !reason.is_empty()) {
+        let source = format!("**Unsure:** {reason}");
+        let look = sheet::Look::muted(sans(13.0, 400.0).lh(19.5), p);
+        let body = memo("proposal-unsure-md", (source.clone(), s.linking().version), || rendered(s, &source, look, p));
+        card = card.child(col().key("proposal-unsure").w_full().pb(12.0).child(body));
     }
-    let card = col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).fill(p.wash).radius(12.0).child(head);
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
-        return card
-            .child(prose(text(q.proposal.clone()).key("proposal-text").selectable(true).font(serif(20.0, 400.0).lh(30.0)).color(p.ink)));
+        let body = memo("proposal-md", (q.proposal.clone(), s.linking().version), || sheet::body(s, &q.proposal, true, p));
+        return card.child(col().key("proposal-text").w_full().child(body));
     }
     let edit = &s.dock.answer;
     let (label, placeholder) = match mode {

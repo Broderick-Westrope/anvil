@@ -702,6 +702,11 @@ pub fn spec() -> AppSpec<State> {
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::long_question())));
                 s.select(Some(Target::Question(57)));
             }),
+            ("question-structured", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::structured_question())));
+                s.select(Some(Target::Question(58)));
+            }),
             ("question-edit", question_edit),
             ("ask", |s| asks(s, Some(Target::Question(61)))),
             ("ask-plain", |s| asks(s, Some(Target::Question(62)))),
@@ -1038,6 +1043,7 @@ mod tests {
             ("done-mermaid", Target::Lead("lead-lint".into())),
             ("kinds", Target::Lead("lead-ferry".into())),
             ("question-long", Target::Question(57)),
+            ("question-structured", Target::Question(58)),
             ("question-edit", Target::Question(41)),
             ("ask", Target::Question(61)),
             ("ask-plain", Target::Question(62)),
@@ -1218,6 +1224,134 @@ mod tests {
         rt.click("dock-send");
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[call("chief", "question.answer", json!({"id": 57, "text": "Ten minutes."}))]);
+    }
+
+    fn scene_runtime(name: &str) -> rune::Runtime<State> {
+        let mut rt = runtime(None);
+        let (_, scene) = spec().scenes.iter().find(|(scene, _)| *scene == name).copied().expect("the scene");
+        rt.update(move |s: &mut State, _: &mut Tx| scene(s));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        rt
+    }
+
+    #[test]
+    fn a_proposal_renders_its_paragraphs_and_list_as_markdown() {
+        let rt = scene_runtime("question-structured");
+        let proposal = texts_of(&rt, "proposal-text");
+        assert!(proposal.iter().any(|t| t.starts_with("Page the secondary at night") && t.contains("severity: critical")), "{proposal:?}");
+        assert!(proposal.iter().any(|t| t == "Before changing the policy:"), "its own paragraph: {proposal:?}");
+        assert!(proposal.iter().any(|t| t.contains("update the on-call doc in the same PR") && !t.contains("tag the 4")), "{proposal:?}");
+        assert!(!proposal.iter().any(|t| t.contains('`') || t.contains("\n\n") || t.contains("- tag")), "no source shows: {proposal:?}");
+    }
+
+    #[test]
+    fn a_proposals_first_line_stays_a_line_of_its_own() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "lead_question.changed".into(),
+                key: "question:41".into(),
+                data: json!({"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed",
+                    "handle": "pipeline-retry", "body": "Cap retries at 5?", "proposal": "Cap at 5 attempts\nThe gate already retries 3 times",
+                    "created_at": crate::fixture::NOW, "updated_at": i64::MAX}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Question(41)));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let proposal = rect_of(&rt, "proposal-text");
+        let lines: Vec<String> =
+            texts_of(&rt, "proposal-text").iter().flat_map(|t| t.lines().map(str::to_string).collect::<Vec<_>>()).collect();
+        assert_eq!(lines, ["Cap at 5 attempts", "The gate already retries 3 times"]);
+        assert!((proposal[3] - 2.0 * 28.0).abs() < 1.0, "two 28pt lines: {proposal:?}");
+    }
+
+    #[test]
+    fn the_chiefs_reason_is_its_own_markdown_block_under_the_proposal_heading() {
+        let rt = scene_runtime("question-structured");
+        let heading = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("The chief proposes")).expect("the heading").rect;
+        let reason = rect_of(&rt, "proposal-unsure");
+        let text = texts_of(&rt, "proposal-unsure").join(" ");
+        assert!(text.starts_with("Unsure:") && text.contains("only Brodie knows"), "{text}");
+        assert!(!text.contains("**"), "the reason renders: {text}");
+        assert!(reason[1] >= heading[1] + heading[3], "under the heading: {reason:?} {heading:?}");
+        assert!((reason[0] - heading[0]).abs() < 1.0, "a block of its own, not beside the heading: {reason:?} {heading:?}");
+        let proposal = rect_of(&rt, "proposal-text");
+        assert!(proposal[1] >= reason[1] + reason[3], "the proposal follows it: {proposal:?} {reason:?}");
+    }
+
+    #[test]
+    fn a_proposal_reads_at_the_sheets_body_size() {
+        let rt = scene_runtime("question-structured");
+        let line = |key: &str, text: &str| {
+            let area = rect_of(&rt, key);
+            rt.elements()
+                .into_iter()
+                .find(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.text.as_deref().is_some_and(|t| t.starts_with(text)))
+                .unwrap_or_else(|| panic!("no {text:?} in {key}"))
+        };
+        let body = line("focus-message", "The escalation policy");
+        let proposal = line("proposal-text", "Before changing the policy");
+        let (body_type, proposal_type) = (body.text_style.expect("the body's type"), proposal.text_style.expect("the proposal's type"));
+        assert_eq!(
+            (proposal_type.family.as_deref(), proposal_type.size, proposal_type.line_height),
+            (body_type.family.as_deref(), body_type.size, body_type.line_height),
+            "the body's font, size and leading"
+        );
+        assert!((proposal.rect[3] - body_type.line_height).abs() < 1.0, "one line: {:?}", proposal.rect);
+        assert!(body.rect[3] > body_type.line_height * 4.0 - 1.0, "the body wraps: {:?}", body.rect);
+    }
+
+    #[test]
+    fn what_the_lead_says_about_a_permission_renders_as_markdown() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "permission.requested".into(),
+                key: "permission:perm-2".into(),
+                data: json!({"id": "perm-2", "session_id": "lead-flaky", "tool_call_id": "call-10", "tool_name": "bash",
+                    "description": "Rerun **only** the `checkout` spec against staging", "input": "npm run e2e -- checkout", "created_at": crate::fixture::NOW}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Permission("perm-2".into())));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let says = texts_of(&rt, "permission-says").join(" ");
+        assert!(says.starts_with("Rerun only the") && says.contains("checkout"), "{says}");
+        assert!(!says.contains('`') && !says.contains("**"), "no source shows: {says}");
+    }
+
+    #[test]
+    fn a_fenced_block_in_the_leads_note_reads_as_plain_lines_not_code() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "permission.requested".into(),
+                key: "permission:perm-2".into(),
+                data: json!({"id": "perm-2", "session_id": "lead-flaky", "tool_call_id": "call-10", "tool_name": "bash",
+                    "description": "Rerun the spec:\n\n```bash\nnpm run e2e -- payments\n```", "input": "npm run e2e -- checkout",
+                    "created_at": crate::fixture::NOW}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Permission("perm-2".into())));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let area = rect_of(&rt, "permission-says");
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.text.as_deref() == Some("npm run e2e -- payments"))
+            .expect("the fenced line as text");
+        let style = line.text_style.expect("its type");
+        assert!((style.size - 15.5).abs() < 0.01, "the note's serif, not code's mono: {style:?}");
+        assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("copy-code"))), "no code block");
     }
 
     #[test]

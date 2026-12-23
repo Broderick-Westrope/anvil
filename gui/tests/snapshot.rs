@@ -40,6 +40,7 @@ fn every_scene_renders_a_full_window() {
         "done-feedback",
         "failed-steer",
         "question-long",
+        "question-structured",
         "question-edit",
         "permission-followup",
         "answer-held",

@@ -185,9 +185,15 @@ fn ask_view(s: &State, q: &Question, p: &Palette) -> El {
     out
 }
 
+/// A sheet's body Markdown in serif at 17 on 28: a question's detail, the chief's proposal and
+/// answer, a lead's report. `typed` keeps its single line breaks, as plain text did.
+pub(super) fn body(s: &State, source: &str, typed: bool, p: &Palette) -> El {
+    rendered(s, source, Look::page(serif(17.0, 400.0).lh(28.0), typed, p), p)
+}
+
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(s: &State, source: &str, p: &Palette) -> El {
-    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || markdown(s, source, 17.0, 28.0, p));
+    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || body(s, source, false, p));
     col().key("focus-message").w_full().child(body)
 }
 
@@ -197,7 +203,7 @@ pub(super) fn markdown(s: &State, source: &str, size: f32, line: f32, p: &Palett
 }
 
 /// How `rendered` draws a body: its font, whether its line breaks are kept (typed text), its
-/// text, muted and link inks, the gap after a paragraph, how a link looks, whether a bare `#N`
+/// text, muted, strong (the text's when `None`) and link inks, the gap after a paragraph, how a link looks, whether a bare `#N`
 /// links, and whether the body is a selection of its own or left to a parent's group.
 #[derive(Clone, Copy)]
 pub(super) struct Look {
@@ -205,6 +211,7 @@ pub(super) struct Look {
     typed: bool,
     ink: rune::Color,
     muted: rune::Color,
+    strong: Option<rune::Color>,
     link: rune::Color,
     gap: f32,
     link_look: fn(&str, &Palette) -> (Span, LinkPaint),
@@ -214,7 +221,24 @@ pub(super) struct Look {
 
 impl Look {
     pub(super) fn page(body: rune::TextStyle, typed: bool, p: &Palette) -> Look {
-        Look { body, typed, ink: p.ink, muted: p.ink2, link: p.accent, gap: 12.0, link_look, bare_prs: false, own_selection: true }
+        Look {
+            body,
+            typed,
+            ink: p.ink,
+            muted: p.ink2,
+            strong: None,
+            link: p.accent,
+            gap: 12.0,
+            link_look,
+            bare_prs: false,
+            own_selection: true,
+        }
+    }
+
+    /// Typed [`Look::page`] in the quiet ink of a note beside the main text, its strong words
+    /// (a lead-in such as `**Unsure:**`) a step brighter, paragraphs closer.
+    pub(super) fn muted(body: rune::TextStyle, p: &Palette) -> Look {
+        Look { ink: p.ink3, muted: p.ink3, strong: Some(p.ink2), gap: 8.0, ..Look::page(body, true, p) }
     }
 
     /// A Today item's: the item's own ink for text and links, paragraphs flush, bare `#N`
@@ -225,6 +249,7 @@ impl Look {
             typed: false,
             ink,
             muted: p.ink3,
+            strong: None,
             link: ink,
             gap: 0.0,
             link_look: today_link_look,
@@ -251,6 +276,10 @@ pub(super) fn rendered(s: &State, source: &str, look: Look, p: &Palette) -> El {
         .diagram(p.page, p.line, p.ink3)
         .diagram_surface(p.wash, p.wash, p.hover)
         .diagram_font(sans(11.5, 500.0).lh(15.0));
+    let style = match look.strong {
+        Some(strong) => style.strong_color(strong),
+        None => style,
+    };
     let copy_look = CopyLook { rest: p.ink3, lit: p.ink, fill: p.wash };
     let (palette, bare_prs) = (*p, look.bare_prs);
     let linking = s.linking();
@@ -407,28 +436,119 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
             .radius(12.0),
         );
     }
-    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", &perm.tool_name, true, p));
+    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", mono_fact(&perm.tool_name, p), p));
     if !perm.path.is_empty() {
-        facts = facts.child(fact("Working directory", &perm.path, true, p));
+        facts = facts.child(fact("Working directory", mono_fact(&perm.path, p), p));
     }
-    facts = facts.child(fact("Scope", "this command, once", false, p));
+    facts = facts.child(fact("Scope", prose(text("this command, once").selectable(true).font(FACT).color(p.ink2)), p));
     if command && lead.is_some() && !perm.description.is_empty() {
-        facts = facts.child(fact("The lead says", &perm.description, false, p));
+        let says = memo("permission-says-md", (perm.description.clone(), s.linking().version), || {
+            rendered(s, &without_blocks(&perm.description), Look { ink: p.ink2, ..Look::page(FACT, true, p) }, p)
+        });
+        facts = facts.child(fact("The lead says", col().key("permission-says").w_full().child(says), p));
     }
     out.child(facts)
 }
 
-/// One row of the mock's `.kv` grid: a 112pt label, then the value in mono or serif.
-fn fact(name: &str, value: &str, code: bool, p: &Palette) -> El {
-    let value = if code {
-        text(value.to_string()).font(mono(12.5).lh(22.0)).color(p.ink)
-    } else {
-        text(value.to_string()).font(serif(15.5, 400.0).lh(24.0)).color(p.ink2)
-    };
+/// A fact's words: serif, as the mock's `.kv` values that aren't code.
+const FACT: rune::TextStyle = serif(15.5, 400.0).lh(24.0);
+
+fn mono_fact(value: &str, p: &Palette) -> El {
+    prose(text(value.to_string()).selectable(true).font(mono(12.5).lh(22.0)).color(p.ink))
+}
+
+/// One row of the mock's `.kv` grid: a 112pt label, then the value.
+fn fact(name: &str, value: El, p: &Palette) -> El {
     row()
         .w_full()
         .gap(16.0)
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
-        .child(prose(value.selectable(true)).grow(1.0))
+        .child(value.grow(1.0).min_w(0.0))
+}
+
+/// `source` with its code blocks and headings turned into plain lines, for the lead's note beside
+/// a permission, which mustn't pass for the sheet's own "exact command" block or its headings:
+/// a code block's lines show as text, escaped and unindented, and a heading as a paragraph of its
+/// words. Paragraphs, lists, inline code and links are left as written.
+fn without_blocks(source: &str) -> String {
+    use rune_markdown::{Event, Options, Parser, Tag, TagEnd};
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut code: Option<(std::ops::Range<usize>, String)> = None;
+    let mut heading: Option<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)> = None;
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) if code.is_none() && heading.is_none() => code = Some((range, String::new())),
+            Event::Text(text) if code.is_some() => {
+                if let Some((_, body)) = code.as_mut() {
+                    body.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some((block, body)) = code.take() {
+                    let prefix = continuation(source, block.start);
+                    let lines: Vec<String> = body.lines().map(|line| escaped(line.trim_start())).collect();
+                    edits.push((block, lines.join(&format!("\n{prefix}"))));
+                }
+            }
+            Event::Start(Tag::Heading { .. }) if code.is_none() && heading.is_none() => heading = Some((range, None)),
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((block, words)) = heading.take() {
+                    edits.push((block, words.map_or_else(String::new, |words| source[words].to_string())));
+                }
+            }
+            _ => {
+                if let Some((_, words)) = heading.as_mut() {
+                    *words = Some(words.as_ref().map_or(range.clone(), |words| words.start.min(range.start)..words.end.max(range.end)));
+                }
+            }
+        }
+    }
+    let mut out = source.to_string();
+    for (range, replacement) in edits.into_iter().rev() {
+        let end = if source[..range.end].ends_with('\n') { range.end - 1 } else { range.end };
+        out.replace_range(range.start..end, &replacement);
+    }
+    out
+}
+
+/// What starts a block's later lines inside its containers: the text before `at` on its line,
+/// with list markers and indentation as spaces and quote markers kept.
+fn continuation(source: &str, at: usize) -> String {
+    let line = source[..at].rfind('\n').map_or(0, |n| n + 1);
+    source[line..at].chars().map(|c| if c == '>' { '>' } else { ' ' }).collect()
+}
+
+/// `line` as literal Markdown text: inline markers escaped, and a character that would start a
+/// block (a heading, list, quote or rule) escaped at its start.
+fn escaped(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (at, c) in line.char_indices() {
+        let starts_block = at == 0 && "#+-=>".contains(c);
+        let ordered = at > 0 && ".)".contains(c) && line[..at].chars().all(|d| d.is_ascii_digit());
+        if starts_block || ordered || "\\`*_[]<>!&|".contains(c) || (c == '~' && !line[at..].starts_with("~/")) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_blocks;
+
+    #[test]
+    fn a_notes_code_blocks_and_headings_become_plain_lines() {
+        assert_eq!(
+            without_blocks("Run it:\n\n```bash\nnpm run *e2e*\n  # retry\n```\n\nThen stop."),
+            "Run it:\n\nnpm run \\*e2e\\*\n\\# retry\n\nThen stop."
+        );
+        assert_eq!(without_blocks("## The **plan**\n\nTwo steps"), "The **plan**\n\nTwo steps");
+        assert_eq!(without_blocks("Steps\n\n    rm -rf build\n\nDone"), "Steps\n\nrm -rf build\n\nDone");
+        assert_eq!(without_blocks("- first\n\n  ```\n  a\n  b\n  ```\n- second"), "- first\n\n  a\n  b\n- second");
+        let kept = "A `code` span, a [link](https://example.com) and\n- a list\n- of two";
+        assert_eq!(without_blocks(kept), kept);
+    }
 }
