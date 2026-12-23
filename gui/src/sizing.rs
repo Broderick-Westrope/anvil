@@ -26,19 +26,23 @@ fn step(levels: &[f32], at: f32, by: isize) -> f32 {
 }
 
 impl State {
-    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘⌥= fills the pane with
-    /// the column and ⌘⌥- gives it back its measure; true when `ev` was one.
+    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘] fills the pane with the
+    /// column and ⌘[ gives it back its measure; true when `ev` was one. ⌘⌥= and ⌘⌥- are left to
+    /// macOS's Accessibility Zoom.
     pub fn size_key(&mut self, ev: &KeyEvent) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl {
             return false;
         }
-        match (ev.mods.alt, c) {
-            (false, '=' | '+') => self.step_zoom(1),
-            (false, '-') if !ev.mods.shift => self.step_zoom(-1),
-            (false, '0') if !ev.mods.shift => self.reset_zoom(),
-            (true, '=' | '+') => self.set_column(Column::Full),
-            (true, '-') if !ev.mods.shift => self.set_column(Column::Normal),
+        if ev.mods.alt {
+            return false;
+        }
+        match c {
+            '=' | '+' => self.step_zoom(1),
+            '-' if !ev.mods.shift => self.step_zoom(-1),
+            '0' if !ev.mods.shift => self.reset_zoom(),
+            ']' if !ev.mods.shift => self.set_column(Column::Full),
+            '[' if !ev.mods.shift => self.set_column(Column::Normal),
             _ => return false,
         }
         true
@@ -183,36 +187,37 @@ mod tests {
     }
 
     #[test]
-    fn command_option_equals_fills_the_pane_and_command_option_minus_goes_back() {
+    fn command_right_bracket_fills_the_pane_and_command_left_bracket_goes_back() {
         let mut rt = runtime();
-        let alt = Mods { alt: true, ..Mods::default() };
+        let none = Mods::default();
         let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
         assert_eq!(rt.state.column, Column::Normal);
-        cmd(&mut rt, '=', alt);
+        cmd(&mut rt, ']', none);
         assert_eq!(rt.state.column, Column::Full);
         assert_eq!(notice(&rt).as_deref(), Some("Full-width column"));
-        assert_eq!(rt.state.zoom, 1.0, "⌘⌥= leaves the text size");
-        cmd(&mut rt, '=', alt);
+        assert_eq!(rt.state.zoom, 1.0, "⌘] leaves the text size");
+        cmd(&mut rt, ']', none);
         assert_eq!(rt.state.column, Column::Full, "and stays full");
-        cmd(&mut rt, '-', alt);
+        cmd(&mut rt, '[', none);
         assert_eq!(rt.state.column, Column::Normal);
         assert_eq!(notice(&rt).as_deref(), Some("Normal column"));
-        cmd(&mut rt, '-', alt);
+        cmd(&mut rt, '[', none);
         assert_eq!(rt.state.column, Column::Normal, "and stays normal");
+        let alt = Mods { alt: true, ..Mods::default() };
         cmd(&mut rt, '=', alt);
-        cmd(&mut rt, '0', alt);
-        assert_eq!((rt.state.column, rt.state.zoom), (Column::Full, 1.0), "⌘⌥0 does nothing");
+        assert_eq!((rt.state.column, rt.state.zoom), (Column::Normal, 1.0), "⌘⌥= is macOS's Accessibility Zoom, not ours");
+        cmd(&mut rt, ']', alt);
+        assert_eq!(rt.state.column, Column::Normal, "⌘⌥] does nothing");
     }
 
     #[test]
     fn at_one_and_a_half_times_a_full_column_fills_the_pane_and_a_normal_one_keeps_its_measure() {
-        let alt = Mods { alt: true, ..Mods::default() };
         let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
         let column = rect_of(&rt, "focus-lead");
         assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "normal: column is {} wide", column[2]);
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
-        cmd(&mut rt, '=', alt);
+        cmd(&mut rt, ']', Mods::default());
         let pane = rect_of(&rt, "focus");
         let column = rect_of(&rt, "focus-lead");
         let gutter = theme::SHEET_GUTTER / 1.5;
@@ -220,19 +225,18 @@ mod tests {
         assert!(column[2] > theme::SHEET_MEASURE + 500.0, "full: {column:?}");
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
-        cmd(&mut rt, '-', alt);
+        cmd(&mut rt, '[', Mods::default());
         assert!((rect_of(&rt, "focus-lead")[2] - theme::SHEET_MEASURE).abs() < 0.5, "back to normal");
     }
 
     #[test]
     fn a_full_column_widens_homes_conversation_and_composer() {
-        let alt = Mods { alt: true, ..Mods::default() };
         let mut rt = hooks(App::new(spec())).headless_runtime((1600.0, 900.0), Env::new(true, 2.0));
         rt.window_focus(true);
         rt.frame(0.0);
         let list = rect_of(&rt, "chief-list");
         let composer = rect_of(&rt, "composer-field");
-        cmd(&mut rt, '=', alt);
+        cmd(&mut rt, ']', Mods::default());
         rt.frame(2.0);
         let home = rect_of(&rt, "chief-home");
         let full = rect_of(&rt, "chief-list");
