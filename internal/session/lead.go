@@ -78,9 +78,6 @@ const (
 	LeadAskedPrompt LeadAskedKind = "prompt"
 	// LeadAskedAnswer is the user's answer to one of the chief's asks.
 	LeadAskedAnswer LeadAskedKind = "answer"
-	// leadAskedInherited is the kind an earlier build gave an inherited
-	// Asked, which reads as the prompt or answer it came from.
-	leadAskedInherited LeadAskedKind = "inherited"
 )
 
 // LeadAsked is what the user asked that led the chief to start a lead.
@@ -112,7 +109,7 @@ func encodeAsked(asked *LeadAsked) (sql.NullString, error) {
 }
 
 // decodeAsked reads a stored Asked, nil for none or for one that can't be
-// read, which only shows less.
+// read or is of a kind other than prompt or answer, which only shows less.
 func decodeAsked(stored sql.NullString) *LeadAsked {
 	if !stored.Valid {
 		return nil
@@ -121,11 +118,8 @@ func decodeAsked(stored sql.NullString) *LeadAsked {
 	if err := json.Unmarshal([]byte(stored.String), &asked); err != nil {
 		return nil
 	}
-	if asked.Kind == leadAskedInherited {
-		asked.Kind = LeadAskedPrompt
-		if asked.Question != "" {
-			asked.Kind = LeadAskedAnswer
-		}
+	if asked.Kind != LeadAskedPrompt && asked.Kind != LeadAskedAnswer {
+		return nil
 	}
 	return &asked
 }
