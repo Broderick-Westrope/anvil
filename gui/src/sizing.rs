@@ -87,10 +87,13 @@ impl State {
         self.actions.say(words, self.clock);
     }
 
-    /// Switches the column and toasts it.
+    /// Switches the column and toasts it, unless the Settings panel is open to show it.
     pub fn set_column(&mut self, column: Column) {
         self.column = column;
         self.save_sizes();
+        if self.settings_open {
+            return;
+        }
         let words = match column {
             Column::Normal => "Normal column",
             Column::Full => "Full-width column",

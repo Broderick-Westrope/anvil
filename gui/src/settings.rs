@@ -157,6 +157,7 @@ mod tests {
         cmd(&mut rt, ',');
         click(&mut rt, "settings-column-full");
         assert_eq!(rt.state.column, Column::Full);
+        assert!(rt.state.actions.notice().is_none(), "the panel shows it, so nothing toasts");
         click(&mut rt, "settings-column-normal");
         assert_eq!(rt.state.column, Column::Normal);
         assert!(rt.state.settings_open);
