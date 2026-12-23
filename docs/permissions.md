@@ -154,6 +154,34 @@ MCP tool names keep the server's name as configured or, under some
 providers, capitalised (`mcp_Slack_slack_send_message`), so put a wildcard
 where the server name goes, as in `mcp_*_send_message`.
 
+### Your Own Repositories
+
+Confirm rules on `gh` commands guard what other people see, but on your own
+repositories that's mostly you. List the GitHub users and organisations
+whose repositories are yours, and confirm rules stop holding `gh` commands
+that act only on them:
+
+```json
+{
+  "options": {
+    "own_github_owners": ["octocat"]
+  }
+}
+```
+
+Such a command is then judged by your other rules, so standard yolo runs
+it. `deny` rules still hold. This covers `gh pr`, `gh issue`, `gh release`,
+`gh label` and `gh api` under `repos/`. Anvil reads the repository from
+`--repo` (or `-R`, or `GH_REPO`), from a `github.com` URL argument and,
+when the command names none, from the directory's remotes: the one
+`gh repo set-default` chose, or the only GitHub remote. A URL argument
+always counts as a target too, since a URL in `--body` can't be told from
+one that picks the pull request. A command whose repository can't be told
+still confirms: one with no GitHub remote, several remotes and no default,
+a `cd` or `GH_REPO` earlier in the chain, another host, or a `gh api`
+endpoint outside `repos/`, such as `graphql`. Remote hosts count as GitHub
+when they are `github.com` or an SSH alias named `github.com-*`.
+
 ## Yolo Mode
 
 Running with `--yolo` turns every `ask` into `allow` while still honouring

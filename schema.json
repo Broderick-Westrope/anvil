@@ -905,6 +905,16 @@
           },
           "type": "array",
           "description": "Folders whose git repos hold notes rather than code. A lead's commits in a repo at or under one of them are listed as recorded notes on its review card instead of as changes to review"
+        },
+        "own_github_owners": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "octocat"
+            ]
+          },
+          "type": "array",
+          "description": "GitHub users and organisations whose repositories are yours. A confirm permission rule doesn't hold a gh pr, issue, release, label or api command that acts only on their repositories, so yolo can run it; commands on other repositories, or whose repository can't be told, still ask"
         }
       },
       "additionalProperties": false,

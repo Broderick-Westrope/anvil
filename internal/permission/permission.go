@@ -16,6 +16,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
 	"github.com/Broderick-Westrope/anvil/internal/csync"
+	"github.com/Broderick-Westrope/anvil/internal/permission/ghtarget"
 	"github.com/Broderick-Westrope/anvil/internal/permission/match"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
 	"github.com/google/uuid"
@@ -259,7 +260,10 @@ type permissionService struct {
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
-	sessionRoot     func(ctx context.Context, sessionID string) string
+	sessionRoot func(ctx context.Context, sessionID string) string
+	// remotes reads a directory's git remotes, to tell which repository a
+	// gh command naming none acts on.
+	remotes         func(dir string) ([]ghtarget.Remote, error)
 	slotsMu         sync.Mutex
 	slots           map[string]*promptSlot
 	active          []*PermissionRequest
@@ -619,12 +623,12 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	sessionRules := cloneRules(s.sessionRules[opts.SessionID])
 	s.sessionRulesMu.RUnlock()
 
-	var result EvaluateResult
-	if len(opts.InputSegments) > 0 {
-		result = EvaluateAll(opts.ToolName, opts.InputSegments, configRules, sessionRules)
-	} else {
-		result = Evaluate(opts.ToolName, opts.Input, configRules, sessionRules)
+	inputs := opts.InputSegments
+	if len(inputs) == 0 {
+		inputs = []string{opts.Input}
 	}
+	result := evaluateAll(opts.ToolName, inputs, configRules, sessionRules,
+		ownRepoInputs(inputs, ownGitHubOwners(s.configStore), opts.Path, s.remotes))
 
 	slog.Debug("Permission evaluation result",
 		"tool", opts.ToolName,
@@ -875,6 +879,7 @@ func NewPermissionService(workingDir string, yoloLevel config.YoloLevel, configR
 		pendingRequests:     csync.NewMap[string, chan permissionResponse](),
 		slots:               make(map[string]*promptSlot),
 		configStore:         configStore,
+		remotes:             gitRemotes,
 	}
 	svc.allowCache.Store(csync.NewMap[string, struct{}]())
 	svc.yoloLevel.Store(int32(yoloLevel))
