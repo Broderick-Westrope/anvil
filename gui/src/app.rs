@@ -166,7 +166,7 @@ pub struct State {
     /// The zoom the view last laid out at (`sizing::effective_zoom`), which Rune doesn't hand
     /// back: chrome that keeps its window size divides by it, and the view's width times it is
     /// the window's.
-    pub view_zoom: std::cell::Cell<f32>,
+    view_zoom: std::cell::Cell<f32>,
     pub column: crate::sizing::Column,
     /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
     /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
@@ -265,6 +265,16 @@ impl State {
         (s.zoom, s.column) = crate::sizing::saved();
         s.saves_sizes = true;
         s
+    }
+
+    /// The zoom the view last laid out at.
+    pub fn view_zoom(&self) -> f32 {
+        self.view_zoom.get()
+    }
+
+    /// Records the zoom the view lays out at, from the view, which can only read `State`.
+    pub fn laid_out_at(&self, zoom: f32) {
+        self.view_zoom.set(zoom);
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.

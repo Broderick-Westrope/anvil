@@ -33,7 +33,7 @@ pub fn rail(s: &State, p: &Palette) -> El {
     col()
         .key("chief-rail")
         .label("Chief")
-        .w(theme::RAIL_WIDTH / s.view_zoom.get())
+        .w(theme::RAIL_WIDTH / s.view_zoom())
         .h_full()
         .pt(12.0)
         .gap(16.0)
@@ -108,7 +108,7 @@ pub fn home(s: &State, p: &Palette) -> El {
 const HANG: f32 = 18.0;
 
 pub(crate) fn gutter(s: &State) -> f32 {
-    (theme::HOME_GUTTER / s.view_zoom.get()).max(HANG)
+    (theme::HOME_GUTTER / s.view_zoom()).max(HANG)
 }
 
 fn thread(s: &State, wide: bool, p: &Palette) -> El {

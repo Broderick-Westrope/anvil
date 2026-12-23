@@ -22,8 +22,8 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let zoom = crate::sizing::effective_zoom(s.zoom, cx.window_width() * s.view_zoom.get());
-    s.view_zoom.set(zoom);
+    let zoom = crate::sizing::effective_zoom(s.zoom, cx.window_width() * s.view_zoom());
+    s.laid_out_at(zoom);
     cx.zoom(zoom);
     cx.titlebar_height(theme::TOP_BAR * zoom);
     let p = theme::palette();
@@ -61,7 +61,7 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
 
 pub(crate) fn widest_normal_pane(s: &State) -> f32 {
     match s.selected {
-        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom.get())),
+        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom())),
         None => normal_width(theme::HOME_MEASURE, chief::gutter(s)),
     }
 }
