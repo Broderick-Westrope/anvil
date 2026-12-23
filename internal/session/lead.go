@@ -88,7 +88,7 @@ type LeadAsked struct {
 	Text string `json:"text"`
 	// Question is the chief's ask the user answered, "" for a prompt.
 	Question string `json:"question,omitempty"`
-	// At is when the user sent the prompt or answer, in Unix milliseconds.
+	// At is when the chief's run started, in Unix milliseconds.
 	At int64 `json:"at"`
 	// ChiefMessageID is the chief's message holding the prompt or answer.
 	ChiefMessageID string `json:"chief_message_id,omitempty"`
