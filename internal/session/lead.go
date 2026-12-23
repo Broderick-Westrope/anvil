@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/db"
@@ -108,14 +109,16 @@ func encodeAsked(asked *LeadAsked) (sql.NullString, error) {
 	return sql.NullString{String: string(b), Valid: true}, nil
 }
 
-// decodeAsked reads a stored Asked, nil for none or for one that can't be
-// read or is of a kind other than prompt or answer, which only shows less.
-func decodeAsked(stored sql.NullString) *LeadAsked {
+// decodeAsked reads lead's stored Asked, nil for none or for one that can't
+// be read or is of a kind other than prompt or answer, which only shows less.
+func decodeAsked(lead string, stored sql.NullString) *LeadAsked {
 	if !stored.Valid {
 		return nil
 	}
 	var asked LeadAsked
-	if err := json.Unmarshal([]byte(stored.String), &asked); err != nil {
+	err := json.Unmarshal([]byte(stored.String), &asked)
+	if err != nil {
+		slog.Debug("Ignoring a lead's unreadable asked", "lead", lead, "error", err)
 		return nil
 	}
 	if asked.Kind != LeadAskedPrompt && asked.Kind != LeadAskedAnswer {
@@ -350,7 +353,7 @@ func (s *service) GetLead(ctx context.Context, sessionID string) (Lead, bool, er
 		SessionID: row.SessionID, ChiefSessionID: row.ChiefSessionID, Label: row.Label,
 		Command: row.Command, Arguments: row.Arguments, Location: row.CommandLocation,
 		Interactive: row.Interactive == 1, CreatedAt: row.CreatedAt, ClosedAt: row.ClosedAt.Int64, ViewedAt: row.ViewedAt.Int64,
-		Asked: decodeAsked(row.Asked),
+		Asked: decodeAsked(row.SessionID, row.Asked),
 	}, true, nil
 }
 

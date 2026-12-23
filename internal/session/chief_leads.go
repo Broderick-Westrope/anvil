@@ -218,7 +218,7 @@ func (s *service) chiefLeads(ctx context.Context, chiefID string, params ...db.L
 			PrevCallState: SubagentCallState(row.PrevCallState), PrevCallFinishedAt: row.PrevCallFinishedAt,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
 			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
-			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt, Asked: decodeAsked(row.Asked),
+			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt, Asked: decodeAsked(row.SessionID, row.Asked),
 		}
 		lead.Running = lead.LastCallState == SubagentCallRunning
 		if lead.ClosedAt != 0 {

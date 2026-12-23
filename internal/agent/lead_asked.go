@@ -23,7 +23,7 @@ const askedMaxChars = 500
 // askedRun follows one run, across its continuations, for what the leads
 // it starts were asked: the user's prompt or answer that started it, or
 // the lead reports that woke it, and every lead report delivered since. A
-// nil askedRun, a run from before it existed, asks nothing.
+// nil askedRun asks nothing.
 type askedRun struct {
 	mu sync.Mutex
 	// answer, when set, is the chief's ask the run's prompt answers.
@@ -32,23 +32,18 @@ type askedRun struct {
 	// commands were rendered into it, when typedKnown.
 	typed      string
 	typedKnown bool
-	// untyped is set on a run a prompt the user didn't type started.
-	untyped bool
-	// forwarded is set on a run a forward to the chief started, whose
-	// prompt is headed "About <handle>: ".
-	forwarded bool
-	begun     bool
-	origin    *session.LeadAsked
-	wake      bool
+	untyped    bool
+	forwarded  bool
+	begun      bool
+	origin     *session.LeadAsked
+	wake       bool
 	// wokeByReport is set when the notice that started a wake carried a
 	// lead's report.
 	wokeByReport bool
 	// unsure is set once the run heard something no lead's ask stands
 	// behind, which it may be acting on.
-	unsure bool
-	// heard is set once a notice has reached the run.
-	heard bool
-	// reporters are the child sessions whose reports reached the run.
+	unsure    bool
+	heard     bool
 	reporters []string
 }
 

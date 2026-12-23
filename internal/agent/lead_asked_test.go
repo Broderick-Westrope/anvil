@@ -425,7 +425,7 @@ func TestAskedRunRules(t *testing.T) {
 	none.delivered([]jobevents.ChildResult{report("lead-a")}, false)
 	none.carried(message.NoticeSourcesContent{Sources: []message.NoticeSource{{ID: "call-1", Kind: message.NoticeSourceResult}}}, true)
 	asked, from := none.forLead()
-	require.Nil(t, asked, "a run from before the capture asks nothing")
+	require.Nil(t, asked, "a nil run asks nothing")
 	require.Empty(t, from)
 }
 
