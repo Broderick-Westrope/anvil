@@ -37,10 +37,15 @@ pub enum Command {
     Cost,
     Undo,
     Keys,
+    BiggerText,
+    SmallerText,
+    ActualTextSize,
+    WiderColumn,
+    NarrowerColumn,
 }
 
 impl Command {
-    pub const ALL: [Command; 9] = [
+    pub const ALL: [Command; 14] = [
         Command::NextNeeding,
         Command::OpenPr,
         Command::Revu,
@@ -50,6 +55,11 @@ impl Command {
         Command::Cost,
         Command::Undo,
         Command::Keys,
+        Command::BiggerText,
+        Command::SmallerText,
+        Command::ActualTextSize,
+        Command::WiderColumn,
+        Command::NarrowerColumn,
     ];
 
     pub fn title(self) -> &'static str {
@@ -63,6 +73,11 @@ impl Command {
             Command::Cost => "Open cost today",
             Command::Undo => "Undo the last send",
             Command::Keys => "Show keys",
+            Command::BiggerText => "Bigger text",
+            Command::SmallerText => "Smaller text",
+            Command::ActualTextSize => "Actual text size",
+            Command::WiderColumn => "Wider column",
+            Command::NarrowerColumn => "Narrower column",
         }
     }
 
@@ -77,6 +92,11 @@ impl Command {
             Command::Cost => "",
             Command::Undo => "z",
             Command::Keys => "?",
+            Command::BiggerText => "⌘=",
+            Command::SmallerText => "⌘-",
+            Command::ActualTextSize => "⌘0",
+            Command::WiderColumn => "⌘⌥=",
+            Command::NarrowerColumn => "⌘⌥-",
         }
     }
 }
@@ -206,7 +226,14 @@ impl State {
                 Command::Revu => change.is_some_and(|c| !c.worktree.is_empty()),
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
-                Command::Home | Command::NextNeeding | Command::Keys => true,
+                Command::Home
+                | Command::NextNeeding
+                | Command::Keys
+                | Command::BiggerText
+                | Command::SmallerText
+                | Command::ActualTextSize
+                | Command::WiderColumn
+                | Command::NarrowerColumn => true,
             })
             .collect()
     }
@@ -423,6 +450,11 @@ impl State {
             }
             Command::Undo => self.undo(tx),
             Command::Keys => self.open_keys(),
+            Command::BiggerText => self.step_zoom(1),
+            Command::SmallerText => self.step_zoom(-1),
+            Command::ActualTextSize => self.reset_zoom(),
+            Command::WiderColumn => self.step_column(1),
+            Command::NarrowerColumn => self.step_column(-1),
         }
     }
 
@@ -509,6 +541,33 @@ mod tests {
         let next = s.palette_entries("next");
         let last = next.last().unwrap();
         assert_eq!((last.title.as_str(), last.hint.as_str()), ("Next that needs you", "n"));
+    }
+
+    #[test]
+    fn the_palette_sizes_the_text_and_the_column() {
+        let mut rt = runtime(None);
+        let text: Vec<(String, String)> = rt.state.palette_entries(">text").into_iter().map(|e| (e.title, e.hint)).collect();
+        let want = [("Bigger text", "⌘="), ("Smaller text", "⌘-"), ("Actual text size", "⌘0")];
+        assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())));
+        assert_eq!(picks(&rt.state, ">column"), [Pick::Run(Command::WiderColumn), Pick::Run(Command::NarrowerColumn)]);
+        open(&mut rt);
+        typed(&mut rt, ">bigger");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert!(!rt.state.palette.open);
+        assert_eq!(rt.state.zoom, 1.1);
+        let mut tx = Tx::default();
+        rt.state.run_command(Command::BiggerText, &mut tx);
+        rt.state.run_command(Command::SmallerText, &mut tx);
+        rt.state.run_command(Command::SmallerText, &mut tx);
+        assert_eq!(rt.state.zoom, 1.0);
+        rt.state.run_command(Command::BiggerText, &mut tx);
+        rt.state.run_command(Command::ActualTextSize, &mut tx);
+        assert_eq!(rt.state.zoom, 1.0);
+        rt.state.run_command(Command::WiderColumn, &mut tx);
+        assert_eq!(rt.state.column, Some(1.15));
+        rt.state.run_command(Command::NarrowerColumn, &mut tx);
+        rt.state.run_command(Command::NarrowerColumn, &mut tx);
+        assert_eq!(rt.state.column, Some(0.85));
     }
 
     #[test]
