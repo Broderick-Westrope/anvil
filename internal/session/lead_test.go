@@ -220,3 +220,29 @@ func TestSetWorkingDirMovesTheSession(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.ErrorContains(t, err, "move session missing to /new")
 }
+
+func TestALeadKeepsWhatTheUserAsked(t *testing.T) {
+	sessions, _ := newLeadTestService(t)
+	ctx := t.Context()
+	chief, err := sessions.Create(ctx, "chief", "/tmp")
+	require.NoError(t, err)
+	asked := &session.LeadAsked{
+		Kind: session.LeadAskedAnswer, Question: "Point ferry at v0.1.1?", Text: "Yes",
+		At: 1_700_000_000_000, ChiefMessageID: "msg-7", Via: "tidepool-sync",
+	}
+	withAsked := newLead(t, sessions, chief.ID, "call-1", session.Lead{Asked: asked})
+	without := newLead(t, sessions, chief.ID, "call-2", session.Lead{})
+
+	got, _, err := sessions.GetLead(ctx, withAsked.ID)
+	require.NoError(t, err)
+	require.Equal(t, asked, got.Asked)
+	got, _, err = sessions.GetLead(ctx, without.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.Asked, "no asked is stored as none")
+
+	listed, err := sessions.ChiefLeads(ctx, chief.ID, false)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	require.Equal(t, asked, listed[0].Asked)
+	require.Nil(t, listed[1].Asked)
+}

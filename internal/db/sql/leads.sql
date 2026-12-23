@@ -15,8 +15,8 @@ SELECT
     CAST(EXISTS (SELECT 1 FROM leads WHERE leads.session_id = sqlc.arg(session_id) AND leads.closed_at IS NULL) AS INTEGER) AS open_lead;
 
 -- name: CreateLead :exec
-INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at, asked)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLead :one
 SELECT * FROM leads WHERE session_id = ?;
@@ -45,6 +45,7 @@ SELECT
     l.created_at,
     l.viewed_at,
     l.closed_at,
+    l.asked,
     CAST(COALESCE(s.cost, 0) AS REAL) AS cost,
     CAST(COALESCE(s.leaf_message_id, '') AS TEXT) AS leaf_message_id,
     CAST(COALESCE(c.id, '') AS TEXT) AS last_call_id,

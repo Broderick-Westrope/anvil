@@ -112,19 +112,20 @@ func (q *Queries) CreateChiefAsk(ctx context.Context, arg CreateChiefAskParams) 
 }
 
 const createLead = `-- name: CreateLead :exec
-INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO leads (session_id, chief_session_id, label, command, arguments, command_location, interactive, created_at, asked)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateLeadParams struct {
-	SessionID       string `json:"session_id"`
-	ChiefSessionID  string `json:"chief_session_id"`
-	Label           string `json:"label"`
-	Command         string `json:"command"`
-	Arguments       string `json:"arguments"`
-	CommandLocation string `json:"command_location"`
-	Interactive     int64  `json:"interactive"`
-	CreatedAt       int64  `json:"created_at"`
+	SessionID       string         `json:"session_id"`
+	ChiefSessionID  string         `json:"chief_session_id"`
+	Label           string         `json:"label"`
+	Command         string         `json:"command"`
+	Arguments       string         `json:"arguments"`
+	CommandLocation string         `json:"command_location"`
+	Interactive     int64          `json:"interactive"`
+	CreatedAt       int64          `json:"created_at"`
+	Asked           sql.NullString `json:"asked"`
 }
 
 func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) error {
@@ -137,6 +138,7 @@ func (q *Queries) CreateLead(ctx context.Context, arg CreateLeadParams) error {
 		arg.CommandLocation,
 		arg.Interactive,
 		arg.CreatedAt,
+		arg.Asked,
 	)
 	return err
 }
@@ -168,7 +170,7 @@ func (q *Queries) GetChiefSessionID(ctx context.Context) (string, error) {
 }
 
 const getLead = `-- name: GetLead :one
-SELECT session_id, chief_session_id, command, arguments, command_location, interactive, created_at, closed_at, viewed_at, label FROM leads WHERE session_id = ?
+SELECT session_id, chief_session_id, command, arguments, command_location, interactive, created_at, closed_at, viewed_at, label, asked FROM leads WHERE session_id = ?
 `
 
 func (q *Queries) GetLead(ctx context.Context, sessionID string) (Lead, error) {
@@ -185,6 +187,7 @@ func (q *Queries) GetLead(ctx context.Context, sessionID string) (Lead, error) {
 		&i.ClosedAt,
 		&i.ViewedAt,
 		&i.Label,
+		&i.Asked,
 	)
 	return i, err
 }
@@ -305,6 +308,7 @@ SELECT
     l.created_at,
     l.viewed_at,
     l.closed_at,
+    l.asked,
     CAST(COALESCE(s.cost, 0) AS REAL) AS cost,
     CAST(COALESCE(s.leaf_message_id, '') AS TEXT) AS leaf_message_id,
     CAST(COALESCE(c.id, '') AS TEXT) AS last_call_id,
@@ -346,29 +350,30 @@ type ListChiefLeadsParams struct {
 }
 
 type ListChiefLeadsRow struct {
-	SessionID          string        `json:"session_id"`
-	Handle             string        `json:"handle"`
-	Title              string        `json:"title"`
-	Label              string        `json:"label"`
-	Command            string        `json:"command"`
-	Arguments          string        `json:"arguments"`
-	Interactive        int64         `json:"interactive"`
-	CreatedAt          int64         `json:"created_at"`
-	ViewedAt           sql.NullInt64 `json:"viewed_at"`
-	ClosedAt           sql.NullInt64 `json:"closed_at"`
-	Cost               float64       `json:"cost"`
-	LeafMessageID      string        `json:"leaf_message_id"`
-	LastCallID         string        `json:"last_call_id"`
-	LastCallState      string        `json:"last_call_state"`
-	LastCallStartedAt  int64         `json:"last_call_started_at"`
-	FinishedAt         int64         `json:"finished_at"`
-	LastCallInstanceID string        `json:"last_call_instance_id"`
-	LastCallPid        int64         `json:"last_call_pid"`
-	LastCallStartToken int64         `json:"last_call_start_token"`
-	PrevCallState      string        `json:"prev_call_state"`
-	PrevCallFinishedAt int64         `json:"prev_call_finished_at"`
-	LastCallResult     string        `json:"last_call_result"`
-	LastQuestionAt     int64         `json:"last_question_at"`
+	SessionID          string         `json:"session_id"`
+	Handle             string         `json:"handle"`
+	Title              string         `json:"title"`
+	Label              string         `json:"label"`
+	Command            string         `json:"command"`
+	Arguments          string         `json:"arguments"`
+	Interactive        int64          `json:"interactive"`
+	CreatedAt          int64          `json:"created_at"`
+	ViewedAt           sql.NullInt64  `json:"viewed_at"`
+	ClosedAt           sql.NullInt64  `json:"closed_at"`
+	Asked              sql.NullString `json:"asked"`
+	Cost               float64        `json:"cost"`
+	LeafMessageID      string         `json:"leaf_message_id"`
+	LastCallID         string         `json:"last_call_id"`
+	LastCallState      string         `json:"last_call_state"`
+	LastCallStartedAt  int64          `json:"last_call_started_at"`
+	FinishedAt         int64          `json:"finished_at"`
+	LastCallInstanceID string         `json:"last_call_instance_id"`
+	LastCallPid        int64          `json:"last_call_pid"`
+	LastCallStartToken int64          `json:"last_call_start_token"`
+	PrevCallState      string         `json:"prev_call_state"`
+	PrevCallFinishedAt int64          `json:"prev_call_finished_at"`
+	LastCallResult     string         `json:"last_call_result"`
+	LastQuestionAt     int64          `json:"last_question_at"`
 }
 
 func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) ([]ListChiefLeadsRow, error) {
@@ -396,6 +401,7 @@ func (q *Queries) ListChiefLeads(ctx context.Context, arg ListChiefLeadsParams) 
 			&i.CreatedAt,
 			&i.ViewedAt,
 			&i.ClosedAt,
+			&i.Asked,
 			&i.Cost,
 			&i.LeafMessageID,
 			&i.LastCallID,

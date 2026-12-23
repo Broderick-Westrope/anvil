@@ -61,16 +61,17 @@ type ChiefSession struct {
 }
 
 type Lead struct {
-	SessionID       string        `json:"session_id"`
-	ChiefSessionID  string        `json:"chief_session_id"`
-	Command         string        `json:"command"`
-	Arguments       string        `json:"arguments"`
-	CommandLocation string        `json:"command_location"`
-	Interactive     int64         `json:"interactive"`
-	CreatedAt       int64         `json:"created_at"`
-	ClosedAt        sql.NullInt64 `json:"closed_at"`
-	ViewedAt        sql.NullInt64 `json:"viewed_at"`
-	Label           string        `json:"label"`
+	SessionID       string         `json:"session_id"`
+	ChiefSessionID  string         `json:"chief_session_id"`
+	Command         string         `json:"command"`
+	Arguments       string         `json:"arguments"`
+	CommandLocation string         `json:"command_location"`
+	Interactive     int64          `json:"interactive"`
+	CreatedAt       int64          `json:"created_at"`
+	ClosedAt        sql.NullInt64  `json:"closed_at"`
+	ViewedAt        sql.NullInt64  `json:"viewed_at"`
+	Label           string         `json:"label"`
+	Asked           sql.NullString `json:"asked"`
 }
 
 type LeadQuestion struct {

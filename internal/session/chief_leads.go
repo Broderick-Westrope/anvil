@@ -51,6 +51,8 @@ type ChiefLead struct {
 	LeafMessageID string
 	// Questions are the lead's open and proposed questions, oldest first.
 	Questions []LeadQuestion
+	// Asked is what the user asked that led to the lead, nil when unknown.
+	Asked *LeadAsked
 	// WaitingOn says which of the lead's own jobs still run, such as "job:
 	// gh pr checks --watch", or "" when none does. Jobs live in the process
 	// that runs the lead, so it's never stored: whoever lists the leads
@@ -216,7 +218,7 @@ func (s *service) chiefLeads(ctx context.Context, chiefID string, params ...db.L
 			PrevCallState: SubagentCallState(row.PrevCallState), PrevCallFinishedAt: row.PrevCallFinishedAt,
 			CreatedAt: row.CreatedAt, LastCallStartedAt: row.LastCallStartedAt, FinishedAt: row.FinishedAt,
 			ViewedAt: row.ViewedAt.Int64, ClosedAt: row.ClosedAt.Int64, Cost: row.Cost, LeafMessageID: row.LeafMessageID,
-			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt,
+			LastCallResult: row.LastCallResult, LastQuestionAt: row.LastQuestionAt, Asked: decodeAsked(row.Asked),
 		}
 		lead.Running = lead.LastCallState == SubagentCallRunning
 		if lead.ClosedAt != 0 {
