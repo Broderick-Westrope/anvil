@@ -67,9 +67,9 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         DisplayState::Idle => (&theme::DASH, "Idle"),
         DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
         DisplayState::Interrupted => (&theme::STOP, "Stopped"),
-        DisplayState::Working | DisplayState::Error | DisplayState::Done | DisplayState::Closed | DisplayState::Unknown => {
-            (&theme::DOT, "Working")
-        }
+        DisplayState::Working | DisplayState::Unknown => (&theme::DOT, "Working"),
+        // `view` draws these elsewhere, and a closed lead leaves the model.
+        DisplayState::Error | DisplayState::Done | DisplayState::Closed => (&theme::DOT, "Working"),
     };
     let stopped = lead.display_state == DisplayState::Interrupted;
     let mut out = col()
