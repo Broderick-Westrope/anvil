@@ -24,8 +24,8 @@ fn step(levels: &[f32], at: f32, by: isize) -> f32 {
 
 impl State {
     /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘] fills the pane with the
-    /// column and ⌘[ gives it back its measure; true when `ev` was one. ⌘⌥= and ⌘⌥- are left to
-    /// macOS's Accessibility Zoom.
+    /// column and ⌘[ gives it back its measure; true when `ev` was one, and a repeat of one is
+    /// taken without changing anything. ⌘⌥= and ⌘⌥- are left to macOS's Accessibility Zoom.
     pub fn size_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl {
@@ -34,13 +34,16 @@ impl State {
         if ev.mods.alt {
             return false;
         }
-        match c {
-            '=' | '+' => self.step_zoom(1),
-            '-' if !ev.mods.shift => self.step_zoom(-1),
-            '0' if !ev.mods.shift => self.reset_zoom(),
-            ']' if !ev.mods.shift => self.set_column(Column::Full, tx),
-            '[' if !ev.mods.shift => self.set_column(Column::Normal, tx),
+        let change: fn(&mut State, &mut Tx) = match c {
+            '=' | '+' => |s, _| s.step_zoom(1),
+            '-' if !ev.mods.shift => |s, _| s.step_zoom(-1),
+            '0' if !ev.mods.shift => |s, _| s.reset_zoom(),
+            ']' if !ev.mods.shift => |s, tx| s.set_column(Column::Full, tx),
+            '[' if !ev.mods.shift => |s, tx| s.set_column(Column::Normal, tx),
             _ => return false,
+        };
+        if !tx.key_repeat() {
+            change(self, tx);
         }
         true
     }
@@ -156,6 +159,36 @@ mod tests {
         assert_eq!(rt.state.zoom, 0.8);
         cmd(&mut rt, '0', Mods::default());
         assert_eq!(rt.state.zoom, 1.0, "⌘0 resets");
+    }
+
+    #[test]
+    fn a_held_size_key_changes_the_size_once() {
+        let mut rt = runtime();
+        let cmd = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ..Mods::default() } };
+        for (c, want) in
+            [('=', (1.1, Column::Normal)), ('-', (1.0, Column::Normal)), (']', (1.0, Column::Full)), ('[', (1.0, Column::Normal))]
+        {
+            rt.key(cmd(c));
+            rt.frame(1.0 / 60.0);
+            for _ in 0..3 {
+                rt.repeat_key(cmd(c));
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!((rt.state.zoom, rt.state.column), want, "⌘{c} held");
+        }
+        rt.key(cmd('='));
+        rt.frame(1.0 / 60.0);
+        rt.key(cmd('0'));
+        rt.frame(1.0 / 60.0);
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = 1.5);
+        rt.repeat_key(cmd('0'));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.zoom, 1.5, "a repeated ⌘0 changes nothing");
+        rt.click("composer-field");
+        rt.frame(1.0 / 60.0);
+        rt.repeat_key(cmd('='));
+        rt.frame(1.0 / 60.0);
+        assert_eq!((rt.state.zoom, rt.state.composer.text.as_str()), (1.5, ""), "a repeat is consumed, not typed");
     }
 
     #[test]
