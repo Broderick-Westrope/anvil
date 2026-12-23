@@ -113,7 +113,7 @@ func TestAPromptRunsLeadsAreAskedThePrompt(t *testing.T) {
 			a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
 			before := time.Now().UnixMilli()
 
-			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: tc.prompt, Attachments: tc.attachments, NonInteractive: true})
+			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: tc.prompt, Attachments: tc.attachments, NonInteractive: true, asked: &askedRun{}})
 
 			require.NoError(t, err)
 			got := seen()
@@ -128,6 +128,20 @@ func TestAPromptRunsLeadsAreAskedThePrompt(t *testing.T) {
 			require.LessOrEqual(t, got[0].asked.At, time.Now().UnixMilli())
 		})
 	}
+}
+
+func TestARunTheUserDidntSubmitTracksNoAsked(t *testing.T) {
+	t.Parallel()
+	env := testEnv(t)
+	sess, err := env.sessions.Create(t.Context(), "Lead", t.TempDir())
+	require.NoError(t, err)
+	probe, seen := askedProbe(nil)
+	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, nil, probe)
+
+	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship tally", NonInteractive: true})
+
+	require.NoError(t, err)
+	require.Equal(t, []askedSeen{{}}, seen(), "a lead's or specialist's prompt isn't the user's")
 }
 
 func TestAnAnswerRunsLeadsAreAskedTheAnswer(t *testing.T) {
@@ -179,7 +193,7 @@ func TestARunThatHeardAReportBeforeStartingALeadAsksNothing(t *testing.T) {
 	})
 	a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
 
-	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
+	_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true, asked: &askedRun{}})
 
 	require.NoError(t, err)
 	got := seen()
@@ -212,7 +226,7 @@ func TestARunKeepsItsPromptOnlyThroughAClosedLeadsNotice(t *testing.T) {
 			})
 			a := jobEventsAgent(env, env.messages, &dispatchModel{toolName: "probe"}, store, probe)
 
-			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true})
+			_, err = a.Run(dispatchCtx(t), SessionAgentCall{SessionID: sess.ID, Prompt: "Ship it", NonInteractive: true, asked: &askedRun{}})
 
 			require.NoError(t, err)
 			got := seen()

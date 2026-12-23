@@ -118,7 +118,8 @@ type SessionAgentCall struct {
 	// boundary of a subagent run.
 	steering  *subagentLease
 	restarted *restart.Marker
-	// asked follows what started the run, for the leads it starts. A
+	// asked follows what started the run, for the leads it starts: set
+	// only on a run the user's input or a wake started, nil otherwise. A
 	// continuation carries it, so it still names the run's start.
 	asked *askedRun
 
@@ -405,9 +406,6 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (*fantasy
 	if call.state == nil {
 		call.state = &runState{}
 	}
-	if call.asked == nil {
-		call.asked = &askedRun{}
-	}
 	job := submission{prompt: call.Prompt, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		return a.runOwned(ctx, call)
 	}}
@@ -425,8 +423,9 @@ func (a *sessionAgent) runOwned(ctx context.Context, call SessionAgentCall) (*fa
 	if err := a.beginAttempt(ctx, call); err != nil {
 		return nil, err
 	}
-	// A lead's run starts inside its chief's task call, so this replaces
-	// the chief's tracker in the lead's context, with nil when it has none.
+	// A lead's or specialist's run starts inside its parent's task call, so
+	// this replaces the parent's tracker in its context with nil, as only
+	// the user's submissions and wakes carry one.
 	ctx = withAskedRun(ctx, call.asked)
 	// Copy mutable fields under lock to avoid races with SetTools/SetModels.
 	agentTools := a.tools.Copy()
