@@ -80,7 +80,7 @@ func resumeReport(token string, pid int, now time.Time, argv []string) string {
 	} else {
 		encoded := make([]string, len(argv))
 		for i, arg := range argv {
-			encoded[i] = base64.StdEncoding.EncodeToString([]byte(arg))
+			encoded[i] = encode(arg)
 		}
 		body += ":argv=" + strings.Join(encoded, ",")
 	}

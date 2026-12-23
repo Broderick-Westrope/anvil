@@ -3,7 +3,9 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/Broderick-Westrope/anvil/internal/herdr"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/termstatus"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/ui/common"
 	ui "github.com/Broderick-Westrope/anvil/internal/ui/model"
@@ -145,6 +148,46 @@ func TestAWindowReportsToItsTerminalOnlyOutsideHerdr(t *testing.T) {
 
 			require.Nil(t, w.herdr)
 			require.Equal(t, tc.want, w.status != nil)
+		})
+	}
+}
+
+func TestAWindowPassesItsStateToTheTerminal(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		state herdr.State
+		want  []string
+	}{
+		"idle":    {state: herdr.State{Status: herdr.StatusIdle, SessionTitle: "Ferry"}, want: []string{"state=idle", "title=" + base64.StdEncoding.EncodeToString([]byte("Ferry"))}},
+		"working": {state: herdr.State{Status: herdr.StatusWorking}, want: []string{"state=working"}},
+		"blocked": {
+			state: herdr.State{Status: herdr.StatusBlocked, Message: "Permission required: bash"},
+			want:  []string{"state=blocked", "msg=" + base64.StdEncoding.EncodeToString([]byte("Permission required: bash"))},
+		},
+		"a status the terminal doesn't know": {state: herdr.State{Status: "napping"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sent := make(chan string, 1)
+			w := &window{status: termstatus.New(termstatus.Config{})}
+			w.status.Start(func(report string) { sent <- report })
+			defer w.status.Close(io.Discard, false)
+
+			w.reportStatus(tc.state)
+
+			if tc.want == nil {
+				select {
+				case report := <-sent:
+					t.Fatalf("sent %q for an unknown status", report)
+				case <-time.After(300 * time.Millisecond):
+				}
+				return
+			}
+			report := <-sent
+			for _, want := range tc.want {
+				require.Contains(t, report, want)
+			}
 		})
 	}
 }

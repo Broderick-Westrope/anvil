@@ -31,7 +31,7 @@ func openWindow(model *ui.UI, chief bool) *window {
 	w := &window{herdr: startHerdrReporter(chief), termination: watchTermination()}
 	if w.herdr != nil {
 		model.SetHerdrHandler(w.herdr.Update)
-	} else if termstatus.Enabled(reload.StartupEnv()) {
+	} else if !herdr.InPane(reload.StartupEnv()) {
 		w.status = termstatus.New(termstatus.Config{Chief: chief, Token: reload.StartupResumeToken()})
 		model.SetHerdrHandler(w.reportStatus)
 	}
@@ -104,9 +104,19 @@ func (w *window) exitedCleanly(ctx context.Context) bool {
 	return w.clean
 }
 
+var terminalStatus = map[herdr.Status]termstatus.Status{
+	herdr.StatusIdle:    termstatus.StatusIdle,
+	herdr.StatusWorking: termstatus.StatusWorking,
+	herdr.StatusBlocked: termstatus.StatusBlocked,
+}
+
 func (w *window) reportStatus(s herdr.State) {
+	status, ok := terminalStatus[s.Status]
+	if !ok {
+		return
+	}
 	w.status.Update(termstatus.State{
-		Status:       termstatus.Status(s.Status),
+		Status:       status,
 		Message:      s.Message,
 		SessionID:    s.SessionID,
 		SessionTitle: s.SessionTitle,

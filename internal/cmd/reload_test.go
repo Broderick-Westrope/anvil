@@ -112,7 +112,7 @@ func TestFinishReloadEnv(t *testing.T) {
 	r := &reloadRecorder{}
 	require.NoError(t, finishReload(testReloadRequest(), r.deps()))
 
-	want := append(reload.StartupEnv(), reload.EnvHandoff+"=/state/reload/handoff-1.json")
+	want := append(reload.ReplacementEnv(), reload.EnvHandoff+"=/state/reload/handoff-1.json")
 	require.Equal(t, want, r.execed.env)
 	var handoffVars int
 	for _, kv := range r.execed.env {
@@ -276,7 +276,7 @@ func TestExecResumeUsesStartupEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, exe, gotExe)
 	require.Equal(t, []string{"--session", "sess-9", "--there"}, gotArgs)
-	require.Equal(t, reload.StartupEnv(), gotEnv)
+	require.Equal(t, reload.ReplacementEnv(), gotEnv)
 	for _, kv := range gotEnv {
 		require.False(t, strings.HasPrefix(kv, reload.EnvHandoff+"="))
 	}

@@ -23,6 +23,9 @@ const (
 	EnvModels     = "ANVIL_RELOAD_MODELS"
 )
 
+// EnvResumeToken holds the terminal's Program Resume token (OSC 7577).
+// Whoever holds it can register a command the terminal runs as the user
+// after a restart, so only the window that inherited it may keep it.
 const EnvResumeToken = "OSC7577_TOKEN"
 
 // Passed is what a restart passes across its exec: the instance ID the
@@ -106,8 +109,9 @@ var (
 )
 
 // CaptureStartup records the inherited environment and removes the
-// variables a reload passes from the process, keeping their values for
-// StartupHandoffPath and StartupPassed.
+// variables a reload passes and the Program Resume token from the process,
+// keeping their values for StartupHandoffPath, StartupPassed and
+// StartupResumeToken.
 func CaptureStartup() {
 	env := os.Environ()
 	handoff := os.Getenv(EnvHandoff)
@@ -132,21 +136,27 @@ func CaptureStartup() {
 
 var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD, EnvModels, EnvResumeToken}
 
+// StartupResumeToken returns the Program Resume token this process
+// inherited, captured by CaptureStartup; "" when there was none.
 func StartupResumeToken() string {
 	startupMu.RLock()
 	defer startupMu.RUnlock()
 	return startupToken
 }
 
-func ResumeTokenEnv() []string {
+// ReplacementEnv is the environment for an Anvil exec that replaces this
+// window (a reload, the session picker): StartupEnv plus the Program Resume
+// token, which no other process may get.
+func ReplacementEnv() []string {
+	env := StartupEnv()
 	if token := StartupResumeToken(); token != "" {
-		return []string{EnvResumeToken + "=" + token}
+		env = append(env, EnvResumeToken+"="+token)
 	}
-	return nil
+	return env
 }
 
 // StartupEnv returns the environment captured by CaptureStartup, without
-// the variables a reload passes. Before CaptureStartup runs it falls back
+// the variables a reload passes or the Program Resume token. Before CaptureStartup runs it falls back
 // to the current environment, still without them.
 func StartupEnv() []string {
 	startupMu.RLock()

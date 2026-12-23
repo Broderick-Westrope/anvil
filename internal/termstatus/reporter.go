@@ -18,18 +18,6 @@ type Config struct {
 	Token string
 }
 
-// Enabled reports whether a window whose startup environment is env should
-// report. Inside Herdr, Anvil reports through Herdr's CLI instead, and a
-// Herdr pane that has seen OSC 7501 ignores those reports (herdr#6424).
-func Enabled(env []string) bool {
-	for i := len(env) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(env[i], "HERDR_ENV="); ok {
-			return value != "1"
-		}
-	}
-	return true
-}
-
 const debounceDelay = 150 * time.Millisecond
 
 // Reporter sends debounced reports from one goroutine through send, which
@@ -179,7 +167,7 @@ func (r *Reporter) flush() {
 	}
 	if r.cfg.Token != "" {
 		argv := resumeArgs(s.SessionID, r.cfg.Chief)
-		if !slices.Equal(argv, r.resumed) || (argv != nil && !r.resumedSent) {
+		if !slices.Equal(argv, r.resumed) {
 			b.WriteString(resumeReport(r.cfg.Token, r.pid, r.now(), argv))
 			r.resumed = argv
 			r.resumedSent = true
@@ -194,10 +182,10 @@ func (r *Reporter) statusAfter(s State, sawBusy bool) Status {
 	if s.Status != StatusIdle || !r.shownAny {
 		return s.Status
 	}
-	if r.shown.Status == statusDone && r.shown.SessionID == s.SessionID {
-		return statusDone
+	if r.shown.SessionID != s.SessionID {
+		return StatusIdle
 	}
-	if sawBusy || r.shown.Status == StatusWorking || r.shown.Status == StatusBlocked {
+	if sawBusy || r.shown.Status != StatusIdle {
 		return statusDone
 	}
 	return StatusIdle

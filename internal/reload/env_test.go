@@ -86,13 +86,13 @@ func TestCaptureStartupTakesWhatARestartPassed(t *testing.T) {
 
 func TestCaptureStartupKeepsTheResumeTokenFromChildren(t *testing.T) {
 	resetStartup(t)
-	require.Nil(t, ResumeTokenEnv(), "no token before one is inherited")
+	require.Equal(t, StartupEnv(), ReplacementEnv(), "no token before one is inherited")
 	t.Setenv(EnvResumeToken, "tidepool-token-0123456789")
 
 	CaptureStartup()
 
 	require.Equal(t, "tidepool-token-0123456789", StartupResumeToken())
-	require.Equal(t, []string{EnvResumeToken + "=tidepool-token-0123456789"}, ResumeTokenEnv())
+	require.Equal(t, append(StartupEnv(), EnvResumeToken+"=tidepool-token-0123456789"), ReplacementEnv())
 	_, set := os.LookupEnv(EnvResumeToken)
 	require.False(t, set, "tool shells and MCP servers inherit the live environment")
 	for _, kv := range StartupEnv() {

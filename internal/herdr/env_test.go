@@ -157,6 +157,24 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+func TestInPane(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		env  []string
+		want bool
+	}{
+		"plain terminal": {env: []string{"TERM=xterm-256color"}},
+		"herdr pane":     {env: []string{"HERDR_ENV=1"}, want: true},
+		"last one wins":  {env: []string{"HERDR_ENV=1", "HERDR_ENV=0"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, InPane(tc.env))
+		})
+	}
+}
+
 func TestCLIRunnerEnv(t *testing.T) {
 	t.Parallel()
 
