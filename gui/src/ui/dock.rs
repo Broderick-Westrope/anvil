@@ -307,12 +307,12 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-/// How far below the focus pane's top the toasts start.
 const TOAST_TOP: f32 = 60.0;
 
-/// The toasts, over the top of the focus pane, which runs from `left` to `right` of the window's
-/// `width`, and above the chief's overlay and the palette's: what was sent and, while the send is
-/// held, Undo and a bar that drains as the hold runs out.
+/// The toasts, over the top of the focus pane, which is inset `left` from the left edge of the
+/// window's `width` and `right` from its right edge, and above the chief's overlay and the
+/// palette's: what was sent and, while the send is held, Undo and a bar that drains as the hold
+/// runs out.
 pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Option<El> {
     let toasts = s.actions.toasts();
     if toasts.is_empty() {
