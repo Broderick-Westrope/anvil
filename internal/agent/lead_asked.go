@@ -32,8 +32,8 @@ type askedRun struct {
 	// commands were rendered into it, when typedKnown.
 	typed      string
 	typedKnown bool
-	// byAgent is set on a run an agent's prompt started.
-	byAgent bool
+	// untyped is set on a run a prompt the user didn't type started.
+	untyped bool
 	// forwarded is set on a run a forward to the chief started, whose
 	// prompt is headed "About <handle>: ".
 	forwarded bool
@@ -96,7 +96,7 @@ func withoutQuotes(prompt string) string {
 }
 
 // beginPrompt records the user's prompt, sent as messageID, as what
-// started the run, unless something already did or an agent wrote it: as
+// started the run, unless something already did or the user didn't type it: as
 // typed when known, else with its skills and commands collapsed to their
 // names, and without the quotes heading it or, on a forward, its prefix.
 // A prompt with nothing written but those records nothing.
@@ -110,7 +110,7 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		return
 	}
 	r.begun = true
-	if r.byAgent {
+	if r.untyped {
 		return
 	}
 	if r.answer != nil {

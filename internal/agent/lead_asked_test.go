@@ -711,7 +711,7 @@ func TestAPromptWithNothingTypedIsAskedItsRenderedTextCollapsed(t *testing.T) {
 
 func TestAnAgentWrittenPromptAsksNothing(t *testing.T) {
 	t.Parallel()
-	call := submittedRun(t, "Ship tally", QueuedInput{Text: "Ship tally"}.FromAgent())
+	call := submittedRun(t, "Ship tally", QueuedInput{Text: "Ship tally"}.Untyped())
 
 	call.asked.beginPrompt(call.Prompt, nil, "msg-1", time.UnixMilli(3))
 

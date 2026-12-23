@@ -114,7 +114,7 @@ func TestAnAgentsTurnIsMarkedAsWrittenByAnAgent(t *testing.T) {
 		want  agent.QueuedInput
 	}{
 		"a person's": {want: agent.QueuedInput{Text: "Ship tally"}},
-		"an agent's": {agent: true, want: agent.QueuedInput{Text: "Ship tally"}.FromAgent()},
+		"an agent's": {agent: true, want: agent.QueuedInput{Text: "Ship tally"}.Untyped()},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

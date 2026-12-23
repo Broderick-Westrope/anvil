@@ -955,7 +955,7 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	// A client may send the prompt alone, with no input; one with skills
 	// or attachments but no text had nothing typed.
 	typedKnown := input.Text != "" || len(input.Attachments) > 0 || len(input.Skills) > 0
-	asked := &askedRun{answer: input.answers, typed: input.Text, typedKnown: typedKnown, byAgent: input.byAgent, forwarded: input.forwarded}
+	asked := &askedRun{answer: input.answers, typed: input.Text, typedKnown: typedKnown, untyped: input.untyped, forwarded: input.forwarded}
 	input.Attachments = attachments
 	return submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		// The turn's first step carries what a failed carry missed. The

@@ -522,7 +522,7 @@ func (c *coordinator) restorePrompts(ctx context.Context, instanceID string, her
 			errs = append(errs, c.restarts.store.DeleteCarried(ctx, p.ID))
 			continue
 		}
-		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}.FromAgent()
+		input := QueuedInput{Text: p.Text, Attachments: p.Attachments, Skills: p.Skills}.Untyped()
 		if _, err := c.submitInput(c.lifetime, p.SessionID, p.Prompt, input, p.Paused); err != nil {
 			if errors.Is(err, ErrWrongHost) {
 				errs = append(errs, c.restarts.store.RefundCarried(ctx, p.ID))

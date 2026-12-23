@@ -29,18 +29,18 @@ type QueuedInput struct {
 	// answers, on the send of the user's answer to a chief ask, is that
 	// ask and answer, which the leads its run starts were asked.
 	answers *askAnswer
-	// byAgent is set on a prompt an agent wrote, which no lead its run
-	// starts was asked by the user.
-	byAgent bool
+	// untyped is set on a prompt the user didn't type, such as one an
+	// agent wrote, which no lead its run starts was asked by the user.
+	untyped bool
 	// forwarded is set on a message the user sent a stopped lead, which
 	// went to the chief headed "About <handle>: ".
 	forwarded bool
 }
 
-// FromAgent returns in marked as written by an agent rather than typed by
-// the user.
-func (in QueuedInput) FromAgent() QueuedInput {
-	in.byAgent = true
+// Untyped returns in marked as not typed by the user: written by an agent,
+// or by Anvil on the user's behalf.
+func (in QueuedInput) Untyped() QueuedInput {
+	in.untyped = true
 	return in
 }
 
