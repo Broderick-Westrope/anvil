@@ -163,13 +163,19 @@ fn digits_at(text: &str, at: usize) -> Option<(usize, i64)> {
     rest[..len].parse().ok().map(|number| (at + len, number))
 }
 
-/// Each `q<id>` in `text` that stands alone as a word, with its byte range.
+/// Each `q<id>` in `text` that stands alone as a word, with its byte range; one inside a path,
+/// branch or file name (`feat/q57-fix`, `/tmp/q57`, `q57.md`) is none.
 fn q_refs(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, i64)> + '_ {
     text.match_indices('q').filter_map(|(at, _)| {
-        if text[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if text[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '~')) {
             return None;
         }
-        digits_at(text, at + 1).map(|(end, id)| (at..end, id))
+        let (end, id) = digits_at(text, at + 1)?;
+        let mut after = text[end..].chars();
+        if matches!(after.next(), Some('-' | '/' | '.')) && after.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        Some((at..end, id))
     })
 }
 
@@ -299,6 +305,13 @@ mod tests {
     }
 
     #[test]
+    fn a_q_ref_inside_a_path_or_branch_badges_nothing() {
+        let (model, groups) = queue();
+        let todos = [todo("Rebase feat/q57-fix", "pending", "see ~/notes/q41.md and tally-q57")];
+        assert_eq!(badges(&todos, &groups, &model), BTreeMap::new());
+    }
+
+    #[test]
     fn a_compact_pr_reference_badges_only_the_lead_whose_pr_is_in_that_repo() {
         let (model, groups) = queue();
         let lint = BTreeMap::from([(Target::Lead("lead-lint".into()), 1)]);
@@ -332,6 +345,11 @@ mod tests {
         let mut twice = targets.clone();
         twice.prs.entry(412).or_default().insert("https://github.com/example/ferry/pull/412".into());
         assert_eq!(links("#412", &twice), vec![], "a number two leads' PRs share stays text");
+        for text in ["feat/q57-fix", "~/nope/q57/x.md", "/tmp/q57", "v1.q57", "tally-q57", "~q57", "q57.md", "q57-fix", "q57/x"] {
+            assert_eq!(links(text, &targets), vec![], "{text:?} is a path or branch");
+        }
+        assert_eq!(links("Answer q57.", &targets), vec![TextLink::new(7..10, format!("{QUESTION}57"))], "a sentence ends");
+        assert_eq!(links("q57- and q41/", &targets).len(), 2, "nothing after the mark");
     }
 
     #[test]
