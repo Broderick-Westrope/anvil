@@ -163,6 +163,9 @@ pub struct State {
     pub parked: BTreeMap<Target, Dock>,
     /// The window's page zoom, one of `sizing::ZOOMS`.
     pub zoom: f32,
+    /// The reading columns' measure as a multiple of the mock's, one of `sizing::COLUMNS`; `None`
+    /// fills the main pane.
+    pub column: Option<f32>,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -243,6 +246,7 @@ impl State {
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
             zoom: 1.0,
+            column: Some(1.0),
         }
     }
 

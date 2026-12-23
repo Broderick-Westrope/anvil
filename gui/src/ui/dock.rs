@@ -61,9 +61,7 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     }?;
     Some(
         col().key("dock").instant_changes().w_full().items_center().child(el().w_full().h(1.0).fill(p.line)).child(
-            content
-                .w_full()
-                .max_w(theme::SHEET_MEASURE + 2.0 * theme::SHEET_GUTTER)
+            super::measured(content.w_full(), theme::SHEET_MEASURE, theme::SHEET_GUTTER, s)
                 .px(theme::SHEET_GUTTER)
                 .pt(14.0)
                 .pb(16.0)

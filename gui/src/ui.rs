@@ -53,6 +53,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
 }
 
+/// A reading column `measure` wide, times Brodie's column width, inside `pad` either side;
+/// at full width it fills its parent.
+pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
+    match s.column {
+        Some(k) => column.max_w(measure * k + 2.0 * pad),
+        None => column,
+    }
+}
+
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
 pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {

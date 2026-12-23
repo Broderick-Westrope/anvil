@@ -99,7 +99,7 @@ pub fn home(s: &State, p: &Palette) -> El {
             .px(24.0)
             .pb(16.0)
             .justify_center()
-            .child(col().w_full().max_w(theme::HOME_MEASURE).child(composer(s, p))),
+            .child(super::measured(col().w_full(), theme::HOME_MEASURE, 0.0, s).child(composer(s, p))),
     )
 }
 
@@ -111,7 +111,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
     let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
     if wide {
-        list = list.px(HANG).max_w(theme::HOME_MEASURE + 2.0 * HANG);
+        list = super::measured(list.px(HANG), theme::HOME_MEASURE, HANG, s);
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
