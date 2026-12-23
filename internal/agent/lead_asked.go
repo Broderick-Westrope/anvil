@@ -157,8 +157,8 @@ func (r *askedRun) carried(sources message.NoticeSourcesContent) {
 // forLead returns what a lead the run starts now was asked: the prompt or
 // answer that started the run, or the session to inherit from, the one
 // lead whose report woke it. Both are empty when that isn't known for
-// sure: a prompt run that heard a report may be acting on it, and a wake
-// by a question, a job or several leads has no one ask behind it.
+// sure: a run that heard a report or a lead's question may be acting on
+// it, and a wake by a job or several leads has no one ask behind it.
 func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	if r == nil {
 		return nil, ""
@@ -166,11 +166,11 @@ func (r *askedRun) forLead() (*session.LeadAsked, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch {
-	case r.unnamedReport:
+	case r.unnamedReport || r.questioned:
 	case r.origin != nil && len(r.reporters) == 0:
 		asked := *r.origin
 		return &asked, ""
-	case r.wokeByReport && !r.questioned && len(r.reporters) == 1:
+	case r.wokeByReport && len(r.reporters) == 1:
 		return nil, r.reporters[0]
 	}
 	return nil, ""

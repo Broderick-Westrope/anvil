@@ -304,6 +304,10 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{watch, report("lead-a")}, false)
 		}},
+		"a prompt then a question": {run: func(r *askedRun) {
+			r.beginPrompt("go", nil, "m1", at)
+			r.delivered([]jobevents.ChildResult{question}, false)
+		}},
 		"a prompt then a report": {run: func(r *askedRun) {
 			r.beginPrompt("go", nil, "m1", at)
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)
