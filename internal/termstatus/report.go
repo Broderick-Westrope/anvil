@@ -25,13 +25,8 @@ type Status string
 const (
 	StatusIdle    Status = "idle"
 	StatusWorking Status = "working"
-	// StatusBlocked is a window waiting on a permission prompt, the only
-	// way a window blocks on its user.
 	StatusBlocked Status = "blocked"
-	// statusDone is sent in place of idle after a run, so the terminal can
-	// flag a result the user hasn't looked at; the terminal clears it once
-	// they return to the window.
-	statusDone Status = "done"
+	statusDone    Status = "done"
 )
 
 // State is one snapshot of the window.
@@ -51,8 +46,6 @@ const (
 
 const statusClear = "\x1b]7501;state=clear\x1b\\"
 
-// statusReport is the OSC 7501 report for the window's root record. A
-// report replaces its record whole, so every one carries app and title.
 func statusReport(s State) string {
 	pairs := []string{"state=" + string(s.Status), "app=" + app}
 	if s.Status == StatusBlocked {
@@ -67,13 +60,8 @@ func statusReport(s State) string {
 	return "\x1b]7501;" + strings.Join(pairs, ":") + "\x1b\\"
 }
 
-// resumeArgs is the command that reopens the window, matching the hint
-// printed on exit, or nil when there's nothing to reopen. The command is a
-// bare name, which the terminal finds on the PATH of his shell, so an
-// upgrade that moves the binary still resumes.
 func resumeArgs(sessionID string, chief bool) []string {
 	if chief {
-		// --chief opens the marked chief in its own working directory.
 		return []string{app, "--chief"}
 	}
 	if sessionID == "" || strings.ContainsFunc(sessionID, unicode.IsControl) {
@@ -103,8 +91,7 @@ func resumeReport(token string, pid int, now time.Time, argv []string) string {
 func encode(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 // clean makes text safe for the protocols, which refuse a whole report
-// whose decoded text holds a control character: escape sequences removed,
-// other control characters turned into spaces and whitespace collapsed.
+// whose decoded text holds a control character.
 func clean(s string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -115,7 +102,6 @@ func clean(s string) string {
 	return strings.Join(strings.Fields(cleaned), " ")
 }
 
-// clip cuts s to at most n bytes without splitting a rune.
 func clip(s string, n int) string {
 	for len(s) > n {
 		_, size := utf8.DecodeLastRuneInString(s)

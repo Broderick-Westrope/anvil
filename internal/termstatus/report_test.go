@@ -40,14 +40,11 @@ func TestResumeReportMatchesTheSpecExamples(t *testing.T) {
 	}
 }
 
-// report is one decoded OSC 7501 or 7577 report.
 type report struct {
 	osc   string
 	pairs map[string]string
 }
 
-// decode splits a write into its reports and decodes the base64 values the
-// tests read.
 func decode(t *testing.T, write string) []report {
 	t.Helper()
 	var reports []report
@@ -84,7 +81,7 @@ func decode(t *testing.T, write string) []report {
 
 func TestStatusReport(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("é", 100) // 200 bytes, over the 192-byte cap.
+	long := strings.Repeat("é", 100)
 	tests := map[string]struct {
 		state State
 		want  map[string]string
@@ -144,7 +141,6 @@ func TestDebounceDelay(t *testing.T) {
 	require.Equal(t, 150*time.Millisecond, debounceDelay, "long enough to fold a short run's flicker, short enough to feel live")
 }
 
-// sink collects what a Reporter sends.
 type sink struct {
 	mu     sync.Mutex
 	writes []string
@@ -156,7 +152,6 @@ func (s *sink) send(write string) {
 	s.writes = append(s.writes, write)
 }
 
-// reports returns every report sent so far, decoded, and forgets them.
 func (s *sink) reports(t *testing.T) []report {
 	t.Helper()
 	s.mu.Lock()
@@ -169,7 +164,6 @@ func (s *sink) reports(t *testing.T) []report {
 	return all
 }
 
-// statuses returns the state of each OSC 7501 report in reports.
 func statuses(reports []report) []string {
 	var states []string
 	for _, r := range reports {
@@ -180,7 +174,6 @@ func statuses(reports []report) []string {
 	return states
 }
 
-// resumes returns the command, or "clear", of each OSC 7577 report.
 func resumes(reports []report) []string {
 	var cmds []string
 	for _, r := range reports {
@@ -205,7 +198,6 @@ func startTest(cfg Config) (*Reporter, *sink) {
 	return r, out
 }
 
-// settle lets the debounce fire and the loop go idle.
 func settle() {
 	time.Sleep(testDebounce * 2)
 	synctest.Wait()

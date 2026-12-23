@@ -131,8 +131,7 @@ func TestAWindowReportsToItsTerminalOnlyOutsideHerdr(t *testing.T) {
 		want     bool
 	}{
 		"a plain terminal": {want: true},
-		// HERDR_PANE_ID is unset, so no herdr reporter starts either.
-		"a herdr pane": {herdrEnv: "1"},
+		"a herdr pane":     {herdrEnv: "1"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

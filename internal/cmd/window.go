@@ -20,8 +20,7 @@ import (
 )
 
 type window struct {
-	herdr *herdr.Reporter
-	// status is set when the window reports to its terminal itself.
+	herdr       *herdr.Reporter
 	status      *termstatus.Reporter
 	termination *terminationWatch
 	tracker     recoveryCloser
@@ -105,7 +104,6 @@ func (w *window) exitedCleanly(ctx context.Context) bool {
 	return w.clean
 }
 
-// reportStatus passes the model's snapshot to the terminal.
 func (w *window) reportStatus(s herdr.State) {
 	w.status.Update(termstatus.State{
 		Status:       termstatus.Status(s.Status),
@@ -115,8 +113,6 @@ func (w *window) reportStatus(s herdr.State) {
 	})
 }
 
-// stopReporting stops status reports before a reload replaces the window,
-// leaving what the terminal holds for the replacement to update.
 func (w *window) stopReporting() {
 	w.herdr.Close()
 	w.status.Close(io.Discard, false)

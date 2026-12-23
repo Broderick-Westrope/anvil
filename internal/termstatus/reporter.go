@@ -45,19 +45,19 @@ type Reporter struct {
 	mu      sync.Mutex
 	latest  State
 	has     bool
-	sawBusy bool // A working/blocked snapshot arrived since the last flush.
+	sawBusy bool
 
-	wake    chan struct{} // Capacity 1.
+	wake    chan struct{}
 	stop    chan struct{}
 	done    chan struct{}
 	started sync.Once
 	closed  sync.Once
 
 	// Owned by the loop goroutine; Close reads them only after <-done.
-	shown       State // As last reported, with Status as sent.
+	shown       State
 	shownAny    bool
-	resumed     []string // Command last registered; nil when none is.
-	resumedSent bool     // A resume report was ever sent.
+	resumed     []string
+	resumedSent bool
 }
 
 // New returns a Reporter for cfg that collects snapshots until Start.
@@ -123,7 +123,6 @@ func (r *Reporter) Close(out io.Writer, ended bool) {
 		return
 	}
 	r.closed.Do(func() {
-		// A Reporter never started has no loop to wait for.
 		r.started.Do(func() { close(r.done) })
 		close(r.stop)
 		<-r.done
@@ -164,8 +163,6 @@ func (r *Reporter) loop() {
 	}
 }
 
-// flush sends the latest snapshot's reports, those that differ from what
-// was last sent, as one write.
 func (r *Reporter) flush() {
 	r.mu.Lock()
 	s := r.latest
@@ -193,9 +190,6 @@ func (r *Reporter) flush() {
 	}
 }
 
-// statusAfter is the status to show for s. An idle snapshot after a run
-// shows done, even when the run started and ended inside one debounce
-// window, and stays done until the next run or a change of session.
 func (r *Reporter) statusAfter(s State, sawBusy bool) Status {
 	if s.Status != StatusIdle || !r.shownAny {
 		return s.Status

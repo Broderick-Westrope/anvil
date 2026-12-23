@@ -23,12 +23,6 @@ const (
 	EnvModels     = "ANVIL_RELOAD_MODELS"
 )
 
-// EnvResumeToken holds the token a terminal gives the first process on a
-// pty for Program Resume reports (OSC 7577). Only the window that got it
-// may report: a tool shell, MCP server or host that kept it could register
-// its own command to run as the user after a restart. So it is removed from
-// the environment like what a reload passes, and handed only to an Anvil
-// window that replaces this one (ResumeTokenEnv).
 const EnvResumeToken = "OSC7577_TOKEN"
 
 // Passed is what a restart passes across its exec: the instance ID the
@@ -138,17 +132,12 @@ func CaptureStartup() {
 
 var passedVars = []string{EnvHandoff, EnvInstanceID, EnvLockFD, EnvModels, EnvResumeToken}
 
-// StartupResumeToken returns the Program Resume token this process
-// inherited, captured by CaptureStartup; "" when there was none.
 func StartupResumeToken() string {
 	startupMu.RLock()
 	defer startupMu.RUnlock()
 	return startupToken
 }
 
-// ResumeTokenEnv is the environment entry that passes the inherited Program
-// Resume token to an Anvil window replacing this one, or nil when there is
-// none.
 func ResumeTokenEnv() []string {
 	if token := StartupResumeToken(); token != "" {
 		return []string{EnvResumeToken + "=" + token}
