@@ -159,19 +159,16 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if jobs {
 		r.unsure = true
 	}
-	reported := false
 	for _, res := range results {
-		if res.Kind != jobevents.ResultChild || res.Source == "" {
+		switch {
+		case res.Kind != jobevents.ResultChild || res.Source == "":
 			r.unsure = true
-			continue
-		}
-		reported = true
-		if !slices.Contains(r.reporters, res.Source) {
+		case !slices.Contains(r.reporters, res.Source):
 			r.reporters = append(r.reporters, res.Source)
 		}
 	}
 	if r.wake && !r.heard {
-		r.wokeByReport = reported
+		r.wokeByReport = len(r.reporters) > 0
 	}
 	r.heard = true
 }
