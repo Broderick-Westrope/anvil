@@ -425,16 +425,15 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
         let prompt = if command { "$ " } else { "" };
         let line = format!("{prompt}{}", perm.input);
         let spans = if command { vec![Span::new(0, prompt.len()).color(p.ink4)] } else { Vec::new() };
-        out = out.child(section(if command { "The exact command" } else { "Input" }, p)).child(
+        out = out.child(section(if command { "The exact command" } else { "Input" }, p)).child(super::shell::card(
             prose(
                 rich(line, spans).key("permission-input").selectable(true).uncopied(0..prompt.len()).font(mono(13.5).lh(21.6)).color(p.ink),
             )
             .w_full()
             .py(16.0)
-            .px(20.0)
-            .fill(p.wash)
-            .radius(12.0),
-        );
+            .px(20.0),
+            p,
+        ));
     }
     let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", mono_fact(&perm.tool_name, p), p));
     if !perm.path.is_empty() {

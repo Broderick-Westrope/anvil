@@ -7,7 +7,7 @@ use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 use super::fit::clipped;
 use crate::app::State;
 use crate::model::{self, CostRow};
-use crate::theme::{self, Palette, sans};
+use crate::theme::{Palette, sans};
 
 pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -105,27 +105,17 @@ pub fn popover(s: &State, height: f32, p: &Palette) -> Option<[El; 2]> {
         .pb(6.0)
         .child(text("Total").font(sans(13.5, 600.0)).color(p.ink))
         .child(text(usd(today.total)).font(sans(13.5, 600.0)).color(p.ink));
-    let card = col()
-        .key("cost-popover")
-        .role("dialog")
-        .label("Cost today")
-        .w(340.0)
-        .max_h(height - TOP - super::palette::MODAL_FOOT)
-        .absolute(8.0, TOP)
+    let card = super::shell::popover("cost-popover", "Cost today", 340.0, (8.0, TOP), height, p)
         .pt(16.0)
         .px(8.0)
         .pb(8.0)
-        .fill(p.page)
         .radius(12.0)
-        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
         .on_press(|_: &mut State| {})
         .child(head)
         .child(col().key("cost-list").w_full().max_h(320.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(rows))
         .child(el().h(1.0).mx(4.0).mt(8.0).fill(p.line))
         .child(total);
-    let scrim = el().key("cost-scrim").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(|s: &mut State| s.cost_open = false);
-    Some([scrim, card])
+    Some([super::shell::cover("cost-scrim", |s| s.cost_open = false), card])
 }
 
 #[cfg(test)]

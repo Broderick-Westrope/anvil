@@ -4,6 +4,7 @@
 use rune::{Color, El, Icon, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::fit::{clipped, prose};
+use super::shell::{modal, scrim};
 use crate::app::State;
 use crate::decide::KEYMAP;
 use crate::palette::{Entry, Glyph, mode_word};
@@ -28,30 +29,6 @@ pub fn search(hint: bool, p: &Palette) -> El {
         return button;
     }
     button.child(text("⌘K").key("search/keys").font(sans(11.5, 500.0).lh(18.0)).color(p.ink3).group_color(p.ink2).px(4.0))
-}
-
-/// The window's room below a modal card or popover, so one that would run past it scrolls instead.
-pub(super) const MODAL_FOOT: f32 = 24.0;
-
-/// The mock's `.modal`: a card on the page colour with its light edge and deep shadow, its top at
-/// 12% of the window's `height` and no taller than the window leaves it.
-pub(super) fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El {
-    let y = height * 0.12;
-    col()
-        .key(key.to_string())
-        .role("dialog")
-        .label(label.to_string())
-        .w(w)
-        .max_h(height - y - MODAL_FOOT)
-        .absolute(x, y)
-        .fill(p.page)
-        .radius(16.0)
-        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
-}
-
-pub(super) fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
-    el().key(key.to_string()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(p.scrim).on_press(close)
 }
 
 fn glyph(glyph: Glyph, p: &Palette) -> &'static Icon {

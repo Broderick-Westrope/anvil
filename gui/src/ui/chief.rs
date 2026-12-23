@@ -709,16 +709,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
     let reason = q.chief.as_ref().map(|c| c.reason.trim().to_string()).unwrap_or_default();
     let (head, rest) = crate::model::question_title(&q.body);
     let word = if dismissed { "The chief dismissed it" } else { "The chief answered" };
-    let mut card = col()
-        .key("handled-answer")
-        .w_full()
-        .mt(40.0)
-        .pt(24.0)
-        .px(28.0)
-        .pb(20.0)
-        .gap(12.0)
-        .fill(p.wash)
-        .radius(12.0)
+    let mut card = super::shell::card(col().key("handled-answer").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).gap(12.0), p)
         .child(text(word).key("handled-answer/word").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     if !dismissed {
         let answer = memo("handled-answer-md", (q.answer.clone(), s.linking().version), || body(s, &q.answer, false, p));

@@ -7,6 +7,7 @@ use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich,
 use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
+use super::shell::{Look, card, small_button};
 use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model;
@@ -41,18 +42,19 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
 fn failure(result: &str, p: &Palette) -> El {
     let body = result.trim();
     let first = body.lines().next().unwrap_or_default().len();
-    prose(
-        rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
-            .key("failure")
-            .selectable(true)
-            .font(mono(12.5).lh(21.25))
-            .color(p.ink2),
+    card(
+        prose(
+            rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
+                .key("failure")
+                .selectable(true)
+                .font(mono(12.5).lh(21.25))
+                .color(p.ink2),
+        )
+        .w_full()
+        .py(16.0)
+        .px(20.0),
+        p,
     )
-    .w_full()
-    .py(16.0)
-    .px(20.0)
-    .fill(p.wash)
-    .radius(12.0)
 }
 
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
@@ -108,16 +110,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
 
 /// The banner under a sheet's title that says why the lead isn't working.
 fn banner(key: &str, glyph: &'static Icon, line: String, p: &Palette) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .mt(20.0)
-        .py(12.0)
-        .px(16.0)
-        .gap(12.0)
-        .items_center()
-        .fill(p.wash)
-        .radius(12.0)
+    card(row().key(key).w_full().mt(20.0).py(12.0).px(16.0).gap(12.0).items_center(), p)
         .child(icon(glyph, 16.0).color(p.ink2))
         .child(prose(text(line).font(sans(14.0, 400.0)).color(p.ink2)).grow(1.0))
 }
@@ -335,35 +328,11 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
         .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3).truncate())
         .child(el().grow(1.0));
     if cancel {
-        foot = foot.child(small("steer-cancel", "Cancel", "esc", false, p, |s, tx| s.back(tx)));
+        foot = foot.child(small_button("steer-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)));
     } else {
-        foot = foot.child(small("steer-now", "Steer now", "⌘↵", true, p, |s, tx| s.send_steer(tx)));
+        foot = foot.child(small_button("steer-now", "Steer now", "⌘↵", Look::Primary, p, |s, tx| s.send_steer(tx)));
     }
-    col()
-        .key("steerbox")
-        .w_full()
-        .fill(p.wash)
-        .radius(12.0)
-        .child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field))
-        .child(foot)
-}
-
-/// The mock's small button, `.btn.sm`, with its key on hover.
-fn small(key: &str, label: &str, hint: &str, primary: bool, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let (fill, ink, hover) = if primary { (p.ink, p.page, p.ink2) } else { (Color::TRANSPARENT, p.ink, p.hover) };
-    row()
-        .key(key.to_string())
-        .label(label.to_string())
-        .h(30.0)
-        .px(if primary { 14.0 } else { 12.0 })
-        .items_center()
-        .radius(8.0)
-        .fill(fill)
-        .child(text(label.to_string()).font(sans(13.0, 550.0)).color(ink))
-        .help("Key")
-        .help_keys([hint.to_string()])
-        .hover_fill(hover)
-        .on_press(super::guard(on))
+    card(col().key("steerbox").w_full(), p).child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field)).child(foot)
 }
 
 /// The mock's `.rcpt`: the steer's first line, then its steps.

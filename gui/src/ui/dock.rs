@@ -1,56 +1,17 @@
 //! The decision dock at the foot of the focus sheet (the mock's `#fbar`), the proposal card it
 //! edits, and the toast above it.
 
-use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
+use rune::{El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::fit::{flowing, prose};
 use super::sheet::{self, rendered};
+use super::shell::{self, Look, button, raised};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{DisplayState, Lead, Question};
 use crate::app::{Mode, State};
 use crate::leads;
 use crate::model::Target;
 use crate::theme::{self, Palette, sans, serif};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Plain,
-    /// Opens another app: its text lights on hover, never a fill, since the click hands focus
-    /// away and the hover outlives the pointer.
-    Launch,
-    Danger,
-    Primary,
-}
-
-/// A dock button; its key shows on hover, above it, as the mock's `.k` tooltip does.
-fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let (fill, ink, hover) = match look {
-        Look::Primary => (p.ink, p.page, p.ink2),
-        Look::Plain => (Color::TRANSPARENT, p.ink, p.hover),
-        Look::Launch => (Color::TRANSPARENT, p.ink2, Color::TRANSPARENT),
-        Look::Danger => (Color::TRANSPARENT, p.ink2, p.bad.alpha(0.11)),
-    };
-    row()
-        .key(key.to_string())
-        .label(label.to_string())
-        .h(36.0)
-        .px(if look == Look::Primary { 18.0 } else { 14.0 })
-        .ml(if look == Look::Primary { 4.0 } else { 0.0 })
-        .items_center()
-        .radius(8.0)
-        .fill(fill)
-        .hover_fill(hover)
-        .hover_group()
-        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink).group_color(match look {
-            Look::Danger => p.bad,
-            Look::Launch => p.ink,
-            _ => ink,
-        }))
-        .help("Key")
-        .help_keys([hint.to_string()])
-        .help_above()
-        .on_press(super::guard(on))
-}
 
 /// The bar for the selected row: a question waiting for an answer or a pending permission.
 pub fn bar(s: &State, p: &Palette) -> Option<El> {
@@ -262,15 +223,7 @@ fn permission_bar(s: &State, p: &Palette) -> El {
 pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     let proposed = !q.proposal.is_empty();
     let heading = if proposed { "The chief proposes" } else { "The chief has no proposal" };
-    let mut card = col()
-        .key("proposal")
-        .w_full()
-        .mt(40.0)
-        .pt(24.0)
-        .px(28.0)
-        .pb(20.0)
-        .fill(p.wash)
-        .radius(12.0)
+    let mut card = shell::card(col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0), p)
         .child(text(heading).font(sans(13.0, 600.0).lh(18.0)).color(p.ink2).pb(12.0));
     if let Some(reason) = q.chief.as_ref().map(|chief| chief.reason.trim()).filter(|reason| proposed && !reason.is_empty()) {
         let source = format!("**Unsure:** {reason}");
@@ -364,9 +317,8 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
         .gap(12.0)
         .items_center()
         .radius(12.0)
-        .fill(p.ink)
-        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55));
+        .fill(p.ink);
+    body = raised(body);
     if held {
         let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
         body = body

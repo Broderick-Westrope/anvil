@@ -5,7 +5,8 @@
 use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use super::fit::prose;
-use super::palette::{chip, modal, scrim};
+use super::palette::chip;
+use super::shell::{modal, scrim};
 use crate::app::State;
 use crate::sizing::{self, Column};
 use crate::theme::{Palette, sans};

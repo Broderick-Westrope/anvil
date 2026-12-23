@@ -13,6 +13,7 @@ mod palette;
 mod review;
 mod settings;
 mod sheet;
+mod shell;
 mod today;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
