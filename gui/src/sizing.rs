@@ -308,6 +308,16 @@ mod tests {
         assert!(s.data_dir.is_none(), "so a size change is never saved");
     }
 
+    #[test]
+    fn the_zoomed_scene_shows_home_at_one_and_a_half_times() {
+        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "zoomed").expect("a zoomed scene");
+        let mut rt = hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.update(|s: &mut State, _: &mut rune::Tx| setup(s));
+        rt.frame(0.0);
+        assert_eq!(rt.zoom(), 1.5);
+        assert!(rt.state.selected.is_none() && rt.find("chief-home").is_some());
+    }
+
     fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
         rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"))
     }

@@ -681,6 +681,10 @@ pub fn spec() -> AppSpec<State> {
                 s.open_keys();
             }),
             ("home", |s| scene(s, None)),
+            ("zoomed", |s| {
+                scene(s, None);
+                s.zoom = 1.5;
+            }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
             ("home-attachments", |s| {
