@@ -96,7 +96,7 @@ pub fn home(s: &State, p: &Palette) -> El {
         row()
             .key("chief-compose")
             .w_full()
-            .px(24.0)
+            .px(gutter(s))
             .pb(16.0)
             .justify_center()
             .child(super::measured(col().w_full(), theme::HOME_MEASURE, 0.0, s).child(composer(s, p))),
@@ -106,6 +106,11 @@ pub fn home(s: &State, p: &Palette) -> El {
 /// How far a compaction's chevron sits left of its words. A narrow list's entries pad by more;
 /// a wide list pads by it on both sides, and its compactions reach into that padding.
 const HANG: f32 = 18.0;
+
+/// Home's gutter at the text size, never narrower than a compaction's hang.
+fn gutter(s: &State) -> f32 {
+    theme::home_gutter(s.zoom).max(HANG)
+}
 
 fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
@@ -192,7 +197,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     list = list.child(el().key("chief-end").h(1.0));
     let scroll = col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom());
     if wide {
-        return scroll.items_center().px(24.0 - HANG).child(list);
+        return scroll.items_center().px(gutter(s) - HANG).child(list);
     }
     scroll.child(list)
 }

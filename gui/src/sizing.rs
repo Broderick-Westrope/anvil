@@ -246,6 +246,26 @@ mod tests {
     }
 
     #[test]
+    fn homes_gutters_keep_their_window_size_under_zoom_down_to_the_compactions_hang() {
+        let hang = 18.0;
+        for (zoom, want) in [(1.0, 24.0), (1.25, 24.0 / 1.25), (1.5, hang), (2.0, hang)] {
+            let mut rt = hooks(App::new(spec())).headless_runtime((1600.0, 900.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.zoom = zoom;
+                s.column = Column::Full;
+            });
+            rt.frame(0.0);
+            rt.frame(2.0);
+            let home = rect_of(&rt, "chief-home");
+            let text = rect_of(&rt, "chief-list")[0] + hang - home[0];
+            let composer = rect_of(&rt, "composer")[0] - home[0];
+            assert!((text - want).abs() < 0.01, "the conversation's gutter is {text} view points at {zoom}x, want {want}");
+            assert!((composer - want).abs() < 0.01, "the composer's gutter is {composer} view points at {zoom}x, want {want}");
+        }
+    }
+
+    #[test]
     fn saved_sizes_read_back_as_they_were_written() {
         for zoom in super::ZOOMS {
             for column in [Column::Normal, Column::Full] {

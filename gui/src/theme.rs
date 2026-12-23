@@ -106,12 +106,20 @@ pub const HOME_MEASURE: f32 = 760.0;
 /// points (`sheet_gutter`).
 pub const SHEET_GUTTER: f32 = 56.0;
 
+/// Home's side padding around its conversation and composer, in window points (`home_gutter`).
+pub const HOME_GUTTER: f32 = 24.0;
+
 /// The collapsed chief rail's width in window points (`rail_width`).
 pub const RAIL_WIDTH: f32 = 44.0;
 
 /// `SHEET_GUTTER` in view points at `zoom`, so the gutters don't grow with the text.
 pub fn sheet_gutter(zoom: f32) -> f32 {
     SHEET_GUTTER / zoom
+}
+
+/// `HOME_GUTTER` in view points at `zoom`.
+pub fn home_gutter(zoom: f32) -> f32 {
+    HOME_GUTTER / zoom
 }
 
 /// `RAIL_WIDTH` in view points at `zoom`.
