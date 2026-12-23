@@ -333,10 +333,11 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
             Ink::Quiet => spans.push(Span::new(start, line.len()).color(p.page.alpha(0.62))),
         }
     }
-    let mut body = row()
-        .key(if toast.undo.is_some() { "toast" } else { "toast-notice" })
-        .label(toast.text())
-        .h(44.0)
+    let words = rich(line, spans).font(sans(13.5, 400.0)).color(p.page);
+    let held = toast.undo.is_some();
+    let mut body = row().key(if held { "toast" } else { "toast-notice" }).label(toast.text());
+    body = if held { body.h(44.0).child(clipped(words)) } else { body.min_h(44.0).py(12.0).child(prose(words).grow(1.0).min_w(0.0)) };
+    body = body
         .min_w(280.0f32.min(room))
         .max_w(720.0f32.min(room))
         .pl(18.0)
@@ -346,9 +347,8 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
         .radius(12.0)
         .fill(p.ink)
         .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
-        .child(clipped(rich(line, spans).font(sans(13.5, 400.0)).color(p.page)));
-    if toast.undo.is_some() {
+        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55));
+    if held {
         let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
         body = body
             .child(

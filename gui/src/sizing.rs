@@ -80,15 +80,15 @@ impl State {
     pub fn set_column(&mut self, column: Column, tx: &mut Tx) {
         self.column = column;
         self.save_sizes();
-        let (words, same) = match column {
-            Column::Normal => ("Normal column", "no narrower"),
-            Column::Full => ("Full-width column", "no wider"),
+        let words = match column {
+            Column::Normal => "Normal column",
+            Column::Full => "Full-width column",
         };
         self.actions.say(words, self.clock);
         let widest_normal = crate::ui::widest_normal_pane(self);
         tx.read_layout("focus", move |s: &mut State, pane, _| {
             if pane.is_some_and(|[_, _, w, _]| w <= widest_normal + 0.5) {
-                s.actions.say(format!("{words} ({same} in a pane this narrow)"), s.clock);
+                s.actions.say(format!("{words} (already fills the pane)"), s.clock);
             }
         });
     }
@@ -323,9 +323,9 @@ mod tests {
         let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
         cmd(&mut rt, ']', Mods::default());
         assert_eq!(rt.state.column, Column::Full);
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"));
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"));
         cmd(&mut rt, '[', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Normal column (no narrower in a pane this narrow)"));
+        assert_eq!(notice(&rt).as_deref(), Some("Normal column (already fills the pane)"));
         let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
         cmd(&mut rt, ']', Mods::default());
         assert_eq!(notice(&rt).as_deref(), Some("Full-width column"), "a wide pane widens");
@@ -342,7 +342,7 @@ mod tests {
             cmd(&mut rt, '=', Mods::default());
         }
         cmd(&mut rt, ']', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"), "nor at 175%");
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"), "nor at 175%");
     }
 
     #[test]
@@ -351,7 +351,7 @@ mod tests {
         let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
         rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::FullColumn, tx));
         rt.frame(1.0 / 60.0);
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (no wider in a pane this narrow)"));
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"));
     }
 
     #[test]
@@ -548,7 +548,7 @@ mod tests {
         assert!(outside.is_empty(), "{outside:#?}");
     }
 
-    fn held_answer_and_notice(size: (f32, f32), zoom: f32, chief: bool) -> rune::Runtime<State> {
+    fn held_answer_and_notice(size: (f32, f32), zoom: f32, chief: bool, notice: &'static str) -> rune::Runtime<State> {
         let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "answer-held").expect("an answer-held scene");
         let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
         rt.window_focus(true);
@@ -556,7 +556,7 @@ mod tests {
             setup(s);
             s.zoom = zoom;
             s.chief_open = chief;
-            s.actions.say("Full-width column (no wider in a pane this narrow)", s.clock);
+            s.actions.say(notice, s.clock);
         });
         rt.frame(0.0);
         rt.frame(1.0);
@@ -565,19 +565,28 @@ mod tests {
 
     #[test]
     fn under_large_text_the_toasts_stay_inside_the_pane() {
-        for window in [1100.0, 1200.0, 1280.0] {
-            let rt = held_answer_and_notice((window, 800.0), 2.0, false);
+        let long = "Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890";
+        for (window, notice) in
+            [1100.0, 1200.0, 1280.0].into_iter().flat_map(|w| [(w, "Full-width column (already fills the pane)"), (w, long)])
+        {
+            let rt = held_answer_and_notice((window, 800.0), 2.0, false, notice);
             let pane = rect_of(&rt, "focus");
             for key in ["toast", "toast-undo", "toast-notice"] {
                 let r = rect_of(&rt, key);
                 assert!(r[0] >= pane[0] - 0.5 && r[0] + r[2] <= pane[0] + pane[2] + 0.5, "{key} {r:?} leaves {pane:?} at {window}pt");
+            }
+            let elements = rt.elements();
+            let texts: Vec<_> = elements.iter().filter(|e| e.path.contains("/toast-notice/") && e.text_size.is_some()).collect();
+            assert!(!texts.is_empty(), "the notice has its text");
+            for e in texts {
+                assert!(!e.text_cut, "the notice's {:?} is cut at {window}pt", e.text);
             }
         }
     }
 
     #[test]
     fn the_toast_draws_over_the_chiefs_overlay() {
-        let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true);
+        let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true, "Full-width column");
         let (undo, chief) = (rect_of(&rt, "toast-undo"), rect_of(&rt, "chief-pane"));
         assert!(undo[0] + undo[2] > chief[0] + 4.0, "Undo {undo:?} reaches over the chief {chief:?}");
         let (x, y) = ((chief[0] + undo[0] + undo[2]) / 2.0, undo[1] + undo[3] / 2.0);
