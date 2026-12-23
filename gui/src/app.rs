@@ -1292,12 +1292,17 @@ mod tests {
                 .into_iter()
                 .find(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.text.as_deref().is_some_and(|t| t.starts_with(text)))
                 .unwrap_or_else(|| panic!("no {text:?} in {key}"))
-                .rect
         };
         let body = line("focus-message", "The escalation policy");
         let proposal = line("proposal-text", "Before changing the policy");
-        assert!((proposal[3] - 28.0).abs() < 1.0, "one 28pt line, as the body's: {proposal:?}");
-        assert!(body[3] > 28.0 * 4.0 - 1.0, "the body wraps on the same leading: {body:?}");
+        let (body_type, proposal_type) = (body.text_style.expect("the body's type"), proposal.text_style.expect("the proposal's type"));
+        assert_eq!(
+            (proposal_type.family.as_deref(), proposal_type.size, proposal_type.line_height),
+            (body_type.family.as_deref(), body_type.size, body_type.line_height),
+            "the body's font, size and leading"
+        );
+        assert!((proposal.rect[3] - body_type.line_height).abs() < 1.0, "one line: {:?}", proposal.rect);
+        assert!(body.rect[3] > body_type.line_height * 4.0 - 1.0, "the body wraps: {:?}", body.rect);
     }
 
     #[test]
