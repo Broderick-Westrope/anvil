@@ -1905,9 +1905,9 @@ mod tests {
         }
     }
 
-    /// The window sizes and text sizes layouts must hold at: the default, and 1.5x text, which
-    /// lays the default window out in 960 view points.
-    const SIZES: [((f32, f32), f32); 2] = [((1440.0, 900.0), 1.0), ((1440.0, 900.0), 1.5)];
+    /// The window sizes and text sizes layouts must hold at: the default, and 1.5x, 1.75x and 2x
+    /// text, which lay the default window out in 960, 823 and 720 view points.
+    const SIZES: [((f32, f32), f32); 4] = [((1440.0, 900.0), 1.0), ((1440.0, 900.0), 1.5), ((1440.0, 900.0), 1.75), ((1440.0, 900.0), 2.0)];
 
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
     /// Rune doesn't check: a vertical scroll viewport's children wider than it.
