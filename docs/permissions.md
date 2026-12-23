@@ -193,8 +193,8 @@ of:
 
 `OWNER/REPO` is on gh's default host, which Anvil takes to be github.com
 only when `GH_HOST` is `github.com`, or is unset and github.com is the one
-host in gh's `hosts.yml`; with an Enterprise login too, name the host
-(`--repo github.com/OWNER/REPO`). GitHub follows a renamed or transferred
+host in gh's `hosts.yml` (Anvil doesn't read it on Windows); otherwise
+name the host (`--repo github.com/OWNER/REPO`). GitHub follows a renamed or transferred
 repository's old name, so drop an owner from the list once its
 repositories move elsewhere. Only your user config can set the option; a
 project's `.anvil/anvil.json` can't add owners.

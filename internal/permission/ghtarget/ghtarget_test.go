@@ -44,6 +44,7 @@ func TestRepos(t *testing.T) {
 		"selector mentioning http":   {cmd: "gh pr comment http-fix -R octocat/tally"},
 		"URL with .git":              {cmd: "gh issue comment http://github.com/octocat/tally.git -R octocat/tally", want: []ghtarget.Repo{tally, tallyGH}},
 		"URL in a body is text":      {cmd: "gh pr comment 5 -R octocat/tally --body https://github.com/ferryco/ferry/pull/1", want: []ghtarget.Repo{tally}},
+		"dash and a selector":        {cmd: "gh pr comment - 5 -R octocat/tally"},
 		"two selectors":              {cmd: "gh pr comment 5 6 -R octocat/tally"},
 		"issue create takes none":    {cmd: "gh issue create -R octocat/tally 5"},
 		"issue create":               {cmd: "gh issue create -R octocat/tally -t x -b y -l bug", want: []ghtarget.Repo{tally}},

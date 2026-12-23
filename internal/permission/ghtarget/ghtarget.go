@@ -272,11 +272,11 @@ func (c command) repos(args []string) ([]Repo, bool) {
 		}
 		repos = append(repos, repo)
 	}
-	for _, arg := range p.positional {
-		lower := strings.ToLower(arg)
-		if !strings.Contains(lower, "http") && !strings.Contains(lower, "://") {
-			continue
-		}
+	if len(p.positional) == 0 {
+		return repos, true
+	}
+	lower := strings.ToLower(p.positional[0])
+	if strings.Contains(lower, "http") || strings.Contains(lower, "://") {
 		repo, ok := urlRepo(lower)
 		if !ok {
 			return nil, false

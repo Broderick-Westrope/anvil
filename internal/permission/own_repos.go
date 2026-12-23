@@ -3,7 +3,6 @@ package permission
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -68,18 +67,15 @@ func ghDefaultHost() string {
 	return hosts[0]
 }
 
-// ghConfigDir is where gh keeps hosts.yml, as gh finds it.
+// ghConfigDir is where gh keeps hosts.yml, as gh finds it outside Windows.
+// On Windows gh uses %AppData%, which this doesn't look in, so the default
+// host is never taken to be github.com there.
 func ghConfigDir() string {
 	if dir := os.Getenv("GH_CONFIG_DIR"); dir != "" {
 		return dir
 	}
 	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
 		return filepath.Join(dir, "gh")
-	}
-	if runtime.GOOS == "windows" {
-		if dir := os.Getenv("AppData"); dir != "" {
-			return filepath.Join(dir, "GitHub CLI")
-		}
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "gh")
