@@ -259,7 +259,9 @@ type permissionService struct {
 	// consulted. Tests use it to change policy at that point.
 	beforeAllowCache func(CreatePermissionRequest)
 
-	sessionRoot     func(ctx context.Context, sessionID string) string
+	sessionRoot func(ctx context.Context, sessionID string) string
+	// ghDefaultHost is the host gh uses for a repository named without one.
+	ghDefaultHost   func() string
 	slotsMu         sync.Mutex
 	slots           map[string]*promptSlot
 	active          []*PermissionRequest
@@ -623,7 +625,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	if len(inputs) == 0 {
 		inputs = []string{opts.Input}
 	}
-	if ownRepo(opts, ownGitHubOwners(s.configStore)) {
+	if ownRepo(opts, ownGitHubOwners(s.configStore), s.ghDefaultHost) {
 		configRules = dropConfirm(configRules)
 	}
 	result := EvaluateAll(opts.ToolName, inputs, configRules, sessionRules)
@@ -877,6 +879,7 @@ func NewPermissionService(workingDir string, yoloLevel config.YoloLevel, configR
 		pendingRequests:     csync.NewMap[string, chan permissionResponse](),
 		slots:               make(map[string]*promptSlot),
 		configStore:         configStore,
+		ghDefaultHost:       ghDefaultHost,
 	}
 	svc.allowCache.Store(csync.NewMap[string, struct{}]())
 	svc.yoloLevel.Store(int32(yoloLevel))

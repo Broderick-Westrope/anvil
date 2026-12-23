@@ -1,11 +1,11 @@
 // Package ghtarget works out which GitHub repositories a gh command writes
 // to, so permission rules can treat the user's own repositories apart from
 // everyone else's. It answers only for commands whose target it can read
-// from the command alone, and gives up on anything else.
+// from the command alone, using only flags it knows, and gives up on
+// anything else.
 package ghtarget
 
 import (
-	"os"
 	"slices"
 	"strings"
 
@@ -13,40 +13,106 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Repo is a GitHub repository.
+// Repo is a repository a command writes to. Host is empty when the command
+// leaves it to gh's default host.
 type Repo struct {
+	Host  string
 	Owner string
 	Name  string
 }
 
-// verbs are the gh commands this answers for, each writing only to the
-// repository --repo names. Others, such as gh issue transfer or gh issue
-// develop --branch-repo, can write to a second repository.
-var verbs = map[string]map[string]bool{
-	"pr":    {"edit": true, "ready": true, "comment": true, "review": true, "close": true, "reopen": true},
-	"issue": {"create": true, "edit": true, "comment": true, "close": true, "reopen": true},
+type flagKind int
+
+const (
+	boolFlag flagKind = iota + 1
+	valueFlag
+)
+
+// command is a gh write this answers for: the flags it may carry besides
+// --repo, and how many positional arguments (a number, URL or branch that
+// picks the pull request or issue) it takes.
+type command struct {
+	flags      map[string]flagKind
+	positional int
+}
+
+var (
+	title     = map[string]flagKind{"-t": valueFlag, "--title": valueFlag}
+	body      = map[string]flagKind{"-b": valueFlag, "--body": valueFlag}
+	comment   = map[string]flagKind{"-c": valueFlag, "--comment": valueFlag}
+	commenter = map[string]flagKind{"--edit-last": boolFlag, "--create-if-none": boolFlag, "--yes": boolFlag}
+	editor    = map[string]flagKind{
+		"--add-label": valueFlag, "--remove-label": valueFlag,
+		"--add-assignee": valueFlag, "--remove-assignee": valueFlag,
+		"-m": valueFlag, "--milestone": valueFlag, "--remove-milestone": boolFlag,
+	}
+)
+
+// commands are the gh writes this answers for. Each writes only to the
+// repository --repo names. Flags that reach another repository (issue
+// relationships, a fork's head branch) or post a local file (--attach,
+// --body-file) are left out, so a command using one isn't answered for.
+var commands = map[string]command{
+	"pr edit": {flags: union(title, body, editor, map[string]flagKind{
+		"-B": valueFlag, "--base": valueFlag, "--add-reviewer": valueFlag, "--remove-reviewer": valueFlag,
+	}), positional: 1},
+	"pr ready":   {flags: map[string]flagKind{"--undo": boolFlag}, positional: 1},
+	"pr comment": {flags: union(body, commenter), positional: 1},
+	"pr review": {flags: union(body, map[string]flagKind{
+		"-a": boolFlag, "--approve": boolFlag, "-c": boolFlag, "--comment": boolFlag,
+		"-r": boolFlag, "--request-changes": boolFlag,
+	}), positional: 1},
+	"pr close":  {flags: comment, positional: 1},
+	"pr reopen": {flags: comment, positional: 1},
+	"issue create": {flags: union(title, body, map[string]flagKind{
+		"-l": valueFlag, "--label": valueFlag, "-a": valueFlag, "--assignee": valueFlag,
+		"-m": valueFlag, "--milestone": valueFlag,
+	})},
+	"issue edit":    {flags: union(title, body, editor), positional: 1},
+	"issue comment": {flags: union(body, commenter), positional: 1},
+	"issue close":   {flags: union(comment, map[string]flagKind{"-r": valueFlag, "--reason": valueFlag}), positional: 1},
+	"issue reopen":  {flags: comment, positional: 1},
+}
+
+var repoFlags = map[string]flagKind{"-R": valueFlag, "--repo": valueFlag}
+
+func union(sets ...map[string]flagKind) map[string]flagKind {
+	all := map[string]flagKind{}
+	for _, set := range sets {
+		for name, kind := range set {
+			all[name] = kind
+		}
+	}
+	return all
 }
 
 // apiPaths are the endpoint shapes under repos/OWNER/REPO/ a gh api call
-// may write to: a new or existing issue or pull request, its comments, reviews and
-// labels, or one comment. Not merging, updating a branch, settings,
-// collaborators or the repository itself.
+// may write to: a new or existing issue or pull request, its comments,
+// reviews and labels, or one comment. Not merging, updating a branch,
+// settings, collaborators or the repository itself.
 var apiPaths = []string{
 	"issues", "issues/N", "issues/N/comments", "issues/N/labels", "issues/comments/N",
 	"pulls", "pulls/N", "pulls/N/comments", "pulls/N/reviews", "pulls/comments/N",
 }
 
+// apiFlags are the gh api flags this knows; --input, which sends a local
+// file, isn't one. -F/--field can read a file too, so its values are
+// checked.
+var apiFlags = map[string]flagKind{
+	"-X": valueFlag, "--method": valueFlag, "-H": valueFlag, "--header": valueFlag,
+	"-f": valueFlag, "--raw-field": valueFlag, "-F": valueFlag, "--field": valueFlag,
+	"-q": valueFlag, "--jq": valueFlag, "-t": valueFlag, "--template": valueFlag,
+	"-p": valueFlag, "--preview": valueFlag, "--cache": valueFlag, "--hostname": valueFlag,
+	"-i": boolFlag, "--include": boolFlag, "--paginate": boolFlag, "--silent": boolFlag,
+	"--slurp": boolFlag, "--verbose": boolFlag,
+}
+
 // Repos returns the repositories cmd, a whole shell command, writes to. ok
 // is false unless cmd is one plain gh call, with no chain, pipe,
-// redirection, environment prefix or expansion, that is a gh pr or gh issue
-// write naming its repository with --repo or -R, or a gh api call to an
-// issue or pull request under repos/OWNER/REPO. A github.com URL argument
-// adds its repository too, since a URL that picks the pull request can't be
-// told from one in --body.
+// redirection, environment prefix or expansion, that is one of commands
+// naming its repository with --repo or -R, or a gh api call to an issue or
+// pull request under repos/OWNER/REPO, using only flags this knows.
 func Repos(cmd string) (repos []Repo, ok bool) {
-	if host := os.Getenv("GH_HOST"); host != "" && host != "github.com" {
-		return nil, false
-	}
 	args, ok := plainCall(cmd)
 	if !ok || len(args) < 3 || args[0] != "gh" {
 		return nil, false
@@ -54,10 +120,11 @@ func Repos(cmd string) (repos []Repo, ok bool) {
 	if args[1] == "api" {
 		return apiRepos(args[2:])
 	}
-	if !verbs[args[1]][args[2]] {
+	c, known := commands[args[1]+" "+args[2]]
+	if !known {
 		return nil, false
 	}
-	return verbRepos(args[3:])
+	return c.repos(args[3:])
 }
 
 // plainCall returns the words of cmd when it is a single simple command
@@ -94,161 +161,166 @@ func expands(word *syntax.Word) bool {
 		if !ok {
 			continue
 		}
-		if strings.ContainsAny(lit.Value, "{}*?[") || i == 0 && strings.HasPrefix(lit.Value, "~") {
+		if strings.ContainsAny(lit.Value, "{}*?[") || (i == 0 && strings.HasPrefix(lit.Value, "~")) {
 			return true
 		}
 	}
 	return false
 }
 
-// refusedFlags write somewhere this doesn't follow: issue relationships
-// that take another repository's issue, and file contents posted unseen.
-var refusedFlags = []string{
-	"--parent", "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by",
-	"--remove-blocked-by", "--add-blocking", "--remove-blocking", "--body-file", "-F",
+// parsed is one gh command's arguments read the way gh's flag parser
+// (pflag) reads them.
+type parsed struct {
+	values     map[string][]string // Each value flag's values, by the name used.
+	positional []string
 }
 
-// refused reports whether arg is a flag in refusedFlags, the attached form
-// -Fx, or the end of flags, after which gh reads --repo as an argument.
-func refused(arg string) bool {
-	flag, _, _ := strings.Cut(arg, "=")
-	return slices.Contains(refusedFlags, flag) || strings.HasPrefix(arg, "-F") || arg == "--"
-}
-
-// verbRepos reads the repositories a gh pr or issue write's arguments name.
-// It needs --repo or -R: without it gh picks a repository from the
-// directory's git remotes, which the command alone can't show.
-func verbRepos(args []string) ([]Repo, bool) {
-	var repos []Repo
-	named := false
+// parse reads args against flags. ok is false for a flag not in flags, a
+// bool flag given a value, a value flag with none, or "--".
+func parse(args []string, flags map[string]flagKind) (p parsed, ok bool) {
+	p.values = map[string][]string{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if refused(arg) {
-			return nil, false
+		var consumed bool
+		switch {
+		case arg == "--":
+			return parsed{}, false
+		case strings.HasPrefix(arg, "--"):
+			consumed, ok = p.long(arg, args[i+1:], flags)
+		case strings.HasPrefix(arg, "-") && len(arg) > 1:
+			consumed, ok = p.short(arg, args[i+1:], flags)
+		default:
+			p.positional = append(p.positional, arg)
+			ok = true
 		}
-		value, isRepoFlag, ok := repoFlag(arg)
+		if !ok {
+			return parsed{}, false
+		}
+		if consumed {
+			i++
+		}
+	}
+	return p, true
+}
+
+// long reads --name, --name=value or --name value. consumed is set when it
+// took next[0] as the value.
+func (p *parsed) long(arg string, next []string, flags map[string]flagKind) (consumed, ok bool) {
+	name, value, hasValue := strings.Cut(arg, "=")
+	switch flags[name] {
+	case boolFlag:
+		return false, !hasValue
+	case valueFlag:
+		if !hasValue {
+			if len(next) == 0 {
+				return false, false
+			}
+			value, consumed = next[0], true
+		}
+		p.values[name] = append(p.values[name], value)
+		return consumed, true
+	}
+	return false, false
+}
+
+// short reads a cluster of short flags such as -ac, where a value flag
+// takes the rest of the cluster (after an optional "=") or, when nothing
+// is left, the next argument.
+func (p *parsed) short(arg string, next []string, flags map[string]flagKind) (consumed, ok bool) {
+	for j := 1; j < len(arg); j++ {
+		name := "-" + arg[j:j+1]
+		switch flags[name] {
+		case boolFlag:
+			continue
+		case valueFlag:
+			rest := arg[j+1:]
+			value, hasValue := strings.CutPrefix(rest, "=")
+			if !hasValue && rest == "" {
+				if len(next) == 0 {
+					return false, false
+				}
+				value, consumed = next[0], true
+			} else if !hasValue {
+				value = rest
+			}
+			p.values[name] = append(p.values[name], value)
+			return consumed, true
+		}
+		return false, false
+	}
+	return false, true
+}
+
+// repos reads the repositories a gh pr or issue write names. It needs
+// --repo or -R: without it gh picks a repository from the directory's git
+// remotes, which the command alone can't show. A github.com URL that picks
+// the pull request or issue wins over --repo, so it counts too.
+func (c command) repos(args []string) ([]Repo, bool) {
+	p, ok := parse(args, union(c.flags, repoFlags))
+	if !ok || len(p.positional) > c.positional {
+		return nil, false
+	}
+	named := append(slices.Clone(p.values["--repo"]), p.values["-R"]...)
+	if len(named) == 0 {
+		return nil, false
+	}
+	var repos []Repo
+	for _, value := range named {
+		repo, ok := parseRepo(value)
 		if !ok {
 			return nil, false
 		}
-		if isRepoFlag {
-			if i > 0 && mayTakeValue(args[i-1]) {
-				// gh may read this as the previous flag's value, as in
-				// --body --repo=x, and act on the directory's repository.
-				return nil, false
-			}
-			if value == "" {
-				i++
-				if i == len(args) {
-					return nil, false
-				}
-				value = args[i]
-			}
-			repo, ok := parseRepo(value)
-			if !ok {
-				return nil, false
-			}
-			repos = append(repos, repo)
-			named = true
+		repos = append(repos, repo)
+	}
+	for _, arg := range p.positional {
+		lower := strings.ToLower(arg)
+		if !strings.Contains(lower, "http") && !strings.Contains(lower, "://") {
 			continue
 		}
-		if strings.Contains(arg, "://") || strings.Contains(strings.ToLower(arg), "http") {
-			repo, ok := urlRepo(arg)
-			if !ok {
-				return nil, false
-			}
-			if repo != (Repo{}) {
-				repos = append(repos, repo)
-			}
+		repo, ok := urlRepo(lower)
+		if !ok {
+			return nil, false
 		}
+		repos = append(repos, repo)
 	}
-	return repos, named
-}
-
-// repoFlag reads arg as gh's --repo flag the way gh's flag parser would:
-// --repo, --repo=VALUE, -R, -RVALUE or -R=VALUE. value is empty when the
-// value is the next argument. ok is false for a cluster of short flags
-// that includes R, such as -sR, whose value this won't guess at.
-func repoFlag(arg string) (value string, isRepoFlag, ok bool) {
-	switch {
-	case arg == "--repo" || arg == "-R":
-		return "", true, true
-	case strings.HasPrefix(arg, "--repo="):
-		return strings.TrimPrefix(arg, "--repo="), true, true
-	case strings.HasPrefix(arg, "-R"):
-		return strings.TrimPrefix(arg[2:], "="), true, true
-	case shortCluster(arg) && strings.Contains(arg, "R"):
-		return "", false, false
-	}
-	return "", false, true
-}
-
-// shortCluster reports whether arg is several short flags written as one,
-// such as -sR, where the last may take the next argument as its value.
-func shortCluster(arg string) bool {
-	return len(arg) > 2 && arg[0] == '-' && arg[1] != '-'
-}
-
-// mayTakeValue reports whether arg is a flag that, for all this knows,
-// takes the next argument as its value.
-func mayTakeValue(arg string) bool {
-	return strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=")
-}
-
-// apiValueFlags are the gh api flags that take a value, so the endpoint is
-// the only argument that is neither a flag nor one of their values.
-var apiValueFlags = map[string]bool{
-	"-X": true, "--method": true, "-H": true, "--header": true,
-	"-f": true, "--raw-field": true, "-F": true, "--field": true,
-	"--input": true, "-q": true, "--jq": true, "-t": true, "--template": true,
-	"-p": true, "--preview": true, "--cache": true, "--hostname": true,
+	return repos, true
 }
 
 // apiRepos reads the repository a gh api call's arguments write to.
 func apiRepos(args []string) ([]Repo, bool) {
-	var endpoints []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		flag, value, hasValue := strings.Cut(arg, "=")
-		switch {
-		case flag == "--input":
-			// The request body comes from a file nobody sees.
+	p, ok := parse(args, apiFlags)
+	if !ok || len(p.positional) != 1 {
+		return nil, false
+	}
+	for _, field := range append(slices.Clone(p.values["-F"]), p.values["--field"]...) {
+		if strings.Contains(field, "=@") {
+			// The value comes from a file nobody sees.
 			return nil, false
-		case apiValueFlags[flag]:
-			if !hasValue {
-				i++
-				if i == len(args) {
-					return nil, false
-				}
-				value = args[i]
-			}
-			if (flag == "-F" || flag == "--field") && strings.Contains(value, "=@") {
-				return nil, false
-			}
-			if flag == "--hostname" && value != "github.com" {
-				return nil, false
-			}
-		case shortCluster(arg):
-			// A cluster such as -iH hides which flag takes a value.
-			return nil, false
-		case strings.HasPrefix(arg, "-"):
-		default:
-			endpoints = append(endpoints, arg)
 		}
 	}
-	if len(endpoints) != 1 {
-		return nil, false
+	host := ""
+	for _, value := range p.values["--hostname"] {
+		if value != "github.com" {
+			return nil, false
+		}
+		host = value
 	}
-	repo, ok := apiRepo(endpoints[0])
+	repo, ok := apiRepo(p.positional[0])
 	if !ok {
 		return nil, false
+	}
+	if host != "" {
+		repo.Host = host
 	}
 	return []Repo{repo}, true
 }
 
-// apiRepo returns the repository an endpoint under
-// repos/OWNER/REPO/{issues,pulls}/ is in.
+// apiRepo returns the repository an endpoint under one of apiPaths is in.
 func apiRepo(endpoint string) (Repo, bool) {
-	endpoint = strings.TrimPrefix(endpoint, "https://api.github.com")
+	host := ""
+	if rest, found := strings.CutPrefix(endpoint, "https://api.github.com"); found {
+		endpoint, host = rest, "github.com"
+	}
 	if strings.Contains(endpoint, "..") || strings.ContainsAny(endpoint, "%?#{}\\") {
 		return Repo{}, false
 	}
@@ -256,10 +328,13 @@ func apiRepo(endpoint string) (Repo, bool) {
 	if len(parts) < 4 || parts[0] != "repos" || !slices.Contains(apiPaths, pathShape(parts[3:])) {
 		return Repo{}, false
 	}
-	return parseRepo(parts[1] + "/" + parts[2])
+	repo, ok := parseRepo(parts[1] + "/" + parts[2])
+	if host != "" {
+		repo.Host = host
+	}
+	return repo, ok
 }
 
-// pathShape writes an endpoint's parts with each number as N.
 func pathShape(parts []string) string {
 	shape := make([]string, len(parts))
 	for i, part := range parts {
@@ -271,16 +346,9 @@ func pathShape(parts []string) string {
 	return strings.Join(shape, "/")
 }
 
-// urlRepo reads an argument that may hold a URL. gh takes a pull request
-// or issue URL in place of a number, and that URL's repository wins over
-// --repo. A zero Repo with ok is an argument that only mentions http, such
-// as body text; ok is false for anything holding a URL that isn't exactly a
-// github.com repository URL, such as --flag=URL or another host.
-func urlRepo(arg string) (Repo, bool) {
-	lower := strings.ToLower(arg)
-	if !strings.Contains(lower, "://") {
-		return Repo{}, !strings.Contains(lower, "http:") && !strings.Contains(lower, "https:")
-	}
+// urlRepo reads a lower-cased argument that holds a URL. ok is false
+// unless it is exactly an http(s) github.com repository URL.
+func urlRepo(lower string) (Repo, bool) {
 	rest, found := strings.CutPrefix(lower, "https://")
 	if !found {
 		rest, found = strings.CutPrefix(lower, "http://")
@@ -296,20 +364,23 @@ func urlRepo(arg string) (Repo, bool) {
 	if len(parts) < 2 {
 		return Repo{}, false
 	}
-	return parseRepo(parts[0] + "/" + strings.TrimSuffix(parts[1], ".git"))
+	repo, ok := parseRepo(parts[0] + "/" + strings.TrimSuffix(parts[1], ".git"))
+	repo.Host = "github.com"
+	return repo, ok
 }
 
 // parseRepo reads gh's OWNER/REPO or github.com/OWNER/REPO.
 func parseRepo(s string) (Repo, bool) {
 	parts := strings.Split(s, "/")
+	host := ""
 	if len(parts) == 3 {
 		if parts[0] != "github.com" {
 			return Repo{}, false
 		}
-		parts = parts[1:]
+		host, parts = parts[0], parts[1:]
 	}
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return Repo{}, false
 	}
-	return Repo{Owner: parts[0], Name: parts[1]}, true
+	return Repo{Host: host, Owner: parts[0], Name: parts[1]}, true
 }

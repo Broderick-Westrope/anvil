@@ -169,32 +169,35 @@ that act only on them:
 }
 ```
 
-Such a command is then judged by your other rules, so standard yolo runs
-it, and `deny` rules still hold. It must be one plain command (no chain,
-pipe, redirection, environment prefix or variable) that is one of:
+Such a command is then judged by your other rules: standard yolo runs it
+unless the [bouncer](#bouncer) objects, `deny` rules still hold, and a
+session with nobody to ask, such as `anvil run`'s, runs it instead of
+denying it. It must be one plain command (no chain, pipe, redirection,
+environment prefix, variable, unquoted brace, glob or `~`) that is one
+of:
 
 - `gh pr edit`, `ready`, `comment`, `review`, `close` or `reopen`, or
   `gh issue create`, `edit`, `comment`, `close` or `reopen`, naming its
   repository with `--repo` or `-R`. Without it gh picks a repository from
   the directory's git remotes, which the command doesn't show, so it still
-  confirms. A `github.com` URL argument must be one of your repositories
-  too, since a URL that picks the pull request looks like one in `--body`.
+  confirms. Only the flags that set titles, bodies, labels, assignees,
+  reviewers, milestones, the base branch, the review verdict, a close
+  reason or comment, and `--edit-last` are understood; anything else,
+  such as `--attach`, `--body-file`, issue links like `--blocked-by`, or
+  `pr close --delete-branch`, still confirms. A `github.com` URL that
+  picks the pull request or issue must be one of your repositories too.
 - `gh api` creating or changing an issue or pull request, or its
   comments, reviews or labels, under `repos/OWNER/REPO/issues` or
-  `repos/OWNER/REPO/pulls`. Not merging, updating a branch, settings, or
-  the repository itself.
+  `repos/OWNER/REPO/pulls`. Not merging, updating a branch, settings, the
+  repository itself, `--input` or `-F field=@file`.
 
-Anything Anvil can't read for certain still confirms: `--repo` straight
-after another flag (`--body --repo=x` sets the body), a short-flag cluster
-with `R` in it, unquoted braces, globs or `~`, a URL inside another
-argument, issue links (`--parent`, `--add-blocked-by` and the like), file
-contents (`--body-file`, `gh api --input` or `-F field=@file`), and
-`GH_HOST` set to another host. GitHub follows a renamed or transferred
+`OWNER/REPO` is on gh's default host, which Anvil takes to be github.com
+only when `GH_HOST` is `github.com`, or is unset and github.com is the one
+host in gh's `hosts.yml`; with an Enterprise login too, name the host
+(`--repo github.com/OWNER/REPO`). GitHub follows a renamed or transferred
 repository's old name, so drop an owner from the list once its
 repositories move elsewhere. Only your user config can set the option; a
-project's `.anvil/anvil.json` can't add owners. With only a GitHub Enterprise login in gh,
-`OWNER/REPO` means that host; set `GH_HOST=github.com` or leave the option
-empty.
+project's `.anvil/anvil.json` can't add owners.
 
 ## Yolo Mode
 

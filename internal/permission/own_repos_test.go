@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -11,7 +12,7 @@ import (
 
 // ownRepoHarness is a yolo-standard service whose confirm rules cover gh pr
 // edit and comment, with owners as the user's own GitHub owners.
-func ownRepoHarness(t *testing.T, owners []string) *bouncerHarness {
+func ownRepoHarness(t *testing.T, owners []string, bouncer ...*fakeBouncer) *bouncerHarness {
 	t.Helper()
 	store := config.NewTestStoreWithDataPath(&config.Config{Options: &config.Options{OwnGitHubOwners: owners}}, filepath.Join(t.TempDir(), "anvil.json"))
 	rules := []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{
@@ -19,8 +20,14 @@ func ownRepoHarness(t *testing.T, owners []string) *bouncerHarness {
 		{InputPattern: "gh *pr {edit,comment} *", Action: config.PermissionConfirm},
 		{InputPattern: "gh pr comment 13*", Action: config.PermissionDeny},
 	}}}
-	h := newBouncerHarness(t, nil, "", rules, store)
+	var fake *fakeBouncer
+	mode := BouncerMode("")
+	if len(bouncer) > 0 {
+		fake, mode = bouncer[0], BouncerEnforce
+	}
+	h := newBouncerHarness(t, fake, mode, rules, store)
 	h.svc.SetYoloLevel(config.YoloStandard)
+	h.svc.ghDefaultHost = func() string { return "github.com" }
 	return h
 }
 
@@ -84,8 +91,9 @@ func TestOwnRepoOnlyForBash(t *testing.T) {
 	t.Parallel()
 	input := "gh pr edit 3 --repo octocat/tally --title x"
 	owners := []string{"octocat"}
-	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners))
-	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners))
+	github := func() string { return "github.com" }
+	require.True(t, ownRepo(CreatePermissionRequest{ToolName: "bash", Input: input}, owners, github))
+	require.False(t, ownRepo(CreatePermissionRequest{ToolName: "mcp_tally_run", Input: input}, owners, github))
 }
 
 func TestDropConfirm(t *testing.T) {
@@ -107,3 +115,78 @@ func TestDropConfirm(t *testing.T) {
 	}, dropConfirm(rules))
 	require.Len(t, rules[2].SubRules, 2, "the caller's rules are left alone")
 }
+
+func TestOwnRepoOnlyOnGitHub(t *testing.T) {
+	t.Parallel()
+	owners := []string{"octocat"}
+	req := func(input string) CreatePermissionRequest {
+		return CreatePermissionRequest{ToolName: "bash", Input: input}
+	}
+	enterprise := func() string { return "ghe.example.com" }
+	require.False(t, ownRepo(req("gh pr edit 3 -R octocat/tally -t x"), owners, enterprise), "OWNER/REPO is on the default host")
+	require.True(t, ownRepo(req("gh pr edit 3 -R github.com/octocat/tally -t x"), owners, enterprise))
+	require.False(t, ownRepo(req("gh pr edit 3 -R github.com/ferryco/ferry -t x"), owners, enterprise))
+}
+
+func TestOwnRepoStillMeetsTheBouncer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := ownRepoHarness(t, []string{"octocat"}, &fakeBouncer{outcome: AssessDeny})
+		done := requestAsync(testCtx(t), h.svc, h.req("call", "gh pr edit 3 --repo octocat/tally --title x"))
+		h.svc.Deny(waitPrompt(t, h.events), "")
+		r := waitResult(t, done)
+		require.NoError(t, r.err)
+		require.False(t, r.result.Granted, "dropping confirm hands the command to the bouncer, whose block the user sees")
+		require.Equal(t, int32(1), h.fake.calls.Load())
+	})
+}
+
+func TestGHDefaultHost(t *testing.T) {
+	writeHosts := func(t *testing.T, content string) {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv("GH_CONFIG_DIR", dir)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(content), 0o600))
+	}
+	tests := map[string]struct {
+		ghHost *string
+		hosts  string
+		want   string
+	}{
+		"only github.com":        {hosts: "github.com:\n    user: octocat\n    git_protocol: ssh\n", want: "github.com"},
+		"comment and blank line": {hosts: "# gh\n\ngithub.com:\n  user: octocat\n", want: "github.com"},
+		"an Enterprise host too": {hosts: "github.com:\n  user: a\nghe.example.com:\n  user: b\n"},
+		"only Enterprise":        {hosts: "ghe.example.com:\n  user: b\n"},
+		"no hosts.yml":           {},
+		"GH_HOST set":            {ghHost: ptr("ghe.example.com"), hosts: "github.com:\n", want: "ghe.example.com"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if tc.ghHost != nil {
+				t.Setenv("GH_HOST", *tc.ghHost)
+			} else {
+				t.Setenv("GH_HOST", "")
+				require.NoError(t, os.Unsetenv("GH_HOST"))
+			}
+			if tc.hosts != "" {
+				writeHosts(t, tc.hosts)
+			} else {
+				t.Setenv("GH_CONFIG_DIR", t.TempDir())
+			}
+			require.Equal(t, tc.want, ghDefaultHost())
+		})
+	}
+}
+
+func TestGHConfigDir(t *testing.T) {
+	t.Setenv("GH_CONFIG_DIR", "/cfg/gh")
+	require.Equal(t, "/cfg/gh", ghConfigDir())
+	t.Setenv("GH_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "/xdg")
+	require.Equal(t, filepath.Join("/xdg", "gh"), ghConfigDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "/home/octocat")
+	require.Equal(t, filepath.Join("/home/octocat", ".config", "gh"), ghConfigDir())
+}
+
+func ptr(s string) *string { return &s }
