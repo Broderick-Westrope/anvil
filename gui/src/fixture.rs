@@ -361,6 +361,22 @@ pub fn long_question() -> crate::api::Event {
     )
 }
 
+/// `@studio-alerts`'s question as the wall real leads write, a 600-character paragraph, with
+/// the chief's proposal in two paragraphs and a list and its reason for being unsure.
+pub fn structured_question() -> crate::api::Event {
+    event(
+        "lead_question.changed",
+        "question:58".into(),
+        json!({
+            "question_id": 58, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "proposed", "handle": "studio-alerts",
+            "created_at": NOW - 12 * MIN, "updated_at": i64::MAX,
+            "body": "Which pages should page the secondary at night?\n\nThe escalation policy in `alerts/policy.yaml` pages the secondary for every unacked page after 10 minutes, day or night, and the last 30 days show 23 night pages, of which 19 were the nightly export's disk warning that clears itself by morning and 4 were real outages that the primary acked within 6 minutes, so the secondary was woken 19 times for a warning nobody needed to act on and never for an outage, and the on-call doc says night pages should be outages only but nothing in the policy says which alerts count as outages, so I would need a rule for that before I change the policy file or the doc.",
+            "proposal": "Page the secondary at night only for alerts tagged `severity: critical`, and leave the export's disk warning to the morning.\n\nBefore changing the policy:\n\n- tag the 4 outage alerts `critical` in `alerts/rules.yaml`\n- add a test that a `warning` never escalates between 22:00 and 07:00\n- update the on-call doc in the same PR",
+            "chief": {"verdict": "proposed", "reason": "The on-call doc and the policy disagree, and **only Brodie** knows which one the team meant."}
+        }),
+    )
+}
+
 pub fn asks() -> Vec<crate::api::Event> {
     let ask = |id: i64, minutes: i64, body: &str, proposal: &str| {
         event(

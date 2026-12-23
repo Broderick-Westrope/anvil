@@ -783,6 +783,15 @@ mod tests {
         }
 
         #[test]
+        fn quote_takes_words_from_the_chiefs_proposal() {
+            let rt = quote_from_sheet(Target::Question(41), "Cap at 5 attempts");
+            assert_eq!(
+                rt.state.composer.text,
+                "About @pipeline-retry (question q41):\n\n> Cap at 5 attempts with exponential backoff from 2s, and treat 503 like 429. Fail the gate with the last error attached.\n\n"
+            );
+        }
+
+        #[test]
         fn a_sheet_quote_sent_first_shows_its_heading_as_the_quote_chip() {
             let mut rt = quote_from_sheet(Target::Lead("lead-lint".into()), "Reviewer flagged");
             rt.update(|s: &mut State, _: &mut rune::Tx| s.composer.insert("Which nit?"));

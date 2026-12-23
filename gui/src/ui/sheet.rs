@@ -185,9 +185,14 @@ fn ask_view(s: &State, q: &Question, p: &Palette) -> El {
     out
 }
 
+/// A sheet's body Markdown, size and leading: a question's detail, the chief's proposal and
+/// answer. Linear's comment text sits about here, a size under the title's scale that keeps a
+/// long paragraph to a comfortable measure.
+pub(super) const BODY: (f32, f32) = (17.0, 28.0);
+
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(s: &State, source: &str, p: &Palette) -> El {
-    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || markdown(s, source, 17.0, 28.0, p));
+    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || markdown(s, source, BODY.0, BODY.1, p));
     col().key("focus-message").w_full().child(body)
 }
 
@@ -215,6 +220,11 @@ pub(super) struct Look {
 impl Look {
     pub(super) fn page(body: rune::TextStyle, typed: bool, p: &Palette) -> Look {
         Look { body, typed, ink: p.ink, muted: p.ink2, link: p.accent, gap: 12.0, link_look, bare_prs: false, own_selection: true }
+    }
+
+    /// [`Look::page`] in the quiet ink of a note beside the main text, paragraphs closer.
+    pub(super) fn muted(body: rune::TextStyle, p: &Palette) -> Look {
+        Look { ink: p.ink3, muted: p.ink3, gap: 8.0, ..Look::page(body, false, p) }
     }
 
     /// A Today item's: the item's own ink for text and links, paragraphs flush, bare `#N`
@@ -407,28 +417,33 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
             .radius(12.0),
         );
     }
-    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", &perm.tool_name, true, p));
+    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", code(&perm.tool_name, p), p));
     if !perm.path.is_empty() {
-        facts = facts.child(fact("Working directory", &perm.path, true, p));
+        facts = facts.child(fact("Working directory", code(&perm.path, p), p));
     }
-    facts = facts.child(fact("Scope", "this command, once", false, p));
+    facts = facts.child(fact("Scope", prose(text("this command, once").selectable(true).font(FACT).color(p.ink2)), p));
     if command && lead.is_some() && !perm.description.is_empty() {
-        facts = facts.child(fact("The lead says", &perm.description, false, p));
+        let says = memo("permission-says-md", (perm.description.clone(), s.linking().version), || {
+            rendered(s, &perm.description, Look { ink: p.ink2, ..Look::page(FACT, false, p) }, p)
+        });
+        facts = facts.child(fact("The lead says", col().key("permission-says").w_full().child(says), p));
     }
     out.child(facts)
 }
 
-/// One row of the mock's `.kv` grid: a 112pt label, then the value in mono or serif.
-fn fact(name: &str, value: &str, code: bool, p: &Palette) -> El {
-    let value = if code {
-        text(value.to_string()).font(mono(12.5).lh(22.0)).color(p.ink)
-    } else {
-        text(value.to_string()).font(serif(15.5, 400.0).lh(24.0)).color(p.ink2)
-    };
+/// A fact's words: serif, as the mock's `.kv` values that aren't code.
+const FACT: rune::TextStyle = serif(15.5, 400.0).lh(24.0);
+
+fn code(value: &str, p: &Palette) -> El {
+    prose(text(value.to_string()).selectable(true).font(mono(12.5).lh(22.0)).color(p.ink))
+}
+
+/// One row of the mock's `.kv` grid: a 112pt label, then the value.
+fn fact(name: &str, value: El, p: &Palette) -> El {
     row()
         .w_full()
         .gap(16.0)
         .items_start()
         .child(text(name.to_string()).font(sans(13.0, 400.0).lh(22.0)).color(p.ink3).w(112.0))
-        .child(prose(value.selectable(true)).grow(1.0))
+        .child(value.grow(1.0).min_w(0.0))
 }

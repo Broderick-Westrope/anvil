@@ -702,6 +702,11 @@ pub fn spec() -> AppSpec<State> {
                 s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::long_question())));
                 s.select(Some(Target::Question(57)));
             }),
+            ("question-structured", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::structured_question())));
+                s.select(Some(Target::Question(58)));
+            }),
             ("question-edit", question_edit),
             ("ask", |s| asks(s, Some(Target::Question(61)))),
             ("ask-plain", |s| asks(s, Some(Target::Question(62)))),
@@ -1038,6 +1043,7 @@ mod tests {
             ("done-mermaid", Target::Lead("lead-lint".into())),
             ("kinds", Target::Lead("lead-ferry".into())),
             ("question-long", Target::Question(57)),
+            ("question-structured", Target::Question(58)),
             ("question-edit", Target::Question(41)),
             ("ask", Target::Question(61)),
             ("ask-plain", Target::Question(62)),
@@ -1218,6 +1224,77 @@ mod tests {
         rt.click("dock-send");
         hold_ends(&mut rt);
         assert_eq!(rt.state.actions.captured(), &[call("chief", "question.answer", json!({"id": 57, "text": "Ten minutes."}))]);
+    }
+
+    fn scene_runtime(name: &str) -> rune::Runtime<State> {
+        let mut rt = runtime(None);
+        let (_, scene) = spec().scenes.iter().find(|(scene, _)| *scene == name).copied().expect("the scene");
+        rt.update(move |s: &mut State, _: &mut Tx| scene(s));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        rt
+    }
+
+    #[test]
+    fn a_proposal_renders_its_paragraphs_and_list_as_markdown() {
+        let rt = scene_runtime("question-structured");
+        let proposal = texts_of(&rt, "proposal-text");
+        assert!(proposal.iter().any(|t| t.starts_with("Page the secondary at night") && t.contains("severity: critical")), "{proposal:?}");
+        assert!(proposal.iter().any(|t| t == "Before changing the policy:"), "its own paragraph: {proposal:?}");
+        assert!(proposal.iter().any(|t| t.contains("update the on-call doc in the same PR") && !t.contains("tag the 4")), "{proposal:?}");
+        assert!(!proposal.iter().any(|t| t.contains('`') || t.contains("\n\n") || t.contains("- tag")), "no source shows: {proposal:?}");
+    }
+
+    #[test]
+    fn the_chiefs_reason_is_its_own_markdown_block_under_the_proposal_heading() {
+        let rt = scene_runtime("question-structured");
+        let heading = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("The chief proposes")).expect("the heading").rect;
+        let reason = rect_of(&rt, "proposal-unsure");
+        let text = texts_of(&rt, "proposal-unsure").join(" ");
+        assert!(text.starts_with("Unsure:") && text.contains("only Brodie knows"), "{text}");
+        assert!(!text.contains("**"), "the reason renders: {text}");
+        assert!(reason[1] >= heading[1] + heading[3], "under the heading: {reason:?} {heading:?}");
+        assert!((reason[0] - heading[0]).abs() < 1.0, "a block of its own, not beside the heading: {reason:?} {heading:?}");
+        let proposal = rect_of(&rt, "proposal-text");
+        assert!(proposal[1] >= reason[1] + reason[3], "the proposal follows it: {proposal:?} {reason:?}");
+    }
+
+    #[test]
+    fn a_proposal_reads_at_the_sheets_body_size() {
+        let rt = scene_runtime("question-structured");
+        let line = |key: &str, text: &str| {
+            let area = rect_of(&rt, key);
+            rt.elements()
+                .into_iter()
+                .find(|e| e.rect[1] >= area[1] && e.rect[1] < area[1] + area[3] && e.text.as_deref().is_some_and(|t| t.starts_with(text)))
+                .unwrap_or_else(|| panic!("no {text:?} in {key}"))
+                .rect
+        };
+        let body = line("focus-message", "The escalation policy");
+        let proposal = line("proposal-text", "Before changing the policy");
+        assert!((proposal[3] - 28.0).abs() < 1.0, "one 28pt line, as the body's: {proposal:?}");
+        assert!(body[3] > 28.0 * 4.0 - 1.0, "the body wraps on the same leading: {body:?}");
+    }
+
+    #[test]
+    fn what_the_lead_says_about_a_permission_renders_as_markdown() {
+        let mut rt = runtime(None);
+        rt.update(|s: &mut State, _: &mut Tx| {
+            let event = crate::api::Event {
+                kind: "permission.requested".into(),
+                key: "permission:perm-2".into(),
+                data: json!({"id": "perm-2", "session_id": "lead-flaky", "tool_call_id": "call-10", "tool_name": "bash",
+                    "description": "Rerun **only** the `checkout` spec against staging", "input": "npm run e2e -- checkout", "created_at": crate::fixture::NOW}),
+                ..Default::default()
+            };
+            s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(event)));
+            s.select(Some(Target::Permission("perm-2".into())));
+        });
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let says = texts_of(&rt, "permission-says").join(" ");
+        assert!(says.starts_with("Rerun only the") && says.contains("checkout"), "{says}");
+        assert!(!says.contains('`') && !says.contains("**"), "no source shows: {says}");
     }
 
     #[test]
