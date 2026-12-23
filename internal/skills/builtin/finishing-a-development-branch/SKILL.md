@@ -120,7 +120,7 @@ cd "$path" && gh stack submit --auto
 cd "$path" && gh stack view --json     # each layer's PR number and URL
 ```
 
-`submit` pushes every layer and opens draft PRs with generated titles and bodies. Write each layer's title and body as described in `<pull_requests>`, from that layer's own commits (`git log <branch below>..<layer>`, where the bottom layer's branch below is the trunk), and set them with `gh pr edit <number> --title ... --body ...`. Start a CI watcher for each PR as described in `<ci_checks>`, and report every PR URL. Keep the worktrees.
+`submit` pushes every layer and opens draft PRs with generated titles and bodies. Write each layer's title and body as described in `<pull_requests>`, from that layer's own commits (`git log <branch below>..<layer>`, where the bottom layer's branch below is the trunk), and set them with `gh pr edit <number> --repo <owner>/<repo> --title ... --body ...` (naming the repository lets a confirm rule tell the user's own repositories apart). Start a CI watcher for each PR as described in `<ci_checks>`, and report every PR URL. Keep the worktrees.
 
 If `submit` exits 9, stacked PRs aren't enabled on the repository: tell the user and stop.
 
