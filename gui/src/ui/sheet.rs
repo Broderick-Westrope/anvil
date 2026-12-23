@@ -24,9 +24,9 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
         None => None,
     };
-    let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(8.0).fill(p.page).radius(16.0);
+    let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);
     if s.selected.is_none() {
-        pane = pane.mr(8.0).child(super::chief::home(s, p));
+        pane = pane.mr(theme::PANE_INSET).child(super::chief::home(s, p));
     }
     pane = match body {
         Some(body) => {

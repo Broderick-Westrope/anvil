@@ -307,6 +307,9 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
+/// How far below the focus pane's top the toasts start.
+const TOAST_TOP: f32 = 60.0;
+
 /// The toasts, over the top of the focus pane, which runs from `left` to `right` of the window's
 /// `width`, and above the chief's overlay and the palette's: what was sent and, while the send is
 /// held, Undo and a bar that drains as the hold runs out.
@@ -318,7 +321,14 @@ pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Opti
     let pad = 24.0;
     let room = width - left - right - 2.0 * pad;
     let line = |toast: &Toast| row().w_full().justify_center().child(toast_card(toast, s.clock, room, p));
-    Some(col().pin(Some(left), Some(8.0 + 60.0), Some(right), None).gap(8.0).px(pad).raise().children(toasts.iter().map(line)))
+    Some(
+        col()
+            .pin(Some(left), Some(theme::PANE_INSET + TOAST_TOP), Some(right), None)
+            .gap(8.0)
+            .px(pad)
+            .raise()
+            .children(toasts.iter().map(line)),
+    )
 }
 
 fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {

@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(rt.zoom(), 1.5);
         let zoomed = rect_of(&rt, "focus");
         let right = |r: [f32; 4]| r[0] + r[2];
-        assert!((right(unzoomed) - (1440.0 - 8.0)).abs() < 0.5, "{unzoomed:?}");
-        assert!((right(zoomed) - (1440.0 / 1.5 - 8.0)).abs() < 0.5, "the pane lays out in 960 view points: {zoomed:?}");
+        assert!((right(unzoomed) - (1440.0 - theme::PANE_INSET)).abs() < 0.5, "{unzoomed:?}");
+        assert!((right(zoomed) - (1440.0 / 1.5 - theme::PANE_INSET)).abs() < 0.5, "the pane lays out in 960 view points: {zoomed:?}");
     }
 }

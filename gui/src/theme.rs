@@ -109,6 +109,10 @@ pub fn sheet_gutter(zoom: f32) -> f32 {
     SHEET_GUTTER / zoom
 }
 
+/// The focus pane's inset from the window's top and foot, and from its right edge on home, where
+/// no rail is beside it.
+pub const PANE_INSET: f32 = 8.0;
+
 /// The top bar's height, which is also the window's titlebar band.
 pub const TOP_BAR: f32 = 48.0;
 
