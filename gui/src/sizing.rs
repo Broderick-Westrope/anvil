@@ -28,8 +28,13 @@ impl State {
             '0' if !ev.mods.shift => self.zoom = 1.0,
             _ => return false,
         }
+        self.actions.say(format!("Text size {}%", percent(self.zoom)), self.clock);
         true
     }
+}
+
+fn percent(k: f32) -> i32 {
+    (k * 100.0).round() as i32
 }
 
 #[cfg(test)]
@@ -86,6 +91,20 @@ mod tests {
         assert_eq!(rt.state.composer.text, "hi", "the keys type nothing");
         let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
         assert_eq!(focused.as_deref(), Some("composer-field"), "and keep the field focused");
+    }
+
+    #[test]
+    fn each_text_size_change_says_the_new_size() {
+        let mut rt = runtime();
+        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
+        cmd(&mut rt, '=', Mods::default());
+        cmd(&mut rt, '=', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Text size 125%"));
+        cmd(&mut rt, '0', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Text size 100%"));
+        cmd(&mut rt, '-', Mods::default());
+        assert_eq!(notice(&rt).as_deref(), Some("Text size 90%"));
+        assert!(rt.find("toast-notice").is_some());
     }
 
     fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
