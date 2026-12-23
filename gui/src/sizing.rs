@@ -6,6 +6,8 @@ use rune::{Key, KeyEvent, Tx};
 use crate::app::State;
 
 pub const ZOOMS: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+pub const ZOOM_MIN: f32 = ZOOMS[0];
+pub const ZOOM_MAX: f32 = ZOOMS[ZOOMS.len() - 1];
 
 /// The reading columns' width (a sheet and its dock, home's conversation and composer).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -155,11 +157,11 @@ mod tests {
         for _ in 0..10 {
             cmd(&mut rt, '=', Mods::default());
         }
-        assert_eq!(rt.state.zoom, 2.0);
+        assert_eq!(rt.state.zoom, super::ZOOM_MAX);
         for _ in 0..20 {
             cmd(&mut rt, '-', Mods::default());
         }
-        assert_eq!(rt.state.zoom, 0.8);
+        assert_eq!(rt.state.zoom, super::ZOOM_MIN);
         cmd(&mut rt, '0', Mods::default());
         assert_eq!(rt.state.zoom, 1.0, "⌘0 resets");
     }

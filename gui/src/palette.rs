@@ -228,8 +228,8 @@ impl State {
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
                 Command::Home | Command::NextNeeding | Command::Keys => true,
-                Command::BiggerText => self.zoom < crate::sizing::ZOOMS[crate::sizing::ZOOMS.len() - 1],
-                Command::SmallerText => self.zoom > crate::sizing::ZOOMS[0],
+                Command::BiggerText => self.zoom < crate::sizing::ZOOM_MAX,
+                Command::SmallerText => self.zoom > crate::sizing::ZOOM_MIN,
                 Command::ActualTextSize => self.zoom != 1.0,
                 Command::FullColumn => self.column == Column::Normal,
                 Command::NormalColumn => self.column == Column::Full,
@@ -549,9 +549,9 @@ mod tests {
         let want = [("Bigger text", "⌘="), ("Smaller text", "⌘-")];
         assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Actual text size at 100%");
         let titles = |s: &State| -> Vec<String> { s.palette_entries(">text").into_iter().map(|e| e.title).collect() };
-        rt.state.zoom = crate::sizing::ZOOMS[crate::sizing::ZOOMS.len() - 1];
+        rt.state.zoom = crate::sizing::ZOOM_MAX;
         assert_eq!(titles(&rt.state), ["Smaller text", "Actual text size"], "no Bigger text at the largest");
-        rt.state.zoom = crate::sizing::ZOOMS[0];
+        rt.state.zoom = crate::sizing::ZOOM_MIN;
         assert_eq!(titles(&rt.state), ["Bigger text", "Actual text size"], "no Smaller text at the smallest");
         rt.state.zoom = 1.0;
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
