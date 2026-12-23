@@ -63,7 +63,7 @@ pub fn palette() -> Palette {
     }
 }
 
-pub const QUEUE_MIN: f32 = 240.0;
+pub const QUEUE_MIN: f32 = 272.0;
 
 pub fn queue_width(view_width: f32, zoom: f32) -> f32 {
     (queue_window_width(view_width * zoom) / zoom).max(QUEUE_MIN)

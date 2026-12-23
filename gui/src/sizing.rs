@@ -373,7 +373,8 @@ mod tests {
         for zoom in [1.0, 1.1, 1.25] {
             let rt = sheet_at((1440.0, 900.0), zoom, true);
             let window = |key: &str| rect_of(&rt, key)[2] * zoom;
-            assert!(close(window("queue"), 316.0), "queue {} window points at {zoom}x", window("queue"));
+            let queue = 316.0f32.max(theme::QUEUE_MIN * zoom);
+            assert!(close(window("queue"), queue), "queue {} window points at {zoom}x, want {queue}", window("queue"));
             assert!(close(window("chief-rail"), theme::RAIL_WIDTH), "rail {} at {zoom}x", window("chief-rail"));
         }
         for zoom in [1.0, 1.1] {
@@ -416,7 +417,7 @@ mod tests {
     fn at_one_and_a_half_times_the_sheet_column_gets_the_room_the_chrome_gave_back() {
         let rt = sheet_at((1440.0, 900.0), 1.5, false);
         let (pane, column) = (rect_of(&rt, "focus"), rect_of(&rt, "focus-lead"));
-        assert!(column[2] > 600.0, "the column was 516 view points with the chrome zoomed; now {}", column[2]);
+        assert!(column[2] > 560.0, "the column was 516 view points with the chrome zoomed; now {}", column[2]);
         assert!((column[2] - (pane[2] - 2.0 * theme::SHEET_GUTTER / 1.5)).abs() < 0.5, "it fills the pane: {column:?} in {pane:?}");
     }
 

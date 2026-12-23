@@ -97,12 +97,18 @@ const BAR_HINT: f32 = 33.0;
 /// first, so the bar never runs past the queue column where the traffic lights take the most
 /// room.
 fn bar_fit(room: f32, amount: Option<&str>, unread: usize) -> (bool, bool) {
-    let count = if unread > 0 { unread.to_string().len() + 1 } else { 0 };
-    let cost = amount.map_or(0, |amount| amount.len() + 1);
-    let base = BAR_FIXED + BAR_CHAR * (cost + count) as f32;
+    let base = bar_base(amount, unread);
     let word = amount.is_some() && room >= base + BAR_WORD;
     let hint = room >= base + if amount.is_some() { BAR_WORD } else { 0.0 } + BAR_HINT;
     (hint, word)
+}
+
+/// The top bar's width right of the wordmark's start with search's `⌘K` and cost's "today"
+/// dropped.
+fn bar_base(amount: Option<&str>, unread: usize) -> f32 {
+    let count = if unread > 0 { unread.to_string().len() + 1 } else { 0 };
+    let cost = amount.map_or(0, |amount| amount.len() + 1);
+    BAR_FIXED + BAR_CHAR * (cost + count) as f32
 }
 
 /// The bar over the queue column, which is also the window's titlebar band: the wordmark clears
@@ -445,17 +451,31 @@ fn hosts_footer(s: &State, p: &Palette) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use super::bar_fit;
+    use super::{bar_base, bar_fit};
     use crate::theme;
 
-    /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app.
-    fn beside_traffic_lights(window: f32) -> f32 {
-        theme::queue_width(window, 1.0) - (76.0 + 12.0)
+    /// The bar's room beside the traffic lights, as `top_bar` works it out for an installed app
+    /// in a `window` points wide at `zoom`, where Rune gives the view the traffic lights' 76
+    /// window points over the zoom.
+    fn beside_traffic_lights(window: f32, zoom: f32) -> f32 {
+        theme::queue_width(window / zoom, zoom) - (76.0 / zoom + 12.0)
+    }
+
+    #[test]
+    fn at_every_text_size_the_top_bar_fits_beside_the_traffic_lights() {
+        for zoom in crate::sizing::ZOOMS {
+            for window in [1280.0, 1440.0, 1512.0, 1800.0, 2560.0] {
+                let room = beside_traffic_lights(window, zoom);
+                let base = bar_base(Some("14.12"), 2);
+                assert!(room >= base, "{room} view points beside the traffic lights in a {window}pt window at {zoom}x, want {base}");
+            }
+        }
     }
 
     #[test]
     fn the_top_bar_drops_the_hint_then_the_word_as_its_room_runs_out() {
-        let (wide, usual, narrow) = (beside_traffic_lights(2300.0), beside_traffic_lights(1600.0), beside_traffic_lights(1280.0));
+        let (wide, usual, narrow) =
+            (beside_traffic_lights(2300.0, 1.0), beside_traffic_lights(1600.0, 1.0), beside_traffic_lights(1280.0, 1.0));
         assert_eq!(bar_fit(wide, Some("14.12"), 0), (true, true), "home in a wide window shows both, as measured");
         assert_eq!(bar_fit(wide, Some("14.12"), 1), (false, true), "an unread count drops the hint first");
         assert_eq!(bar_fit(wide, Some("499.99"), 12), (false, true));
