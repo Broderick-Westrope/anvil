@@ -39,11 +39,11 @@ func TestConfirmSkipsTheUsersOwnRepositories(t *testing.T) {
 			owners: []string{"octocat"}, input: "gh pr edit 3 --repo octocat/tally --title x",
 			segments: []string{"gh pr edit 3 --repo octocat/tally --title x"}, granted: true,
 		},
-		"someone else's repo":          {owners: []string{"octocat"}, input: "gh pr edit 3 --repo ferryco/ferry --title x", prompt: true},
-		"no repo named":                {owners: []string{"octocat"}, input: "gh pr edit 3 --title x", prompt: true},
-		"no owners configured":         {input: "gh pr edit 3 --repo octocat/tally --title x", prompt: true},
-		"a deny rule still holds":      {owners: []string{"octocat"}, input: "gh pr comment 13 --repo octocat/tally --body hi"},
-		"a chain still confirms":       {owners: []string{"octocat"}, input: "gh pr edit 3 -R octocat/tally --title x && gh pr comment 4 --body hi", segments: []string{"gh pr edit 3 -R octocat/tally --title x", "gh pr comment 4 --body hi"}, prompt: true},
+		"someone else's repo":     {owners: []string{"octocat"}, input: "gh pr edit 3 --repo ferryco/ferry --title x", prompt: true},
+		"no repo named":           {owners: []string{"octocat"}, input: "gh pr edit 3 --title x", prompt: true},
+		"no owners configured":    {input: "gh pr edit 3 --repo octocat/tally --title x", prompt: true},
+		"a deny rule still holds": {owners: []string{"octocat"}, input: "gh pr comment 13 --repo octocat/tally --body hi"},
+		"a chain still confirms":  {owners: []string{"octocat"}, input: "gh pr edit 3 -R octocat/tally --title x && gh pr comment 4 --body hi", segments: []string{"gh pr edit 3 -R octocat/tally --title x", "gh pr comment 4 --body hi"}, prompt: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
