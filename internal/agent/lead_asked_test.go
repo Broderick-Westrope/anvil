@@ -394,6 +394,18 @@ func TestAskedRunRules(t *testing.T) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{quiet("lead-b"), report("lead-a")}, false)
 		}},
+		"a wake whose first notice is only a waiting lead's": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{quiet("lead-a")}, false)
+		}},
+		"a wake by a job beside a waiting lead's notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{quiet("lead-a")}, true)
+		}},
+		"a wake by a report beside the same lead's quiet notice": {run: func(r *askedRun) {
+			r.beginWake()
+			r.delivered([]jobevents.ChildResult{quiet("lead-a"), report("lead-a")}, false)
+		}, from: "lead-a"},
 		"a wake by a report then the same lead's quiet notice": {run: func(r *askedRun) {
 			r.beginWake()
 			r.delivered([]jobevents.ChildResult{report("lead-a")}, false)

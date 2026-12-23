@@ -37,8 +37,8 @@ type askedRun struct {
 	begun      bool
 	origin     *session.LeadAsked
 	wake       bool
-	// wokeByReport is set when the notice that started a wake carried a
-	// lead's report.
+	// wokeByReport is set when the only report in the notice that started
+	// a wake that could have woken it was one lead's.
 	wokeByReport bool
 	// unsure is set once the run heard something no lead's ask stands
 	// behind, which it may be acting on.
@@ -160,17 +160,23 @@ func (r *askedRun) delivered(results []jobevents.ChildResult, jobs bool) {
 	if jobs {
 		r.unsure = true
 	}
+	var wakers []string
 	for _, res := range results {
 		switch {
 		case res.Aside:
 		case res.Kind != jobevents.ResultChild || res.Source == "":
 			r.unsure = true
-		case !slices.Contains(r.reporters, res.Source):
-			r.reporters = append(r.reporters, res.Source)
+		default:
+			if !slices.Contains(r.reporters, res.Source) {
+				r.reporters = append(r.reporters, res.Source)
+			}
+			if res.Wake != jobevents.WakeNever && !slices.Contains(wakers, res.Source) {
+				wakers = append(wakers, res.Source)
+			}
 		}
 	}
 	if r.wake && !r.heard {
-		r.wokeByReport = len(r.reporters) > 0
+		r.wokeByReport = len(wakers) == 1
 	}
 	r.heard = true
 }
