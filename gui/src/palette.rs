@@ -8,6 +8,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use crate::app::{Dock, Mode, State};
 use crate::leads::STEERABLE;
 use crate::model::{self, ChangeLook, GroupKind, Kind, Target};
+use crate::sizing::Column;
 
 /// The most leads and commands a plain query lists.
 const LEADS: usize = 8;
@@ -40,8 +41,8 @@ pub enum Command {
     BiggerText,
     SmallerText,
     ActualTextSize,
-    WiderColumn,
-    NarrowerColumn,
+    FullColumn,
+    NormalColumn,
 }
 
 impl Command {
@@ -58,8 +59,8 @@ impl Command {
         Command::BiggerText,
         Command::SmallerText,
         Command::ActualTextSize,
-        Command::WiderColumn,
-        Command::NarrowerColumn,
+        Command::FullColumn,
+        Command::NormalColumn,
     ];
 
     pub fn title(self) -> &'static str {
@@ -76,8 +77,8 @@ impl Command {
             Command::BiggerText => "Bigger text",
             Command::SmallerText => "Smaller text",
             Command::ActualTextSize => "Actual text size",
-            Command::WiderColumn => "Wider column",
-            Command::NarrowerColumn => "Narrower column",
+            Command::FullColumn => "Full-width column",
+            Command::NormalColumn => "Normal column",
         }
     }
 
@@ -95,8 +96,8 @@ impl Command {
             Command::BiggerText => "⌘=",
             Command::SmallerText => "⌘-",
             Command::ActualTextSize => "⌘0",
-            Command::WiderColumn => "⌘⌥=",
-            Command::NarrowerColumn => "⌘⌥-",
+            Command::FullColumn => "⌘⌥=",
+            Command::NormalColumn => "⌘⌥-",
         }
     }
 }
@@ -231,9 +232,9 @@ impl State {
                 | Command::Keys
                 | Command::BiggerText
                 | Command::SmallerText
-                | Command::ActualTextSize
-                | Command::WiderColumn
-                | Command::NarrowerColumn => true,
+                | Command::ActualTextSize => true,
+                Command::FullColumn => self.column == Column::Normal,
+                Command::NormalColumn => self.column == Column::Full,
             })
             .collect()
     }
@@ -453,8 +454,8 @@ impl State {
             Command::BiggerText => self.step_zoom(1),
             Command::SmallerText => self.step_zoom(-1),
             Command::ActualTextSize => self.reset_zoom(),
-            Command::WiderColumn => self.step_column(1),
-            Command::NarrowerColumn => self.step_column(-1),
+            Command::FullColumn => self.set_column(Column::Full),
+            Command::NormalColumn => self.set_column(Column::Normal),
         }
     }
 
@@ -549,7 +550,10 @@ mod tests {
         let text: Vec<(String, String)> = rt.state.palette_entries(">text").into_iter().map(|e| (e.title, e.hint)).collect();
         let want = [("Bigger text", "⌘="), ("Smaller text", "⌘-"), ("Actual text size", "⌘0")];
         assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())));
-        assert_eq!(picks(&rt.state, ">column"), [Pick::Run(Command::WiderColumn), Pick::Run(Command::NarrowerColumn)]);
+        let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
+            rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
+        };
+        assert_eq!(column(&rt), [("Full-width column".to_string(), "⌘⌥=".to_string())], "one command, for the state it leads to");
         open(&mut rt);
         typed(&mut rt, ">bigger");
         press(&mut rt, Key::Enter, Mods::default());
@@ -563,11 +567,11 @@ mod tests {
         rt.state.run_command(Command::BiggerText, &mut tx);
         rt.state.run_command(Command::ActualTextSize, &mut tx);
         assert_eq!(rt.state.zoom, 1.0);
-        rt.state.run_command(Command::WiderColumn, &mut tx);
-        assert_eq!(rt.state.column, Some(1.15));
-        rt.state.run_command(Command::NarrowerColumn, &mut tx);
-        rt.state.run_command(Command::NarrowerColumn, &mut tx);
-        assert_eq!(rt.state.column, Some(0.85));
+        rt.state.run_command(Command::FullColumn, &mut tx);
+        assert_eq!(rt.state.column, crate::sizing::Column::Full);
+        assert_eq!(column(&rt), [("Normal column".to_string(), "⌘⌥-".to_string())]);
+        rt.state.run_command(Command::NormalColumn, &mut tx);
+        assert_eq!(rt.state.column, crate::sizing::Column::Normal);
     }
 
     #[test]

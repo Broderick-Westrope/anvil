@@ -448,15 +448,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
         "Chief and app",
         &[("c", "discuss this item with the chief"), ("\\", "show or hide the chief"), ("⌘K", "search and commands"), ("?", "this list")],
     ),
-    (
-        "View",
-        &[
-            ("⌘= ⌘-", "bigger or smaller text"),
-            ("⌘0", "actual text size"),
-            ("⌘⌥= ⌘⌥-", "wider or narrower column"),
-            ("⌘⌥0", "usual column width"),
-        ],
-    ),
+    ("View", &[("⌘= ⌘-", "bigger or smaller text"), ("⌘0", "actual text size"), ("⌘⌥= ⌘⌥-", "full-width or normal column")]),
 ];
 
 impl State {
@@ -524,7 +516,7 @@ mod tests {
         assert_eq!(printable, handled_keys());
         let named: BTreeSet<&str> = listed.iter().copied().filter(|k| k.chars().count() > 1).collect();
         let writing = ["Enter", "Tab", "⇧Tab", "⌘B", "⌘I", "⌘E"];
-        let view = ["⌘=", "⌘-", "⌘0", "⌘⌥=", "⌘⌥-", "⌘⌥0"];
+        let view = ["⌘=", "⌘-", "⌘0", "⌘⌥=", "⌘⌥-"];
         assert_eq!(
             named,
             BTreeSet::from_iter(["esc", "⌘↵", "⌘K"].into_iter().chain(writing).chain(view)),
@@ -549,15 +541,14 @@ mod tests {
         assert!(rt.state.palette.open, "⌘K opens the palette");
         let alt = Mods { cmd: true, alt: true, ..Mods::default() };
         let cmd = Mods { cmd: true, ..Mods::default() };
+        let (normal, full) = (crate::sizing::Column::Normal, crate::sizing::Column::Full);
         for (key, mods, want) in [
-            ('=', cmd, (1.1, Some(1.0))),
-            ('-', cmd, (1.0, Some(1.0))),
-            ('=', cmd, (1.1, Some(1.0))),
-            ('0', cmd, (1.0, Some(1.0))),
-            ('=', alt, (1.0, Some(1.15))),
-            ('-', alt, (1.0, Some(1.0))),
-            ('=', alt, (1.0, Some(1.15))),
-            ('0', alt, (1.0, Some(1.0))),
+            ('=', cmd, (1.1, normal)),
+            ('-', cmd, (1.0, normal)),
+            ('=', cmd, (1.1, normal)),
+            ('0', cmd, (1.0, normal)),
+            ('=', alt, (1.0, full)),
+            ('-', alt, (1.0, normal)),
         ] {
             rt.key(KeyEvent { key: Key::Command(key), mods });
             rt.frame(1.0 / 60.0);

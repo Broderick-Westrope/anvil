@@ -1,5 +1,5 @@
 //! Text size and the main pane's column width: the window's page zoom (`Cx::zoom`, as a
-//! browser's ⌘= and ⌘-) and a multiplier on the reading columns' measure.
+//! browser's ⌘= and ⌘-) and whether the reading columns keep their measure or fill the pane.
 
 use rune::{Key, KeyEvent};
 
@@ -8,54 +8,44 @@ use crate::app::State;
 /// The text sizes ⌘= and ⌘- step through.
 pub const ZOOMS: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
-/// The column widths ⌘⌥= and ⌘⌥- step through, as multiples of each column's measure; `None`
-/// fills the main pane.
-pub const COLUMNS: [Option<f32>; 7] = [Some(0.85), Some(1.0), Some(1.15), Some(1.3), Some(1.5), Some(1.75), None];
+/// The reading columns' width (a sheet and its dock, home's conversation and composer).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Column {
+    /// The mock's measure, centred in the main pane.
+    #[default]
+    Normal,
+    /// The whole main pane, less its gutters.
+    Full,
+}
 
 /// The level `by` steps from `at` in `levels`, held at either end; from a value off the list,
 /// the nearest level counts as the start.
-fn step<T: Copy>(levels: &[T], at: T, by: isize, distance: impl Fn(T, T) -> f32) -> T {
-    let here = (0..levels.len()).min_by(|a, b| distance(levels[*a], at).total_cmp(&distance(levels[*b], at))).unwrap_or_default();
+fn step(levels: &[f32], at: f32, by: isize) -> f32 {
+    let here = (0..levels.len()).min_by(|a, b| (levels[*a] - at).abs().total_cmp(&(levels[*b] - at).abs())).unwrap_or_default();
     levels[here.saturating_add_signed(by).min(levels.len() - 1)]
 }
 
-fn zoom_distance(a: f32, b: f32) -> f32 {
-    (a - b).abs()
-}
-
-fn column_distance(a: Option<f32>, b: Option<f32>) -> f32 {
-    match (a, b) {
-        (Some(a), Some(b)) => (a - b).abs(),
-        (None, None) => 0.0,
-        _ => f32::INFINITY,
-    }
-}
-
 impl State {
-    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it, and with ⌥ held the same
-    /// keys step the column width; true when `ev` was one.
+    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘⌥= fills the pane with
+    /// the column and ⌘⌥- gives it back its measure; true when `ev` was one.
     pub fn size_key(&mut self, ev: &KeyEvent) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl {
             return false;
         }
-        let by = match c {
-            '=' | '+' => Some(1),
-            '-' if !ev.mods.shift => Some(-1),
-            '0' if !ev.mods.shift => None,
+        match (ev.mods.alt, c) {
+            (false, '=' | '+') => self.step_zoom(1),
+            (false, '-') if !ev.mods.shift => self.step_zoom(-1),
+            (false, '0') if !ev.mods.shift => self.reset_zoom(),
+            (true, '=' | '+') => self.set_column(Column::Full),
+            (true, '-') if !ev.mods.shift => self.set_column(Column::Normal),
             _ => return false,
-        };
-        match (ev.mods.alt, by) {
-            (false, Some(by)) => self.step_zoom(by),
-            (false, None) => self.reset_zoom(),
-            (true, Some(by)) => self.step_column(by),
-            (true, None) => self.reset_column(),
         }
         true
     }
 
     pub fn step_zoom(&mut self, by: isize) {
-        self.zoom = step(&ZOOMS, self.zoom, by, zoom_distance);
+        self.zoom = step(&ZOOMS, self.zoom, by);
         self.zoom_changed();
     }
 
@@ -66,55 +56,46 @@ impl State {
 
     fn zoom_changed(&mut self) {
         self.save_sizes();
-        self.actions.say(format!("Text size {}%", percent(self.zoom)), self.clock);
+        self.actions.say(format!("Text size {}%", (self.zoom * 100.0).round() as i32), self.clock);
     }
 
-    pub fn step_column(&mut self, by: isize) {
-        self.column = step(&COLUMNS, self.column, by, column_distance);
-        self.column_changed();
-    }
-
-    pub fn reset_column(&mut self) {
-        self.column = Some(1.0);
-        self.column_changed();
-    }
-
-    fn column_changed(&mut self) {
+    pub fn set_column(&mut self, column: Column) {
+        self.column = column;
         self.save_sizes();
-        let words = match self.column {
-            Some(k) => format!("Column width {}%", percent(k)),
-            None => "Column full width".to_string(),
+        let words = match column {
+            Column::Normal => "Normal column",
+            Column::Full => "Full-width column",
         };
-        self.actions.say(words, self.clock);
+        self.actions.say(words.to_string(), self.clock);
     }
-}
-
-fn percent(k: f32) -> i32 {
-    (k * 100.0).round() as i32
 }
 
 const ZOOM_KEY: &str = "text_zoom";
 const COLUMN_KEY: &str = "column_width";
 const FULL: &str = "full";
+const NORMAL: &str = "normal";
 
-/// The sizes the live app saved, each snapped to its nearest level; the defaults when nothing
-/// readable was saved.
-pub fn saved() -> (f32, Option<f32>) {
+/// The sizes the live app saved, the zoom snapped to its nearest level; the defaults when
+/// nothing readable was saved. A column saved as an early build's multiplier reads as normal.
+pub fn saved() -> (f32, Column) {
     read(&rune::prefs::Prefs::open(crate::unread::APP_ID))
 }
 
-fn read(prefs: &rune::prefs::Prefs) -> (f32, Option<f32>) {
-    let number = |key: &str| prefs.get::<String>(key).and_then(|raw| raw.parse::<f32>().ok()).filter(|k| k.is_finite());
-    let zoom = number(ZOOM_KEY).map_or(1.0, |k| step(&ZOOMS, k, 0, zoom_distance));
+fn read(prefs: &rune::prefs::Prefs) -> (f32, Column) {
+    let zoom = prefs.get::<String>(ZOOM_KEY).and_then(|raw| raw.parse::<f32>().ok()).filter(|k| k.is_finite());
     let column = match prefs.get::<String>(COLUMN_KEY) {
-        Some(raw) if raw == FULL => None,
-        _ => number(COLUMN_KEY).map_or(Some(1.0), |k| step(&COLUMNS, Some(k), 0, column_distance)),
+        Some(raw) if raw == FULL => Column::Full,
+        _ => Column::Normal,
     };
-    (zoom, column)
+    (zoom.map_or(1.0, |k| step(&ZOOMS, k, 0)), column)
 }
 
-fn pref_values(zoom: f32, column: Option<f32>) -> [(&'static str, String); 2] {
-    [(ZOOM_KEY, zoom.to_string()), (COLUMN_KEY, column.map_or_else(|| FULL.to_string(), |k| k.to_string()))]
+fn pref_values(zoom: f32, column: Column) -> [(&'static str, String); 2] {
+    let column = match column {
+        Column::Normal => NORMAL,
+        Column::Full => FULL,
+    };
+    [(ZOOM_KEY, zoom.to_string()), (COLUMN_KEY, column.to_string())]
 }
 
 impl State {
@@ -133,6 +114,7 @@ mod tests {
     use rune::prefs::Prefs;
     use rune::{App, Env, Key, KeyEvent, Mods};
 
+    use super::Column;
     use crate::app::{State, hooks, spec};
     use crate::theme;
 
@@ -201,58 +183,49 @@ mod tests {
     }
 
     #[test]
-    fn command_option_equals_and_minus_step_the_column_width_up_to_full() {
+    fn command_option_equals_fills_the_pane_and_command_option_minus_goes_back() {
         let mut rt = runtime();
         let alt = Mods { alt: true, ..Mods::default() };
         let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
-        assert_eq!(rt.state.column, Some(1.0));
+        assert_eq!(rt.state.column, Column::Normal);
         cmd(&mut rt, '=', alt);
-        assert_eq!(rt.state.column, Some(1.15));
-        assert_eq!(notice(&rt).as_deref(), Some("Column width 115%"));
+        assert_eq!(rt.state.column, Column::Full);
+        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"));
         assert_eq!(rt.state.zoom, 1.0, "⌘⌥= leaves the text size");
-        for _ in 0..10 {
-            cmd(&mut rt, '=', alt);
-        }
-        assert_eq!(rt.state.column, None);
-        assert_eq!(notice(&rt).as_deref(), Some("Column full width"));
+        cmd(&mut rt, '=', alt);
+        assert_eq!(rt.state.column, Column::Full, "and stays full");
         cmd(&mut rt, '-', alt);
-        assert_eq!(rt.state.column, Some(1.75), "narrower from full");
-        for _ in 0..10 {
-            cmd(&mut rt, '-', alt);
-        }
-        assert_eq!(rt.state.column, Some(0.85));
-        assert_eq!(notice(&rt).as_deref(), Some("Column width 85%"));
+        assert_eq!(rt.state.column, Column::Normal);
+        assert_eq!(notice(&rt).as_deref(), Some("Normal column"));
+        cmd(&mut rt, '-', alt);
+        assert_eq!(rt.state.column, Column::Normal, "and stays normal");
+        cmd(&mut rt, '=', alt);
         cmd(&mut rt, '0', alt);
-        assert_eq!(rt.state.column, Some(1.0), "⌘⌥0 resets");
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!((rt.state.column, rt.state.zoom), (Column::Full, 1.0), "⌘⌥0 does nothing");
     }
 
     #[test]
-    fn the_column_width_sets_the_sheet_column_and_its_dock() {
+    fn at_one_and_a_half_times_a_full_column_fills_the_pane_and_a_normal_one_keeps_its_measure() {
         let alt = Mods { alt: true, ..Mods::default() };
-        let mut rt = hooks(App::new(spec())).headless_runtime((1600.0, 900.0), Env::new(true, 2.0));
-        rt.window_focus(true);
-        rt.state.select(Some(crate::model::Target::Lead("lead-lint".into())));
-        rt.frame(0.0);
-        cmd(&mut rt, '=', alt);
-        cmd(&mut rt, '=', alt);
+        let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
         let column = rect_of(&rt, "focus-lead");
-        assert!((column[2] - theme::SHEET_MEASURE * 1.3).abs() < 0.5, "column is {} wide", column[2]);
+        assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "normal: column is {} wide", column[2]);
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
-        for _ in 0..3 {
-            cmd(&mut rt, '=', alt);
-        }
-        assert_eq!(rt.state.column, None);
+        cmd(&mut rt, '=', alt);
         let pane = rect_of(&rt, "focus");
         let column = rect_of(&rt, "focus-lead");
-        assert!((column[2] - (pane[2] - 2.0 * theme::SHEET_GUTTER)).abs() < 1.0, "full: {column:?} fills {pane:?}");
+        let gutter = theme::SHEET_GUTTER / 1.5;
+        assert!((column[2] - (pane[2] - 2.0 * gutter)).abs() < 0.5, "full: {column:?} fills {pane:?}");
+        assert!(column[2] > theme::SHEET_MEASURE + 500.0, "full: {column:?}");
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
+        cmd(&mut rt, '-', alt);
+        assert!((rect_of(&rt, "focus-lead")[2] - theme::SHEET_MEASURE).abs() < 0.5, "back to normal");
     }
 
     #[test]
-    fn the_column_width_sets_homes_conversation_and_composer() {
+    fn a_full_column_widens_homes_conversation_and_composer() {
         let alt = Mods { alt: true, ..Mods::default() };
         let mut rt = hooks(App::new(spec())).headless_runtime((1600.0, 900.0), Env::new(true, 2.0));
         rt.window_focus(true);
@@ -260,26 +233,18 @@ mod tests {
         let list = rect_of(&rt, "chief-list");
         let composer = rect_of(&rt, "composer-field");
         cmd(&mut rt, '=', alt);
-        cmd(&mut rt, '=', alt);
-        rt.frame(2.0);
-        let wider = rect_of(&rt, "chief-list");
-        let pad = list[2] - theme::HOME_MEASURE;
-        assert!((wider[2] - pad - theme::HOME_MEASURE * 1.3).abs() < 0.5, "{list:?} to {wider:?}");
-        let wider_composer = rect_of(&rt, "composer-field");
-        assert!(wider_composer[2] > composer[2] + 100.0, "the composer widens too: {composer:?} to {wider_composer:?}");
-        for _ in 0..3 {
-            cmd(&mut rt, '=', alt);
-        }
         rt.frame(2.0);
         let home = rect_of(&rt, "chief-home");
         let full = rect_of(&rt, "chief-list");
-        assert!(full[2] > home[2] - 20.0, "full: {full:?} fills {home:?}");
+        assert!(full[2] > list[2] + 100.0 && full[2] > home[2] - 20.0, "full: {list:?} to {full:?} fills {home:?}");
+        let wider_composer = rect_of(&rt, "composer-field");
+        assert!(wider_composer[2] > composer[2] + 100.0, "the composer widens too: {composer:?} to {wider_composer:?}");
     }
 
     #[test]
     fn saved_sizes_read_back_as_they_were_written() {
         for zoom in super::ZOOMS {
-            for column in super::COLUMNS {
+            for column in [Column::Normal, Column::Full] {
                 let mut prefs = Prefs::memory();
                 for (key, raw) in super::pref_values(zoom, column) {
                     prefs.set(key, &raw).unwrap();
@@ -287,24 +252,30 @@ mod tests {
                 assert_eq!(super::read(&prefs), (zoom, column));
             }
         }
+        assert_eq!(super::pref_values(1.0, Column::Normal)[1].1, "normal");
+        assert_eq!(super::pref_values(1.0, Column::Full)[1].1, "full");
     }
 
     #[test]
-    fn saved_sizes_off_the_levels_snap_to_the_nearest_and_garbage_reads_as_the_default() {
-        assert_eq!(super::read(&Prefs::memory()), (1.0, Some(1.0)), "nothing saved");
+    fn saved_sizes_off_the_levels_snap_to_the_nearest_and_old_or_garbage_columns_read_as_normal() {
+        assert_eq!(super::read(&Prefs::memory()), (1.0, Column::Normal), "nothing saved");
         let mut prefs = Prefs::memory();
         prefs.set(super::ZOOM_KEY, "1.3").unwrap();
-        prefs.set(super::COLUMN_KEY, "9").unwrap();
-        assert_eq!(super::read(&prefs), (1.25, Some(1.75)));
+        prefs.set(super::COLUMN_KEY, "full").unwrap();
+        assert_eq!(super::read(&prefs), (1.25, Column::Full));
+        for old in ["0.85", "1", "1.15", "1.75", "9"] {
+            prefs.set(super::COLUMN_KEY, old).unwrap();
+            assert_eq!(super::read(&prefs).1, Column::Normal, "the old multiplier {old}");
+        }
         prefs.set(super::ZOOM_KEY, "big").unwrap();
         prefs.set(super::COLUMN_KEY, "NaN").unwrap();
-        assert_eq!(super::read(&prefs), (1.0, Some(1.0)));
+        assert_eq!(super::read(&prefs), (1.0, Column::Normal));
     }
 
     #[test]
     fn the_fixture_starts_at_the_default_sizes() {
         let s = State::fixture();
-        assert_eq!((s.zoom, s.column), (1.0, Some(1.0)));
+        assert_eq!((s.zoom, s.column), (1.0, Column::Normal));
         assert!(s.data_dir.is_none(), "so a size change is never saved");
     }
 
