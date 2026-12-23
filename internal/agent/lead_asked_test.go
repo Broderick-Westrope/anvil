@@ -553,7 +553,7 @@ func TestACallTookTheUsersInputOnlyWhenHisMessageOrAnswerReachedIt(t *testing.T)
 		lease  func(l *subagentLease)
 		want   bool
 	}{
-		"nothing":            {},
+		"nothing":              {},
 		"resumed by the chief": {params: subAgentParams{Resume: &session.Subagent{Handle: "tally-lint"}}},
 		"the user's steer": {lease: func(l *subagentLease) {
 			require.NoError(t, l.steer("use the v2 API", false, steerSender{}))
@@ -585,7 +585,7 @@ func TestACallTookTheUsersInputOnlyWhenHisMessageOrAnswerReachedIt(t *testing.T)
 		"resumed with the user's answer": {
 			params: subAgentParams{resumeOptions: resumeOptions{question: questionDelivery{id: 4}, answeredByUser: true}}, want: true,
 		},
-		"resumed with the chief's answer": {params: subAgentParams{resumeOptions: resumeOptions{question: questionDelivery{id: 4}}}},
+		"resumed with the chief's answer":             {params: subAgentParams{resumeOptions: resumeOptions{question: questionDelivery{id: 4}}}},
 		"continued after a restart, which can't tell": {params: subAgentParams{afterRestart: &restartedCall{}}, want: true},
 	}
 	for name, tc := range tests {
