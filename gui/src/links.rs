@@ -1,9 +1,9 @@
 //! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
 //! or the handle as inline code) opens that lead's sheet, closed leads included, a path to
 //! something that exists opens in its default app, compact references (`repo#12`, `ENG-123`)
-//! open on GitHub or Linear (`crate::refs`), and a `q<id>` showing in the queue or a bare `#N` one
-//! open lead's PR has opens that row or PR (`crate::today::Targets`). Unknown handles, missing
-//! paths and references nothing resolves stay text.
+//! open on GitHub or Linear (`crate::refs`), a `q<id>` showing in the queue opens that row, and in
+//! Today a bare `#N` that exactly one open lead's PR has opens that PR (`crate::today::Targets`).
+//! Unknown handles, missing paths and references nothing resolves stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};

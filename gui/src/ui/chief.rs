@@ -411,8 +411,9 @@ const QUOTE_GAP: f32 = 6.0;
 /// to the top of the scrolled area when there's no room below either, so it never covers the
 /// composer or the dock. It shows only over boxes inside the reply, sheet or Today group the
 /// offer came from, so a selection made elsewhere never shows it, and on a sheet only over boxes
-/// the chief's overlay leaves uncovered. It reads them only while an offer waits, since a view reading them re-runs on every
-/// drag move. It hides while an overlay is open, keeping the offer for when it closes.
+/// the chief's overlay leaves uncovered. It reads them only while an offer waits, since a view
+/// reading them re-runs on every drag move. It hides while an overlay is open, keeping the offer
+/// for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
     let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
     let (view, within, right) = match &offer.source {
