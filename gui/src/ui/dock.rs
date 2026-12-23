@@ -3,6 +3,7 @@
 
 use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
+use super::fit::{clipped, flowing, prose};
 use crate::actions::{self, Ink, Toast};
 use crate::api::{Lead, Question};
 use crate::app::{Mode, State};
@@ -80,7 +81,7 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
     }
     if q.is_ask() && mode == Mode::Proposal {
         return row()
-            .child(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3).truncate().grow(1.0).min_w(0.0).pr(16.0))
+            .child(clipped(text("Your answer goes to the chief").font(sans(13.0, 400.0)).color(p.ink3)).pr(16.0))
             .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
             .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
             .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
@@ -256,22 +257,16 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
         if let Some(chief) = q.chief.as_ref().filter(|chief| !chief.reason.is_empty()) {
             let line = format!("Unsure: {}", chief.reason);
             let lead_in = Span::new(0, "Unsure:".len()).bold().color(p.ink2);
-            head = head.child(
-                rich(line, vec![lead_in])
-                    .key("proposal-unsure")
-                    .selectable(true)
-                    .font(sans(13.0, 400.0).lh(18.2))
-                    .color(p.ink3)
-                    .wrap()
-                    .min_w(0.0),
-            );
+            head = head.child(flowing(
+                rich(line, vec![lead_in]).key("proposal-unsure").selectable(true).font(sans(13.0, 400.0).lh(18.2)).color(p.ink3),
+            ));
         }
     }
     let card = col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).fill(p.wash).radius(12.0).child(head);
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
         return card
-            .child(text(q.proposal.clone()).key("proposal-text").selectable(true).font(serif(20.0, 400.0).lh(30.0)).color(p.ink).wrap());
+            .child(prose(text(q.proposal.clone()).key("proposal-text").selectable(true).font(serif(20.0, 400.0).lh(30.0)).color(p.ink)));
     }
     let edit = &s.dock.answer;
     let (label, placeholder) = match mode {
@@ -332,7 +327,7 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
         .fill(p.ink)
         .border(1.0, theme::rgb(0xffffff).alpha(0.07))
         .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
-        .child(rich(line, spans).font(sans(13.5, 400.0)).color(p.page).truncate().grow(1.0).min_w(0.0));
+        .child(clipped(rich(line, spans).font(sans(13.5, 400.0)).color(p.page)));
     if toast.undo.is_some() {
         let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
         body = body

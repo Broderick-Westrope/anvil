@@ -5,6 +5,7 @@
 use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::change_glyph;
+use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
 use super::sheet::{kind_line, kvline, markdown, shows_cost, title};
 use crate::api::{Lead, LeadChange};
@@ -162,6 +163,8 @@ fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path
                 .label(label.clone())
                 .help(label)
                 .max_w(420.0)
+                .shrink()
+                .min_w(0.0)
                 .min_h(48.0)
                 .py(8.0)
                 .pl(12.0)
@@ -233,12 +236,14 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
         let part = |name: &str| format!("recorded-{at}/{name}");
         let place = if change.worktree.is_empty() { &change.repo } else { &change.worktree };
         list = list.child(
-            text(tilde(std::path::Path::new(place), home))
-                .key(part("repo"))
-                .selectable(true)
-                .font(sans(12.5, 500.0).lh(18.75))
-                .color(p.ink3)
-                .mt(4.0),
+            prose(
+                text(tilde(std::path::Path::new(place), home))
+                    .key(part("repo"))
+                    .selectable(true)
+                    .font(sans(12.5, 500.0).lh(18.75))
+                    .color(p.ink3),
+            )
+            .mt(4.0),
         );
         for (index, file) in change.files.iter().enumerate() {
             list = list.child(
@@ -333,7 +338,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
     let mut group = col().key(key.clone()).w_full().pt(10.0).pb(8.0).child(head).child(meta_line(change, &key, p));
     if !change.pr_error.is_empty() {
         group = group.child(
-            text(change.pr_error.clone()).key(part("error")).selectable(true).font(sans(12.5, 400.0)).color(p.ink3).wrap().ml(24.0).mt(4.0),
+            prose(text(change.pr_error.clone()).key(part("error")).selectable(true).font(sans(12.5, 400.0)).color(p.ink3)).ml(24.0).mt(4.0),
         );
     }
     if open && !change.commits.is_empty() {
@@ -348,9 +353,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
                     .w_full()
                     .py(4.0)
                     .gap(16.0)
-                    .child(
-                        text(file.path.clone()).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink2).truncate().grow(1.0).min_w(0.0),
-                    )
+                    .child(clipped(text(file.path.clone()).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink2)))
                     .child(
                         row()
                             .gap(8.0)
@@ -381,15 +384,7 @@ fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
                 text(short).key(part(&format!("commit-{at}/sha"))).selectable(true).font(mono(12.5).lh(18.75)).color(p.ink3),
                 vec![CopyItem::new("commit hash", commit.sha.clone())],
             ))
-            .child(
-                text(commit.subject.clone())
-                    .selectable(true)
-                    .font(sans(13.5, 400.0).lh(18.75))
-                    .color(p.ink2)
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            );
+            .child(clipped(text(commit.subject.clone()).selectable(true).font(sans(13.5, 400.0).lh(18.75)).color(p.ink2)));
         if !commit.pushed {
             line =
                 line.child(row().key(part(&format!("commit-{at}/up"))).label("Not pushed").child(icon(&theme::SEND, 12.0).color(p.ink2)));
@@ -407,7 +402,7 @@ fn meta_line(change: &LeadChange, key: &str, p: &Palette) -> El {
     let plain = |name: &str, words: String| text(words).key(part(name)).font(sans(13.0, 400.0)).color(p.ink3);
     let spans = meta.code.iter().map(|&(a, b)| Span::new(a, b).mono().size(12.5).color(p.ink2)).collect();
     let mut pieces =
-        vec![rich(meta.place.clone(), spans).key(part("place")).selectable(true).font(sans(13.0, 400.0)).color(p.ink3).wrap().min_w(0.0)];
+        vec![flowing(rich(meta.place.clone(), spans).key(part("place")).selectable(true).font(sans(13.0, 400.0)).color(p.ink3))];
     pieces.extend(meta.commits.map(|words| plain("commits", words)));
     pieces.extend(meta.unpushed.map(|n| {
         row()

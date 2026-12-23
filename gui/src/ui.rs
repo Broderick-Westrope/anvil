@@ -6,6 +6,7 @@ mod chief;
 mod cost;
 mod dock;
 mod field;
+mod fit;
 mod home;
 mod lead;
 mod palette;

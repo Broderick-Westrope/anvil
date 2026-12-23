@@ -11,6 +11,7 @@ use rune::{
     memo, rich, row, text, text_input,
 };
 
+use super::fit::{clipped, prose};
 use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
 use crate::app::State;
@@ -102,11 +103,15 @@ pub fn home(s: &State, p: &Palette) -> El {
     )
 }
 
+/// How far a compaction's chevron sits left of its words. A narrow list's entries pad by more;
+/// a wide list pads by it on both sides, and its compactions reach into that padding.
+const HANG: f32 = 18.0;
+
 fn thread(s: &State, wide: bool, p: &Palette) -> El {
     let pad = if wide { 0.0 } else { 20.0 };
     let mut list = col().key("chief-list").w_full().pt(if wide { 40.0 } else { 12.0 }).pb(24.0).gap(if wide { 32.0 } else { 40.0 });
     if wide {
-        list = list.max_w(theme::HOME_MEASURE);
+        list = list.px(HANG).max_w(theme::HOME_MEASURE + 2.0 * HANG);
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
@@ -129,12 +134,9 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
                 .px(if wide { 0.0 } else { 24.0 })
                 .py(8.0)
                 .child(text("No conversation yet").font(serif(21.0, 450.0).lh(26.0)).color(p.ink).pb(8.0))
-                .child(
-                    rich(tell, vec![Span::new(start, start + "start …".len()).italic()])
-                        .font(serif(16.0, 400.0).lh(25.6))
-                        .color(p.ink2)
-                        .wrap(),
-                ),
+                .child(prose(
+                    rich(tell, vec![Span::new(start, start + "start …".len()).italic()]).font(serif(16.0, 400.0).lh(25.6)).color(p.ink2),
+                )),
         );
     }
     let hidden = held.len().saturating_sub(chat::SHOWN);
@@ -190,7 +192,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     list = list.child(el().key("chief-end").h(1.0));
     let scroll = col().key("chief-msgs").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::stick_bottom());
     if wide {
-        return scroll.items_center().px(24.0).child(list);
+        return scroll.items_center().px(24.0 - HANG).child(list);
     }
     scroll.child(list)
 }
@@ -258,7 +260,7 @@ fn wake_ended(key: &str, finish: &str, pad: f32, p: &Palette) -> El {
         "content_filter" => ("A wake turn was refused".to_string(), p.bad),
         other => (format!("A wake turn ended: {other}"), p.ink3),
     };
-    text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink).px(pad)
+    prose(text(words).key(format!("chief-wake-ended-{key}")).font(sans(13.0, 400.0)).color(ink)).px(pad)
 }
 
 fn compact_tokens(n: u64) -> String {
@@ -291,10 +293,10 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             .w_full()
             .px(pad)
             .gap(4.0)
-            .child(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad).wrap());
+            .child(prose(text(FAILED_COMPACTION).key(part("failed")).font(sans(13.0, 400.0)).color(p.bad)));
         let details = line.text();
         if !details.is_empty() {
-            failed = failed.child(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3).wrap());
+            failed = failed.child(prose(text(details).key(part("details")).font(sans(12.5, 400.0)).color(p.ink3)));
         }
         return failed;
     };
@@ -305,13 +307,14 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
         .label("Context compacted")
         .help(if open { "Hide the summary" } else { "Show the summary" })
         .items_center()
+        .pl(HANG)
         .hover_group()
         .child(
             icon(if open { &theme::DOWN } else { &theme::RIGHT }, 12.0)
                 .key(part("chevron"))
                 .color(p.ink3)
                 .group_color(p.ink)
-                .absolute(-18.0, 3.0),
+                .absolute(0.0, 3.0),
         )
         .child(
             text(compaction_words(done.tokens_before, done.tokens_after, line.at, s.wall()))
@@ -326,14 +329,15 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
                 s.compactions_open.insert(id.clone());
             }
         }));
-    let mut out = col().key(key.clone()).w_full().px(pad).gap(12.0).child(head);
+    let reach = if pad == 0.0 { HANG } else { 0.0 };
+    let mut out = col().key(key.clone()).mx(-reach).pl(pad + reach - HANG).pr(pad + reach).gap(12.0).child(head);
     if open {
         out = out.child(
             col()
                 .key(part("summary"))
                 .w_full()
-                .pl(12.0)
-                .child(el().key(part("rule")).w(2.0).h_full().fill(p.line).absolute(0.0, 0.0))
+                .pl(HANG + 12.0)
+                .child(el().key(part("rule")).w(2.0).h_full().fill(p.line).absolute(HANG, 0.0))
                 .child(markdown(s, &done.summary, 16.0, 25.9, p)),
         );
     }
@@ -353,13 +357,12 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
             let handle = quote.split_whitespace().next().unwrap_or_default().len();
             body = body.child(
                 row().key(part("quote")).w_full().pl(12.0).py(2.0).child(el().w(2.0).h_full().fill(p.line).absolute(0.0, 0.0)).child(
-                    rich(quote.to_string(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
-                        .selectable(true)
-                        .font(sans(13.0, 400.0))
-                        .color(p.ink3)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
+                    clipped(
+                        rich(quote.to_string(), vec![Span::new(0, handle).weight(600.0).color(p.ink2)])
+                            .selectable(true)
+                            .font(sans(13.0, 400.0))
+                            .color(p.ink3),
+                    ),
                 ),
             );
         }
@@ -503,17 +506,9 @@ fn composer(s: &State, p: &Palette) -> El {
                 .items_center()
                 .radius(8.0)
                 .fill(p.wash)
-                .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink))
-                .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3))
-                .child(
-                    text(attach.snippet.clone())
-                        .key("chief-chip/snippet")
-                        .font(serif(14.0, 400.0).italic())
-                        .color(p.ink2)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
+                .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink).truncate())
+                .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3).truncate())
+                .child(clipped(text(attach.snippet.clone()).key("chief-chip/snippet").font(serif(14.0, 400.0).italic()).color(p.ink2)))
                 .child(
                     row()
                         .key("chief-chip-remove")
@@ -696,7 +691,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
                         .gap(6.0)
                         .items_center()
                         .child(icon(&theme::ARROW, 12.0).color(p.ink4))
-                        .child(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink).truncate().grow(1.0).min_w(0.0)),
+                        .child(clipped(text(item.status.clone()).font(sans(13.0, 400.0).lh(17.5)).color(p.ink))),
                 ),
         )
         .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(target.clone())));

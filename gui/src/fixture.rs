@@ -3,7 +3,9 @@
 //! one from an ordinary session (not), built by feeding snapshots through the same path live data
 //! takes.
 
-use serde_json::json;
+use std::cell::Cell;
+
+use serde_json::{Value, json};
 
 use crate::api::Endpoint;
 use crate::model::{Model, Update};
@@ -14,6 +16,86 @@ use crate::wire::StreamMsg;
 pub const NOW: i64 = 1_797_779_520_000;
 
 const MIN: i64 = 60_000;
+
+/// A path whose file name has nowhere to break, wider than any card, that [`stretched`] appends
+/// to human text.
+pub const LONG_TOKEN: &str = "~/dev/tidepool/charts/tidepool_tide_decay_backfill_for_the_november_ferry_schedule_and_the_studio_site_export_with_every_gate_owner_and_its_rollout_date.json";
+
+/// The fields [`stretched`] lengthens: text a person reads. IDs, keys, handles, states, kinds,
+/// URLs, hashes and times stay as they are.
+const TEXT_FIELDS: &[&str] = &[
+    "label",
+    "result",
+    "body",
+    "proposal",
+    "answer",
+    "reason",
+    "waiting_on",
+    "error",
+    "pr_error",
+    "subject",
+    "path",
+    "branch",
+    "worktree",
+    "repo",
+    "title",
+    "lead_title",
+    "content",
+    "active_form",
+    "text",
+    "description",
+    "summary",
+    "input",
+];
+
+thread_local! {
+    static STRETCHING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` with every fixture it builds stretched: each non-empty human text field gains a space
+/// and [`LONG_TOKEN`], so layouts are tested against words wider than their boxes.
+pub fn stretched<R>(f: impl FnOnce() -> R) -> R {
+    STRETCHING.set(true);
+    let out = f();
+    STRETCHING.set(false);
+    out
+}
+
+/// `value` with its human text stretched, while [`stretched`] runs.
+fn stretch(mut value: Value) -> Value {
+    if STRETCHING.get() {
+        lengthen(&mut value);
+    }
+    value
+}
+
+fn lengthen(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                match field {
+                    // A string holding JSON (a tool call's input) is data, not text.
+                    Value::String(text) if TEXT_FIELDS.contains(&name.as_str()) && !text.is_empty() && !text.starts_with('{') => {
+                        text.push(' ');
+                        text.push_str(LONG_TOKEN);
+                    }
+                    _ => lengthen(field),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(lengthen),
+        _ => {}
+    }
+}
+
+/// `text`, stretched while [`stretched`] runs.
+fn stretch_text(text: &str) -> String {
+    if STRETCHING.get() { format!("{text} {LONG_TOKEN}") } else { text.to_string() }
+}
+
+fn event(kind: &str, key: String, data: Value) -> crate::api::Event {
+    crate::api::Event { kind: kind.into(), key, data: stretch(data), ..Default::default() }
+}
 
 fn endpoint(key: &str, dir: &str, chiefs: &[&str]) -> Endpoint {
     Endpoint {
@@ -28,8 +110,8 @@ fn endpoint(key: &str, dir: &str, chiefs: &[&str]) -> Endpoint {
     }
 }
 
-fn snapshot(global: serde_json::Value) -> StreamMsg {
-    StreamMsg::Snapshot(serde_json::from_value(json!({"seq": "e1.10", "scopes": {"global": global}})).expect("fixture snapshot"))
+fn snapshot(global: Value) -> StreamMsg {
+    StreamMsg::Snapshot(serde_json::from_value(json!({"seq": "e1.10", "scopes": {"global": stretch(global)}})).expect("fixture snapshot"))
 }
 
 /// The done lead with one change, an open PR whose checks pass, reporting `result`.
@@ -164,7 +246,7 @@ pub fn model() -> Model {
         })),
     ));
     model.apply(Update::Usage(
-        serde_json::from_value(json!({
+        serde_json::from_value(stretch(json!({
             "from": NOW - 15 * 60 * MIN, "to": NOW,
             "chiefs": [{
                 "chief_session_id": "chief-topics", "cost": 14.12, "own_cost": 3.18,
@@ -177,7 +259,7 @@ pub fn model() -> Model {
                     {"session_id": "abe2ac90-unnamed", "cost": 0.35}
                 ]
             }]
-        }))
+        })))
         .expect("fixture usage"),
     ));
     model
@@ -187,10 +269,10 @@ pub fn model() -> Model {
 /// a host that sends no `commits`, and local work in `wtp`, the lead's two commits not pushed
 /// and no range for Revu.
 pub fn two_changes() -> crate::api::Event {
-    crate::api::Event {
-        kind: "lead.changed".into(),
-        key: "lead:lead-sse".into(),
-        data: json!({
+    event(
+        "lead.changed",
+        "lead:lead-sse".into(),
+        json!({
             "session_id": "lead-sse", "chief_session_id": "chief-topics", "handle": "anvil-serve-sse",
             "label": "serve: SSE event stream for the GUI", "display_state": "done", "state_since": NOW - 31 * MIN,
             "created_at": NOW - 95 * MIN, "cost": 3.80,
@@ -209,8 +291,7 @@ pub fn two_changes() -> crate::api::Event {
                 ]
             }]
         }),
-        ..Default::default()
-    }
+    )
 }
 
 /// The row kinds the main fixture lacks, for the `kinds` scene: a done lead whose PR is approved
@@ -245,43 +326,38 @@ pub fn row_kinds() -> Vec<crate::api::Event> {
             "waiting_on": "job: #427 review"
         }
     ]);
-    let serde_json::Value::Array(leads) = leads else { unreachable!("a JSON array") };
+    let Value::Array(leads) = leads else { unreachable!("a JSON array") };
     leads
         .into_iter()
-        .map(|lead| crate::api::Event {
-            kind: "lead.changed".into(),
-            key: format!("lead:{}", lead["session_id"].as_str().expect("fixture session ID")),
-            data: lead,
-            ..Default::default()
-        })
+        .map(|lead| event("lead.changed", format!("lead:{}", lead["session_id"].as_str().expect("fixture session ID")), lead))
         .collect()
 }
 
 /// `@studio-alerts`'s question as one long paragraph with inline code and no blank line, the
 /// shape real leads write.
 pub fn long_question() -> crate::api::Event {
-    crate::api::Event {
-        kind: "lead_question.changed".into(),
-        key: "question:57".into(),
-        data: json!({
+    event(
+        "lead_question.changed",
+        "question:57".into(),
+        json!({
             "question_id": 57, "lead_id": "lead-alerts", "chief_id": "chief-topics", "state": "open", "handle": "studio-alerts",
             "created_at": NOW - 31 * MIN, "updated_at": i64::MAX,
             "body": "Should an unacked page escalate to the secondary after 5 minutes or 10? `alerts/escalate.go` hard-codes `SecondaryAfter = 10 * time.Minute`, and the last 30 days show 4 pages acked between minute 5 and 10, all by the primary, so 5 would have woken the secondary 4 times for nothing. The on-call doc (`docs/oncall.md`) says 5 but was written before the paging change in commit fe8b8e7a6c1394b96c3e3ac2658567ca9d69126c. I can change the constant and the doc together once you pick, or leave both at 10."
         }),
-        ..Default::default()
-    }
+    )
 }
 
 pub fn asks() -> Vec<crate::api::Event> {
-    let ask = |id: i64, minutes: i64, body: &str, proposal: &str| crate::api::Event {
-        kind: "lead_question.changed".into(),
-        key: format!("question:{id}"),
-        data: json!({
-            "question_id": id, "lead_id": "chief-topics", "chief_id": "chief-topics",
-            "state": if proposal.is_empty() { "open" } else { "proposed" }, "body": body, "proposal": proposal,
-            "created_at": NOW - minutes * MIN, "notified_at": NOW - minutes * MIN, "updated_at": NOW - minutes * MIN
-        }),
-        ..Default::default()
+    let ask = |id: i64, minutes: i64, body: &str, proposal: &str| {
+        event(
+            "lead_question.changed",
+            format!("question:{id}"),
+            json!({
+                "question_id": id, "lead_id": "chief-topics", "chief_id": "chief-topics",
+                "state": if proposal.is_empty() { "open" } else { "proposed" }, "body": body, "proposal": proposal,
+                "created_at": NOW - minutes * MIN, "notified_at": NOW - minutes * MIN, "updated_at": NOW - minutes * MIN
+            }),
+        )
     };
     vec![
         ask(
@@ -304,7 +380,7 @@ pub fn diagram_report() -> crate::api::Event {
     let lead = lint_lead(
         "**Gate owners now come from CODEOWNERS.**\n\n```mermaid\nflowchart LR\n  co[CODEOWNERS] --> lint[gate-owner rule]\n  cfg[gate config] --> lint\n  lint -->|warning until 15 Jan| ci[CI]\n```\n\nThe rule reads both and warns on a gate with no owner.",
     );
-    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
+    event("lead.changed", "lead:lead-lint".into(), lead)
 }
 
 /// `lead-lint` with a `Read:` line naming its PR and two documents, written to the user's own temp folder so
@@ -322,7 +398,14 @@ pub fn read_report() -> crate::api::Event {
         "**Gate owners now come from CODEOWNERS.** The rule warns on a gate with no owner until 15 Jan, then fails.\n\nRecorded: `{dir}/notes.md`, commit 4f1c2d9\nRead: https://github.com/example/tally/pull/412, `{dir}/{}`, `{dir}/{}`",
         docs[0], docs[1]
     ));
-    crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data: lead, ..Default::default() }
+    event("lead.changed", "lead:lead-lint".into(), lead)
+}
+
+/// `lead-lint` after its PR lookup failed, for the error line under its change.
+pub fn failed_lookup() -> crate::api::Event {
+    let mut lead = lint_lead(LINT_REPORT);
+    lead["changes"][0]["pr_error"] = json!("gh pr view failed: HTTP 502 from api.github.com");
+    event("lead.changed", "lead:lead-lint".into(), lead)
 }
 
 /// A small PNG, as Rune hands over a pasted screenshot.
@@ -347,10 +430,10 @@ pub fn attached_notes() -> std::path::PathBuf {
 pub fn gate_messages() -> serde_json::Value {
     let at = |minutes: i64| NOW - minutes * MIN;
     let secs = |minutes: i64| at(minutes) / 1000;
-    let call = |id: &str, name: &str, input: serde_json::Value, minutes: i64, finished: bool| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": input.to_string(), "finished": finished, "started_at": at(minutes)}});
+    let call = |id: &str, name: &str, input: Value, minutes: i64, finished: bool| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": stretch(input).to_string(), "finished": finished, "started_at": at(minutes)}});
     let result = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content}});
     let failed = |id: &str, name: &str, content: &str| json!({"type": "tool_result", "data": {"tool_call_id": id, "name": name, "content": content, "metadata": json!({"exit_code": 1, "output": content}).to_string()}});
-    let message = |id: &str, role: &str, minutes: i64, parts: Vec<serde_json::Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
+    let message = |id: &str, role: &str, minutes: i64, parts: Vec<Value>| json!({"id": id, "role": role, "session_id": "lead-gate", "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes), "message_type": "normal"});
     let review_one = "# Code Review\n\n**Verdict: REQUEST CHANGES** — two owners are guessed.\n\n## Critical\n\nNone.\n\n## Important\n\n- `owners.yaml:12` — tally's owner comes from the wiki\n- `owners.yaml:30` — ferry has two owners\n\n## Suggestions\n\n1. sort the file\n\nsubagent_id: reviewer-1";
     let review_two = "# Code Review\n\nOutcome: **APPROVE**. Both owners now come from CODEOWNERS.\n\n## Critical\n\nNone.\n\n## Important\n\nNone.\n\nsubagent_id: reviewer-2";
     let worktree = "/Users/brodie/Library/Application Support/wtp/worktrees/tally/feat/gate-owners";
@@ -358,7 +441,7 @@ pub fn gate_messages() -> serde_json::Value {
         message("m1", "assistant", 40, vec![call("call-glob", "glob", json!({"pattern": "**/CODEOWNERS"}), 40, true)]),
         message("m2", "tool", 40, vec![result("call-glob", "glob", "tally/CODEOWNERS")]),
         message("m3", "assistant", 38, vec![
-            json!({"type": "text", "data": {"text": "Mapping the gates first."}}),
+            json!({"type": "text", "data": {"text": stretch_text("Mapping the gates first.")}}),
             call("call-exp", "task", json!({"subagent_type": "explorer", "description": "Find every gate config and its owner", "prompt": "List each gate config and who owns it."}), 38, true),
         ]),
         message("m4", "tool", 33, vec![result("call-exp", "task", "Found 14 gates across 3 repos; 2 have no owner.\n\nsubagent_id: explorer-1")]),
@@ -392,7 +475,7 @@ pub fn gate_transcript() -> Transcript {
             ]},
             "session:chief-topics": {"subagent_calls": [
                 {"call_id": "call-gate", "session_id": "lead-gate", "parent_id": "chief-topics", "state": "running", "updated_at": NOW - MIN / 2,
-                    "pending_steers": [{"id": "s2", "text": "Skip the vendored gates", "from": "anvil-gui-1"}]}
+                    "pending_steers": [{"id": "s2", "text": stretch_text("Skip the vendored gates"), "from": "anvil-gui-1"}]}
             ]}
         }}))
         .expect("fixture calls"),
@@ -410,9 +493,9 @@ pub fn gate_receipts() -> Vec<Receipt> {
         Receipt {
             state: ReceiptState::Delivered,
             seen: true,
-            ..Receipt::queued("lead-gate", "Read CODEOWNERS before the wiki", NOW - 20 * MIN)
+            ..Receipt::queued("lead-gate", &stretch_text("Read CODEOWNERS before the wiki"), NOW - 20 * MIN)
         },
-        Receipt { seen: true, ..Receipt::queued("lead-gate", "Skip the vendored gates", NOW - MIN) },
+        Receipt { seen: true, ..Receipt::queued("lead-gate", &stretch_text("Skip the vendored gates"), NOW - MIN) },
     ]
 }
 
@@ -421,14 +504,14 @@ pub fn gate_receipts() -> Vec<Receipt> {
 /// their finishes), which fold into one line, and a tool call and its result.
 pub fn chief_messages() -> serde_json::Value {
     let secs = |minutes: i64| (NOW - minutes * MIN) / 1000;
-    let text = |t: &str| json!({"type": "text", "data": {"text": t}});
-    let message = |id: &str, role: &str, kind: &str, minutes: i64, parts: Vec<serde_json::Value>| {
+    let text = |t: &str| json!({"type": "text", "data": {"text": stretch_text(t)}});
+    let message = |id: &str, role: &str, kind: &str, minutes: i64, parts: Vec<Value>| {
         json!({"id": id, "role": role, "session_id": "chief-topics", "message_type": kind, "parts": parts,
             "created_at": secs(minutes), "updated_at": secs(minutes)})
     };
     json!({"seq": "e1.60", "messages": [
         message("c0", "assistant", "compaction", 75, vec![
-            json!({"type": "compaction", "data": {"summary": "## Thread\n\nBrodie started the day with six leads open.\n\n- **@ferry-flaky** is chasing a flaky upload test\n- **@pipeline-retry** is drafting a retry policy\n- **@tally-lint** is queued",
+            json!({"type": "compaction", "data": {"summary": stretch_text("## Thread\n\nBrodie started the day with six leads open.\n\n- **@ferry-flaky** is chasing a flaky upload test\n- **@pipeline-retry** is drafting a retry policy\n- **@tally-lint** is queued"),
                 "first_kept_entry_id": "c1", "tokens_before": 631_226, "tokens_after": 58_400}}),
             json!({"type": "finish", "data": {"reason": "end_turn", "time": 0}}),
         ]),
@@ -468,10 +551,11 @@ pub fn chief_chat() -> crate::chat::Chat {
     let mut chat = crate::chat::Chat::new("chief-topics");
     let list: crate::api::Messages = serde_json::from_value(chief_messages()).expect("fixture chief messages");
     chat.set_lines(list.messages.iter().filter_map(crate::chat::line).collect(), list.messages.iter().map(|m| m.id.clone()).collect());
-    let id = chat.push_pending("Push the decay fix too when it builds", None, Vec::new(), NOW - MIN);
-    chat.queue_pending(&id, "Push the decay fix too when it builds", 0);
+    let prompt = stretch_text("Push the decay fix too when it builds");
+    let id = chat.push_pending(&prompt, None, Vec::new(), NOW - MIN);
+    chat.queue_pending(&id, &prompt, 0);
     chat.apply(crate::chat::ChiefNews::Busy(true));
-    chat.apply(crate::chat::ChiefNews::Queue(vec!["Push the decay fix too when it builds".into()]));
+    chat.apply(crate::chat::ChiefNews::Queue(vec![prompt]));
     chat
 }
 
@@ -479,12 +563,12 @@ pub fn chief_chat() -> crate::chat::Chat {
 /// review, a done item listed before the last open one (it sinks to the foot), and an item
 /// mentioning a question.
 pub fn today() -> Vec<crate::api::Todo> {
-    serde_json::from_value(json!([
+    serde_json::from_value(stretch(json!([
         {"content": "Unblock @pipeline-retry: answer q41", "status": "in_progress", "active_form": "Accept the 5-attempt cap, or write your own"},
         {"content": "Get the lint rule merged (#412)", "status": "pending", "active_form": "Review @tally-lint's change, then merge"},
         {"content": "Ship the ferry sync fix", "status": "completed", "active_form": "Merge https://github.com/example/tally/pull/318"},
         {"content": "Decide the tidepool alert window", "status": "pending", "active_form": "Answer q57 for @studio-alerts"}
-    ]))
+    ])))
     .expect("fixture today")
 }
 
@@ -493,12 +577,12 @@ pub fn chief_read() -> crate::unread::Mark {
 }
 
 pub fn long_handled() -> crate::api::Question {
-    serde_json::from_value(json!({"question_id": 20, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered",
+    serde_json::from_value(stretch(json!({"question_id": 20, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered",
         "handle": "prefer-commands-for-leads", "lead_title": "Prefer commands over skills for leads",
         "body": "Should the lead list only the commands the chief can run, so a lead asked to land its PR never reaches for a skill the chief has no tool for, and the TUI's palette and the GUI's palette both read the same list from one place in the host, or should each client keep its own copy as it does today, which means the GUI's copy goes stale whenever a command is added?\n\nOption A keeps one list in the host; option B keeps a copy per client.",
         "answer": "Option A: one list in the host, read by both palettes. `TestOnlyTheChiefListsTheCommands` covers it.",
         "created_at": NOW - 30 * MIN, "resolved_at": NOW - 20 * MIN, "updated_at": NOW - 20 * MIN,
-        "chief": {"verdict": "answered", "reason": "Option A is what makes Brodie's approved change work. B can't work, because the GUI's copy would go stale the first time a command is added, and nothing would tell either client that its list was out of date, so a lead would keep offering a command that no longer exists."}}))
+        "chief": {"verdict": "answered", "reason": "Option A is what makes Brodie's approved change work. B can't work, because the GUI's copy would go stale the first time a command is added, and nothing would tell either client that its list was out of date, so a lead would keep offering a command that no longer exists."}})))
     .expect("fixture long handled question")
 }
 
@@ -506,7 +590,7 @@ pub fn long_handled() -> crate::api::Question {
 /// and one it proposed on, which the fold leaves out.
 pub fn handled_questions() -> Vec<crate::api::Question> {
     let at = |minutes: i64| NOW - minutes * MIN;
-    serde_json::from_value(json!([
+    serde_json::from_value(stretch(json!([
         {"question_id": 31, "lead_id": "lead-sse", "chief_id": "chief-topics", "state": "answered", "handle": "anvil-serve-sse",
             "lead_title": "serve: SSE event stream for the GUI", "body": "Should the heartbeat be 15s or 30s?", "answer": "15s, under the GUI's 40s read timeout.",
             "created_at": at(140), "resolved_at": at(70), "updated_at": at(70),
@@ -524,7 +608,7 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
             "chief": {"verdict": "answered", "reason": "Yesterday's call."}},
         {"question_id": 41, "lead_id": "lead-retry", "chief_id": "chief-topics", "state": "proposed", "handle": "pipeline-retry",
             "body": "Cap retries at 5?", "created_at": at(52), "updated_at": at(50), "chief": {"verdict": "proposed", "reason": "unsure"}}
-    ]))
+    ])))
     .expect("fixture handled questions")
 }
 
@@ -533,7 +617,7 @@ pub fn handled_questions() -> Vec<crate::api::Question> {
 /// one he closed himself (neither listed).
 pub fn closed_leads() -> Vec<crate::api::Lead> {
     let ago = |minutes: i64| NOW - minutes * MIN;
-    serde_json::from_value(json!([
+    serde_json::from_value(stretch(json!([
         {
             "session_id": "lead-muninn", "chief_session_id": "chief-topics", "handle": "muninn-sync",
             "label": "Fix muninn sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
@@ -554,7 +638,7 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
             "session_id": "lead-mine", "chief_session_id": "chief-topics", "handle": "my-close", "label": "Closed by Brodie",
             "display_state": "closed", "closed_by": "user", "closed_at": ago(10), "last_activity_at": ago(10), "unseen": true
         }
-    ]))
+    ])))
     .expect("fixture closed leads")
 }
 

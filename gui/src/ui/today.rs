@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, LinkPaint, Span, Tx, col, icon, memo, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
+use super::fit::prose;
 use crate::app::State;
 use crate::copy;
 use crate::links;
@@ -55,7 +56,7 @@ fn item(s: &State, index: usize, line: &Line, targets: &Rc<Targets>, version: u6
         let title = line.todo.content.clone();
         let len = title.len();
         body =
-            body.child(text(title).key(part("title")).font(serif(15.0, 400.0).lh(20.25)).color(p.ink3).strike(0, len, Some(p.ink4)).wrap());
+            body.child(prose(text(title).key(part("title")).font(serif(15.0, 400.0).lh(20.25)).color(p.ink3).strike(0, len, Some(p.ink4))));
     } else {
         let content = line.todo.content.clone();
         let title = memo(part("title-md"), (content.clone(), version), || {

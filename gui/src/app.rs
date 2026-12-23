@@ -1842,4 +1842,72 @@ mod tests {
             assert!((accept[0] + accept[2] - (column[0] + column[2])).abs() < 0.5, "{width}: the dock ends where the column does");
         }
     }
+
+    /// The window sizes layouts must hold at: the default, and 960pt, stricter than the
+    /// default at 1.5x text zoom, since the queue column keeps its width.
+    const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (960.0, 900.0)];
+
+    /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
+    /// Rune doesn't check: a vertical scroll viewport's children wider than it.
+    fn unexpected_overflow(rt: &rune::Runtime<State>) -> Vec<String> {
+        let elements = rt.elements();
+        let by_path: BTreeMap<&str, &rune::ElementInfo> = elements.iter().map(|e| (e.path.as_str(), e)).collect();
+        let past_viewports = elements.iter().filter(|e| !e.exiting).filter_map(|e| {
+            let viewport = by_path.get(e.path.rsplit_once('/')?.0)?;
+            let over = (e.rect[0] + e.rect[2] - viewport.rect[0] - viewport.rect[2]).max(viewport.rect[0] - e.rect[0]);
+            (viewport.scroll_axes == [false, true] && over > 1.0)
+                .then(|| format!("overflow: {} {over:.1}pt past its scroll viewport", e.path))
+        });
+        rt.overflow_warnings()
+            .into_iter()
+            .filter(|w| !w.path.ends_with("chief-rail/#1/#0"))
+            .map(|w| w.message)
+            .chain(past_viewports)
+            .collect()
+    }
+
+    #[test]
+    fn every_scene_lays_out_inside_its_parents() {
+        let mut clipped = Vec::new();
+        for size in SIZES {
+            for (name, setup) in spec().scenes {
+                let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
+                rt.update(|s: &mut State, _: &mut Tx| setup(s));
+                rt.window_focus(true);
+                rt.frame(0.0);
+                rt.frame(5.0);
+                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+            }
+        }
+        assert!(clipped.is_empty(), "{clipped:#?}");
+    }
+
+    #[test]
+    fn long_words_wrap_or_truncate_inside_their_boxes() {
+        type Scene = (&'static str, fn(&mut State));
+        let extras: [Scene; 2] = [
+            ("waiting-sheet", |s| kinds(s, Some(Target::Lead("lead-tidepool".into())))),
+            ("lookup-failed-recorded", |s| {
+                scene(s, None);
+                s.model.apply(Update::Stream("chief".into(), StreamMsg::Event(fixture::failed_lookup())));
+                s.select(Some(Target::Lead("lead-lint".into())));
+                s.toggle_recorded();
+            }),
+        ];
+        let mut clipped = Vec::new();
+        for size in SIZES {
+            for &(name, setup) in spec().scenes.iter().chain(&extras) {
+                let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+                rt.update(|s: &mut State, _: &mut Tx| fixture::stretched(|| setup(s)));
+                rt.window_focus(true);
+                rt.frame(0.0);
+                rt.frame(5.0);
+                if name != "empty" {
+                    assert!(texts(&rt).iter().any(|t| t.contains(fixture::LONG_TOKEN)), "{name} shows the long token");
+                }
+                clipped.extend(unexpected_overflow(&rt).into_iter().map(|w| format!("{name} at {}: {w}", size.0)));
+            }
+        }
+        assert!(clipped.is_empty(), "{clipped:#?}");
+    }
 }
