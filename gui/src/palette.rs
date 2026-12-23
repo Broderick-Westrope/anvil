@@ -96,8 +96,7 @@ impl Command {
             Command::BiggerText => "⌘=",
             Command::SmallerText => "⌘-",
             Command::ActualTextSize => "⌘0",
-            Command::FullColumn => "⌘]",
-            Command::NormalColumn => "⌘[",
+            Command::FullColumn | Command::NormalColumn => "",
         }
     }
 }
@@ -452,8 +451,8 @@ impl State {
             Command::BiggerText => self.step_zoom(1),
             Command::SmallerText => self.step_zoom(-1),
             Command::ActualTextSize => self.reset_zoom(),
-            Command::FullColumn => self.set_column(Column::Full, tx),
-            Command::NormalColumn => self.set_column(Column::Normal, tx),
+            Command::FullColumn => self.set_column(Column::Full),
+            Command::NormalColumn => self.set_column(Column::Normal),
         }
     }
 
@@ -557,7 +556,7 @@ mod tests {
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
             rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
         };
-        assert_eq!(column(&rt), [("Full-width column".to_string(), "⌘]".to_string())], "one command, for the state it leads to");
+        assert_eq!(column(&rt), [("Full-width column".to_string(), String::new())], "one command, for the state it leads to");
         open(&mut rt);
         typed(&mut rt, ">bigger");
         press(&mut rt, Key::Enter, Mods::default());
@@ -573,7 +572,7 @@ mod tests {
         assert_eq!(rt.state.zoom, 1.0);
         rt.state.run_command(Command::FullColumn, &mut tx);
         assert_eq!(rt.state.column, crate::sizing::Column::Full);
-        assert_eq!(column(&rt), [("Normal column".to_string(), "⌘[".to_string())]);
+        assert_eq!(column(&rt), [("Normal column".to_string(), String::new())]);
         rt.state.run_command(Command::NormalColumn, &mut tx);
         assert_eq!(rt.state.column, crate::sizing::Column::Normal);
     }

@@ -107,7 +107,7 @@ pub fn home(s: &State, p: &Palette) -> El {
 /// a wide list pads by it on both sides, and its compactions reach into that padding.
 const HANG: f32 = 18.0;
 
-pub(crate) fn gutter(s: &State) -> f32 {
+fn gutter(s: &State) -> f32 {
     (theme::HOME_GUTTER / s.view_zoom()).max(HANG)
 }
 

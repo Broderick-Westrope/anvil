@@ -35,24 +35,22 @@ fn step(at: f32, by: isize) -> f32 {
 }
 
 impl State {
-    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; ⌘] fills the pane with the
-    /// column and ⌘[ gives it back its measure; true when `ev` was one, and a repeat of one is
-    /// taken without changing anything. ⌘⌥= and ⌘⌥- are left to macOS's Accessibility Zoom.
-    pub fn size_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    /// ⌘= and ⌘+ (⌘⇧=) step the text size up, ⌘- down, ⌘0 resets it; true when `ev` was one,
+    /// and a repeat of one is taken without changing anything. ⌘⌥= and ⌘⌥- are left to macOS's
+    /// Accessibility Zoom, and ⌘[ ⌘] to back and forward.
+    pub fn size_key(&mut self, ev: &KeyEvent, tx: &Tx) -> bool {
         let Key::Command(c) = ev.key else { return false };
         if !ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
             return false;
         }
-        let change: fn(&mut State, &mut Tx) = match c {
-            '=' | '+' => |s, _| s.step_zoom(1),
-            '-' if !ev.mods.shift => |s, _| s.step_zoom(-1),
-            '0' if !ev.mods.shift => |s, _| s.reset_zoom(),
-            ']' if !ev.mods.shift => |s, tx| s.set_column(Column::Full, tx),
-            '[' if !ev.mods.shift => |s, tx| s.set_column(Column::Normal, tx),
+        let change: fn(&mut State) = match c {
+            '=' | '+' => |s| s.step_zoom(1),
+            '-' if !ev.mods.shift => |s| s.step_zoom(-1),
+            '0' if !ev.mods.shift => State::reset_zoom,
             _ => return false,
         };
         if !tx.key_repeat() {
-            change(self, tx);
+            change(self);
         }
         true
     }
@@ -72,9 +70,8 @@ impl State {
         self.actions.say(format!("Text size {}%", (self.zoom * 100.0).round() as i32), self.clock);
     }
 
-    /// Switches the column and toasts it, saying so when the pane is too narrow for the switch
-    /// to change the column's width.
-    pub fn set_column(&mut self, column: Column, tx: &mut Tx) {
+    /// Switches the column and toasts it.
+    pub fn set_column(&mut self, column: Column) {
         self.column = column;
         self.save_sizes();
         let words = match column {
@@ -82,12 +79,6 @@ impl State {
             Column::Full => "Full-width column",
         };
         self.actions.say(words, self.clock);
-        let widest_normal = crate::ui::widest_normal_pane(self);
-        tx.read_layout("focus", move |s: &mut State, pane, _| {
-            if pane.is_some_and(|[_, _, w, _]| w <= widest_normal + 0.5) {
-                s.actions.say(format!("{words} (already fills the pane)"), s.clock);
-            }
-        });
     }
 }
 
@@ -177,16 +168,14 @@ mod tests {
     fn a_held_size_key_changes_the_size_once() {
         let mut rt = runtime();
         let cmd = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ..Mods::default() } };
-        for (c, want) in
-            [('=', (1.1, Column::Normal)), ('-', (1.0, Column::Normal)), (']', (1.0, Column::Full)), ('[', (1.0, Column::Normal))]
-        {
+        for (c, want) in [('=', 1.1), ('-', 1.0)] {
             rt.key(cmd(c));
             rt.frame(1.0 / 60.0);
             for _ in 0..3 {
                 rt.repeat_key(cmd(c));
                 rt.frame(1.0 / 60.0);
             }
-            assert_eq!((rt.state.zoom, rt.state.column), want, "⌘{c} held");
+            assert_eq!(rt.state.zoom, want, "⌘{c} held");
         }
         rt.key(cmd('='));
         rt.frame(1.0 / 60.0);
@@ -236,27 +225,14 @@ mod tests {
     }
 
     #[test]
-    fn command_right_bracket_fills_the_pane_and_command_left_bracket_goes_back() {
+    fn command_brackets_and_option_keys_leave_the_sizes_alone() {
         let mut rt = runtime();
-        let none = Mods::default();
-        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
-        assert_eq!(rt.state.column, Column::Normal);
-        cmd(&mut rt, ']', none);
-        assert_eq!(rt.state.column, Column::Full);
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"));
-        assert_eq!(rt.state.zoom, 1.0, "⌘] leaves the text size");
-        cmd(&mut rt, ']', none);
-        assert_eq!(rt.state.column, Column::Full, "and stays full");
-        cmd(&mut rt, '[', none);
-        assert_eq!(rt.state.column, Column::Normal);
-        assert_eq!(notice(&rt).as_deref(), Some("Normal column"));
-        cmd(&mut rt, '[', none);
-        assert_eq!(rt.state.column, Column::Normal, "and stays normal");
         let alt = Mods { alt: true, ..Mods::default() };
-        cmd(&mut rt, '=', alt);
-        assert_eq!((rt.state.column, rt.state.zoom), (Column::Normal, 1.0), "⌘⌥= is macOS's Accessibility Zoom, not ours");
-        cmd(&mut rt, ']', alt);
-        assert_eq!(rt.state.column, Column::Normal, "⌘⌥] does nothing");
+        for (c, mods) in [(']', Mods::default()), ('[', Mods::default()), ('=', alt), ('-', alt), (']', alt)] {
+            cmd(&mut rt, c, mods);
+            assert_eq!((rt.state.column, rt.state.zoom), (Column::Normal, 1.0), "⌘{c} with {mods:?}");
+            assert!(rt.state.actions.notice().is_none(), "⌘{c} with {mods:?} says nothing");
+        }
     }
 
     #[test]
@@ -266,7 +242,7 @@ mod tests {
         assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "normal: column is {} wide", column[2]);
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
-        cmd(&mut rt, ']', Mods::default());
+        set_column(&mut rt, Column::Full);
         let pane = rect_of(&rt, "focus");
         let column = rect_of(&rt, "focus-lead");
         let gutter = theme::SHEET_GUTTER / 1.5;
@@ -274,7 +250,7 @@ mod tests {
         assert!(column[2] > theme::SHEET_MEASURE + 500.0, "full: {column:?}");
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
-        cmd(&mut rt, '[', Mods::default());
+        set_column(&mut rt, Column::Normal);
         assert!((rect_of(&rt, "focus-lead")[2] - theme::SHEET_MEASURE).abs() < 0.5, "back to normal");
     }
 
@@ -285,7 +261,7 @@ mod tests {
         rt.frame(0.0);
         let list = rect_of(&rt, "chief-list");
         let composer = rect_of(&rt, "composer-field");
-        cmd(&mut rt, ']', Mods::default());
+        set_column(&mut rt, Column::Full);
         rt.frame(2.0);
         let home = rect_of(&rt, "chief-home");
         let full = rect_of(&rt, "chief-list");
@@ -312,43 +288,6 @@ mod tests {
             assert!((text - want).abs() < 0.01, "the conversation's gutter is {text} view points at {zoom}x, want {want}");
             assert!((composer - want).abs() < 0.01, "the composer's gutter is {composer} view points at {zoom}x, want {want}");
         }
-    }
-
-    #[test]
-    fn a_column_switch_that_changes_nothing_says_so() {
-        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
-        let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
-        cmd(&mut rt, ']', Mods::default());
-        assert_eq!(rt.state.column, Column::Full);
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"));
-        cmd(&mut rt, '[', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Normal column (already fills the pane)"));
-        let mut rt = sheet_at((2560.0, 1440.0), 1.5, false);
-        cmd(&mut rt, ']', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"), "a wide pane widens");
-    }
-
-    #[test]
-    fn on_home_a_column_switch_goes_by_homes_measure() {
-        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
-        let mut rt = runtime();
-        cmd(&mut rt, ']', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column"), "home in a 1440pt window widens");
-        cmd(&mut rt, '[', Mods::default());
-        for _ in 0..5 {
-            cmd(&mut rt, '=', Mods::default());
-        }
-        cmd(&mut rt, ']', Mods::default());
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"), "nor at 200%");
-    }
-
-    #[test]
-    fn the_palettes_column_command_says_so_too() {
-        let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
-        let mut rt = sheet_at((1440.0, 900.0), 1.5, false);
-        rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::FullColumn, tx));
-        rt.frame(1.0 / 60.0);
-        assert_eq!(notice(&rt).as_deref(), Some("Full-width column (already fills the pane)"));
     }
 
     #[test]
@@ -383,7 +322,7 @@ mod tests {
         let mut s = State::fixture();
         assert_eq!((s.zoom, s.column), (1.0, Column::Normal));
         s.step_zoom(1);
-        s.set_column(Column::Full, &mut rune::Tx::default());
+        s.set_column(Column::Full);
         assert_eq!(s.sizes_to_save(), None, "a fixture writes no prefs");
         s.saves_sizes = true;
         assert_eq!(s.sizes_to_save(), Some(super::pref_values(1.1, Column::Full)), "the live app does");
@@ -400,9 +339,14 @@ mod tests {
             s.saves_sizes = true;
             setup(&mut s);
             s.step_zoom(1);
-            s.set_column(Column::Full, &mut rune::Tx::default());
+            s.set_column(Column::Full);
             assert_eq!(s.sizes_to_save(), None, "the {name} scene writes no prefs");
         }
+    }
+
+    fn set_column(rt: &mut rune::Runtime<State>, column: Column) {
+        rt.update(move |s: &mut State, _: &mut rune::Tx| s.set_column(column));
+        rt.frame(1.0 / 60.0);
     }
 
     fn rect_of(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
@@ -581,9 +525,7 @@ mod tests {
     #[test]
     fn under_large_text_the_toasts_stay_inside_the_pane() {
         let long = "Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890";
-        for (window, notice) in
-            [1100.0, 1200.0, 1280.0].into_iter().flat_map(|w| [(w, "Full-width column (already fills the pane)"), (w, long)])
-        {
+        for (window, notice) in [1100.0, 1200.0, 1280.0].into_iter().flat_map(|w| [(w, "Full-width column"), (w, long)]) {
             let rt = held_answer_and_notice((window, 800.0), 2.0, false, notice);
             let pane = rect_of(&rt, "focus");
             for key in ["toast", "toast-undo", "toast-notice"] {

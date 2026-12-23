@@ -59,13 +59,6 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
     }
 }
 
-pub(crate) fn widest_normal_pane(s: &State) -> f32 {
-    match s.selected {
-        Some(_) => normal_width(theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom())),
-        None => normal_width(theme::HOME_MEASURE, chief::gutter(s)),
-    }
-}
-
 fn normal_width(measure: f32, pad: f32) -> f32 {
     measure + 2.0 * pad
 }
