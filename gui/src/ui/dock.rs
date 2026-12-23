@@ -258,9 +258,10 @@ fn permission_bar(s: &State, p: &Palette) -> El {
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false
 /// once the answer is sent: the card only shows what was proposed. The proposal and the chief's
 /// reason for being unsure render as Markdown, the proposal at the sheet's body size
-/// ([`super::sheet::BODY`]) whatever its length, so a long one reads as the question above it does.
+/// ([`super::sheet::body`]) whatever its length, so a long one reads as the question above it does.
 pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
-    let heading = if q.proposal.is_empty() { "The chief has no proposal" } else { "The chief proposes" };
+    let proposed = !q.proposal.is_empty();
+    let heading = if proposed { "The chief proposes" } else { "The chief has no proposal" };
     let mut card = col()
         .key("proposal")
         .w_full()
@@ -271,7 +272,7 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
         .fill(p.wash)
         .radius(12.0)
         .child(text(heading).font(sans(13.0, 600.0).lh(18.0)).color(p.ink2).pb(12.0));
-    if let Some(reason) = q.chief.as_ref().map(|chief| chief.reason.trim()).filter(|reason| !q.proposal.is_empty() && !reason.is_empty()) {
+    if let Some(reason) = q.chief.as_ref().map(|chief| chief.reason.trim()).filter(|reason| proposed && !reason.is_empty()) {
         let source = format!("**Unsure:** {reason}");
         let look = sheet::Look::muted(sans(13.0, 400.0).lh(19.5), p);
         let body = memo("proposal-unsure-md", (source.clone(), s.linking().version), || rendered(s, &source, look, p));
@@ -279,9 +280,7 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     }
     let mode = if live { s.question_mode(&q.proposal) } else { Mode::Proposal };
     if mode == Mode::Proposal {
-        let (size, line) = sheet::BODY;
-        let look = sheet::Look::page(serif(size, 400.0).lh(line), true, p);
-        let body = memo("proposal-md", (q.proposal.clone(), s.linking().version), || rendered(s, &q.proposal, look, p));
+        let body = memo("proposal-md", (q.proposal.clone(), s.linking().version), || sheet::body(s, &q.proposal, true, p));
         return card.child(col().key("proposal-text").w_full().child(body));
     }
     let edit = &s.dock.answer;

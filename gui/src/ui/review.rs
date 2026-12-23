@@ -7,7 +7,7 @@ use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, tex
 use super::change_glyph;
 use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
-use super::sheet::{asked, kind_line, kvline, markdown, shows_cost, title};
+use super::sheet::{asked, body, kind_line, kvline, shows_cost, title};
 use crate::api::{Lead, LeadChange};
 use crate::app::{Mode, State};
 use crate::copy::{self, CopyItem};
@@ -84,7 +84,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
             out = out.child(read_chips(&reading.items, &lead.changes, home, p));
         }
         if !reading.report.is_empty() {
-            out = out.child(col().key(key).w_full().pt(24.0).child(markdown(s, &reading.report, 17.0, 28.0, p)));
+            out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
         }
         out
     })

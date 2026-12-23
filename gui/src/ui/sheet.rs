@@ -185,14 +185,15 @@ fn ask_view(s: &State, q: &Question, p: &Palette) -> El {
     out
 }
 
-/// A sheet's body Markdown, size and leading: a question's detail, the chief's proposal and
-/// answer. Linear's comment text sits about here, a size under the title's scale that keeps a
-/// long paragraph to a comfortable measure.
-pub(super) const BODY: (f32, f32) = (17.0, 28.0);
+/// A sheet's body Markdown in serif at 17 on 28: a question's detail, the chief's proposal and
+/// answer, a lead's report. `typed` keeps its single line breaks, as plain text did.
+pub(super) fn body(s: &State, source: &str, typed: bool, p: &Palette) -> El {
+    rendered(s, source, Look::page(serif(17.0, 400.0).lh(28.0), typed, p), p)
+}
 
 /// The lead's message, rendered as the Markdown it wrote.
 fn message(s: &State, source: &str, p: &Palette) -> El {
-    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || markdown(s, source, BODY.0, BODY.1, p));
+    let body = memo("focus-message-body", (source.to_string(), s.linking().version), || body(s, source, false, p));
     col().key("focus-message").w_full().child(body)
 }
 
@@ -435,9 +436,9 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
             .radius(12.0),
         );
     }
-    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", code(&perm.tool_name, p), p));
+    let mut facts = col().w_full().pt(20.0).gap(12.0).child(fact("Tool", mono_fact(&perm.tool_name, p), p));
     if !perm.path.is_empty() {
-        facts = facts.child(fact("Working directory", code(&perm.path, p), p));
+        facts = facts.child(fact("Working directory", mono_fact(&perm.path, p), p));
     }
     facts = facts.child(fact("Scope", prose(text("this command, once").selectable(true).font(FACT).color(p.ink2)), p));
     if command && lead.is_some() && !perm.description.is_empty() {
@@ -452,7 +453,7 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
 /// A fact's words: serif, as the mock's `.kv` values that aren't code.
 const FACT: rune::TextStyle = serif(15.5, 400.0).lh(24.0);
 
-fn code(value: &str, p: &Palette) -> El {
+fn mono_fact(value: &str, p: &Palette) -> El {
     prose(text(value.to_string()).selectable(true).font(mono(12.5).lh(22.0)).color(p.ink))
 }
 
