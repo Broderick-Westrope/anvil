@@ -54,8 +54,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
 }
 
-/// A reading column at most `measure` wide inside `pad` either side; a full column fills its
-/// parent.
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
     match s.column {
         crate::sizing::Column::Normal => column.max_w(measure + 2.0 * pad),
@@ -63,8 +61,6 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
     }
 }
 
-/// The widest the main pane can be with a normal column filling it, so a full column is no
-/// wider: the shown surface's measure inside its gutters.
 pub(crate) fn widest_normal_pane(s: &State) -> f32 {
     match s.selected {
         Some(_) => theme::SHEET_MEASURE + 2.0 * theme::sheet_gutter(s.zoom),

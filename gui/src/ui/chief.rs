@@ -107,7 +107,6 @@ pub fn home(s: &State, p: &Palette) -> El {
 /// a wide list pads by it on both sides, and its compactions reach into that padding.
 const HANG: f32 = 18.0;
 
-/// Home's gutter at the text size, never narrower than a compaction's hang.
 pub(crate) fn gutter(s: &State) -> f32 {
     theme::home_gutter(s.zoom).max(HANG)
 }

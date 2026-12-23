@@ -5,7 +5,6 @@ use rune::{Key, KeyEvent, Tx};
 
 use crate::app::State;
 
-/// The text sizes ⌘= and ⌘- step through.
 pub const ZOOMS: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
 /// The reading columns' width (a sheet and its dock, home's conversation and composer).
@@ -18,8 +17,6 @@ pub enum Column {
     Full,
 }
 
-/// The level `by` steps from `at` in `levels`, held at either end; from a value off the list,
-/// the nearest level counts as the start.
 fn step(levels: &[f32], at: f32, by: isize) -> f32 {
     let here = (0..levels.len()).min_by(|a, b| (levels[*a] - at).abs().total_cmp(&(levels[*b] - at).abs())).unwrap_or_default();
     levels[here.saturating_add_signed(by).min(levels.len() - 1)]
@@ -111,7 +108,6 @@ fn pref_values(zoom: f32, column: Column) -> [(&'static str, String); 2] {
 }
 
 impl State {
-    /// Keeps the sizes for the next launch; fixtures and tests, which have no data dir, never do.
     fn save_sizes(&self) {
         if self.data_dir.is_some() {
             for (key, raw) in pref_values(self.zoom, self.column) {
@@ -358,7 +354,6 @@ mod tests {
         rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"))
     }
 
-    /// A runtime on `lead-lint`'s sheet at `zoom` in a `size` window, the chief open or not.
     fn sheet_at(size: (f32, f32), zoom: f32, chief: bool) -> rune::Runtime<State> {
         let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
         rt.window_focus(true);

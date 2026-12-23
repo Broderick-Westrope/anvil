@@ -161,9 +161,7 @@ pub struct State {
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
-    /// The window's page zoom, one of `sizing::ZOOMS`.
     pub zoom: f32,
-    /// Whether the reading columns keep their measure or fill the main pane.
     pub column: crate::sizing::Column,
 }
 
@@ -1905,8 +1903,6 @@ mod tests {
         }
     }
 
-    /// The window sizes and text sizes layouts must hold at: the default, and 1.5x, 1.75x and 2x
-    /// text, which lay the default window out in 960, 823 and 720 view points.
     const SIZES: [((f32, f32), f32); 4] = [((1440.0, 900.0), 1.0), ((1440.0, 900.0), 1.5), ((1440.0, 900.0), 1.75), ((1440.0, 900.0), 2.0)];
 
     /// Overflow `--tree` reports, less the rotated "Chief" rail label, which is known, plus what
