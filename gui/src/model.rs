@@ -874,19 +874,23 @@ pub fn lead_handle(lead: &Lead) -> String {
     handle(&lead.handle, &lead.session_id)
 }
 
+/// The most characters an asked or brief line shows, before any "via @x".
+pub const ASKED_MAX: usize = 200;
+
 /// What Brodie asked that started `lead`, beside its label on its cards and in its row's
-/// tooltip: "You asked: <first line>", or "You answered '<question>': <first line>" for his
+/// tooltip, clipped to [`ASKED_MAX`]: "You asked: <first line>", or "You answered '<question>': <first line>" for his
 /// answer to a chief ask, ending "via @x" when the chief inherited it from lead x's report.
 /// Its `kind` picks the form; none when the host doesn't say or names a kind this GUI
 /// doesn't know.
 pub fn asked_line(lead: &Lead) -> Option<String> {
     let asked = lead.asked.as_ref()?;
     let first = first_line(&asked.text);
-    let mut line = match asked.kind.as_str() {
+    let line = match asked.kind.as_str() {
         "answer" => format!("You answered '{}': {first}", asked.question),
         "prompt" => format!("You asked: {first}"),
         _ => return None,
     };
+    let mut line = crate::readable::clip(&line, ASKED_MAX);
     if !asked.via.is_empty() {
         line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
     }
@@ -894,10 +898,13 @@ pub fn asked_line(lead: &Lead) -> Option<String> {
 }
 
 /// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say in a
-/// form this GUI knows, "Brief: <brief>" from the lead's first message as read for its card.
+/// form this GUI knows, "Brief: <brief>" from the lead's first message as read for its card,
+/// clipped to [`ASKED_MAX`].
 /// Empty when neither is known.
 pub fn asked_or_brief(lead: &Lead, brief: Option<&str>) -> String {
-    asked_line(lead).or_else(|| brief.filter(|brief| !brief.is_empty()).map(|brief| format!("Brief: {brief}"))).unwrap_or_default()
+    asked_line(lead)
+        .or_else(|| brief.filter(|brief| !brief.is_empty()).map(|brief| crate::readable::clip(&format!("Brief: {brief}"), ASKED_MAX)))
+        .unwrap_or_default()
 }
 
 pub fn label(lead: &Lead) -> String {
@@ -1346,6 +1353,21 @@ mod tests {
         assert_eq!(asked(Value::Null), "", "none from an older host or a lead it can't say for sure");
         let none: Lead = serde_json::from_value(json!({"session_id": "l"})).unwrap();
         assert_eq!(asked_line(&none), None);
+    }
+
+    #[test]
+    fn a_long_asked_or_brief_is_clipped_to_one_short_line() {
+        let long = "Ship tally's CSV export ".repeat(25);
+        let lead = |asked: Value| -> Lead { serde_json::from_value(json!({"session_id": "l", "asked": asked})).unwrap() };
+        let prompt = asked_or_brief(&lead(json!({"kind": "prompt", "text": long, "via": "tidepool-sync"})), None);
+        assert_eq!(prompt, format!("{} via @tidepool-sync", crate::readable::clip(&format!("You asked: {long}"), ASKED_MAX)));
+        assert!(prompt.chars().count() < ASKED_MAX + 20, "{prompt}");
+        let answer = asked_or_brief(&lead(json!({"kind": "answer", "question": long, "text": long})), None);
+        assert!(answer.chars().count() <= ASKED_MAX && answer.chars().count() > ASKED_MAX - 10, "{answer}");
+        assert!(answer.ends_with('…'));
+        let brief = asked_or_brief(&lead(Value::Null), Some(&long));
+        assert_eq!(brief, crate::readable::clip(&format!("Brief: {long}"), ASKED_MAX));
+        assert_eq!(asked_or_brief(&lead(Value::Null), Some("Fix it")), "Brief: Fix it", "a short one stays whole");
     }
 
     #[test]
