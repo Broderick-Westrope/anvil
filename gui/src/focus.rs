@@ -17,6 +17,16 @@ pub const DWELL: f64 = 0.4;
 /// Receipts kept, across leads.
 const RECEIPTS: usize = 16;
 
+/// A lead's brief as read for its card, shown when the host doesn't say what Brodie asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Brief {
+    /// `message.list_user` is out, for the selection made at this clock time.
+    Reading(f64),
+    /// The read for the selection made at this clock time failed or found no brief.
+    Missing(f64),
+    Found(String),
+}
+
 impl State {
     /// The wall clock, Unix ms: the real one live, the fixture's otherwise.
     pub fn wall(&self) -> i64 {
@@ -48,29 +58,45 @@ impl State {
     /// What Brodie asked that started `lead`, or its brief when the host doesn't say
     /// ([`model::asked_or_brief`]).
     pub fn asked_line(&self, lead: &Lead) -> String {
-        model::asked_or_brief(lead, self.briefs.get(&lead.session_id).and_then(Option::as_deref))
+        let brief = match self.briefs.get(&lead.session_id) {
+            Some(Brief::Found(brief)) => Some(brief.as_str()),
+            _ => None,
+        };
+        model::asked_or_brief(lead, brief)
     }
 
     /// Reads the brief of the selected card's lead once the selection has held, when the host
-    /// doesn't say what Brodie asked in a form this GUI knows and it hasn't been read: one read
-    /// per lead per run.
+    /// doesn't say what Brodie asked in a form this GUI knows: once a run when it's found, and
+    /// again on a later selection when a read failed or found none.
     pub fn read_brief(&mut self) {
         let Some(target) = &self.selected else { return };
         let Some(lead) = self.card_lead(target).filter(|lead| model::asked_line(lead).is_none()).map(|lead| lead.session_id.clone()) else {
             return;
         };
-        if self.briefs.contains_key(&lead) || !self.dwelt() {
+        let read = match self.briefs.get(&lead) {
+            Some(Brief::Found(_) | Brief::Reading(_)) => false,
+            Some(Brief::Missing(chosen_at)) => *chosen_at != self.chosen_at,
+            None => true,
+        };
+        if !read || !self.dwelt() {
             return;
         }
         let Some(socket) = self.model.socket_for(&Target::Lead(lead.clone())) else { return };
         self.actions
             .read(Call { socket, method: "message.list_user".into(), params: json!({"session_id": lead}) }, Read::Brief(lead.clone()));
-        self.briefs.insert(lead, None);
+        self.briefs.insert(lead, Brief::Reading(self.chosen_at));
     }
 
-    /// A lead's brief came back; a failed read leaves it empty rather than trying again.
+    /// A lead's brief came back: kept when found; when the read failed or found none, tried
+    /// again on a later selection.
     pub fn brief_arrived(&mut self, lead: String, line: Option<String>) -> bool {
-        self.briefs.insert(lead, Some(line.unwrap_or_default()));
+        let found = line.filter(|line| !line.is_empty());
+        let entry = match (found, self.briefs.get(&lead)) {
+            (Some(line), _) => Brief::Found(line),
+            (None, Some(Brief::Reading(chosen_at))) => Brief::Missing(*chosen_at),
+            (None, _) => Brief::Missing(self.chosen_at),
+        };
+        self.briefs.insert(lead, entry);
         true
     }
 

@@ -97,10 +97,10 @@ fn stretch_text(text: &str) -> String {
 
 /// The briefs read for the leads whose host doesn't say what Brodie asked: the done
 /// `lead-sse` and `lead-alerts`, whose question is open.
-pub fn briefs() -> BTreeMap<String, Option<String>> {
+pub fn briefs() -> BTreeMap<String, crate::focus::Brief> {
     [("lead-sse", "Add an SSE event stream to anvil serve for the GUI"), ("lead-alerts", "Pick how studio-site escalates unacked pages")]
         .into_iter()
-        .map(|(lead, brief)| (lead.to_string(), Some(stretch_text(brief))))
+        .map(|(lead, brief)| (lead.to_string(), crate::focus::Brief::Found(stretch_text(brief))))
         .collect()
 }
 
