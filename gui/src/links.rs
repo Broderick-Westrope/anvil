@@ -494,6 +494,21 @@ mod headless {
     }
 
     #[test]
+    fn a_bare_pr_number_links_in_today_but_stays_text_in_a_chief_reply() {
+        let mut rt = runtime();
+        say(&mut rt, "n1", Role::Chief, "Merge #412, then `#412`.");
+        let links_in = |rt: &rune::Runtime<State>, within: &str| -> Vec<String> {
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains(within)).filter_map(|e| e.key).collect()
+        };
+        assert_eq!(links_in(&rt, "chief-line-n1/"), Vec::<String>::new(), "the chief cites other repos' numbers too");
+        let todos =
+            serde_json::from_value(json!([{"content": "Merge #412", "status": "in_progress", "active_form": "then `#412`"}])).unwrap();
+        rt.update(move |s: &mut State, _: &mut rune::Tx| s.chat.as_mut().expect("the fixture's chief").todos = todos);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(links_in(&rt, "today/"), ["https://github.com/example/tally/pull/412"; 2], "lead-lint's PR is the one #412");
+    }
+
+    #[test]
     fn a_hosts_link_options_resolve_what_no_link_has_shown() {
         let mut rt = runtime();
         let links = json!({"github_owners": ["tidepool"], "linear_workspace": "https://linear.app/tidepool", "linear_teams": ["QA"]});

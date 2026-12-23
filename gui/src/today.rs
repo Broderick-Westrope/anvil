@@ -213,15 +213,16 @@ impl Targets {
     }
 }
 
-/// Links in a plain run of text: `q<id>` to a question showing in the queue, and a bare
-/// `#N` to the one open lead's PR with that number.
-pub fn links(run: &str, targets: &Targets) -> Vec<TextLink> {
-    references(run, targets).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
+/// Links in a plain run of text: `q<id>` to a question showing in the queue, and, when
+/// `bare_prs` (Today only, since the chief cites other repos' `#N` elsewhere), a bare `#N` to the
+/// one open lead's PR with that number.
+pub fn links(run: &str, targets: &Targets, bare_prs: bool) -> Vec<TextLink> {
+    references(run, targets, bare_prs).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
 }
 
-fn references(run: &str, targets: &Targets) -> Vec<(std::ops::Range<usize>, String)> {
+fn references(run: &str, targets: &Targets, bare_prs: bool) -> Vec<(std::ops::Range<usize>, String)> {
     let questions = q_refs(run).filter(|(_, id)| targets.questions.contains(id)).map(|(range, id)| (range, format!("{QUESTION}{id}")));
-    let prs = pr_numbers(run).filter(|(_, _, bare)| *bare).filter_map(|(range, number, _)| match targets.prs.get(&number) {
+    let prs = pr_numbers(run).filter(|(_, _, bare)| bare_prs && *bare).filter_map(|(range, number, _)| match targets.prs.get(&number) {
         Some(urls) if urls.len() == 1 => urls.first().map(|url| (range, url.clone())),
         _ => None,
     });
@@ -231,9 +232,9 @@ fn references(run: &str, targets: &Targets) -> Vec<(std::ops::Range<usize>, Stri
 }
 
 /// Inline code that is only a `q<id>` or a bare `#N`, linked as [`links`] would link it in prose.
-pub fn code_link(code: &str, targets: &Targets) -> Option<String> {
+pub fn code_link(code: &str, targets: &Targets, bare_prs: bool) -> Option<String> {
     let code = code.trim();
-    match references(code, targets).as_slice() {
+    match references(code, targets, bare_prs).as_slice() {
         [(range, target)] if *range == (0..code.len()) => Some(target.clone()),
         _ => None,
     }
@@ -341,25 +342,26 @@ mod tests {
         assert!(targets.questions.contains(&41) && targets.questions.contains(&57));
         let run = "q41 then #412, not q99, #231x, tally#412, q41b or #7";
         let want = vec![TextLink::new(0..3, format!("{QUESTION}41")), TextLink::new(9..13, "https://github.com/example/tally/pull/412")];
-        assert_eq!(links(run, &targets), want);
+        assert_eq!(links(run, &targets, true), want);
+        assert_eq!(links(run, &targets, false), want[..1], "bare numbers only where asked");
         let mut twice = targets.clone();
         twice.prs.entry(412).or_default().insert("https://github.com/example/ferry/pull/412".into());
-        assert_eq!(links("#412", &twice), vec![], "a number two leads' PRs share stays text");
+        assert_eq!(links("#412", &twice, true), vec![], "a number two leads' PRs share stays text");
         for text in ["feat/q57-fix", "~/nope/q57/x.md", "/tmp/q57", "v1.q57", "tally-q57", "~q57", "q57.md", "q57-fix", "q57/x"] {
-            assert_eq!(links(text, &targets), vec![], "{text:?} is a path or branch");
+            assert_eq!(links(text, &targets, true), vec![], "{text:?} is a path or branch");
         }
-        assert_eq!(links("Answer q57.", &targets), vec![TextLink::new(7..10, format!("{QUESTION}57"))], "a sentence ends");
-        assert_eq!(links("q57- and q41/", &targets).len(), 2, "nothing after the mark");
+        assert_eq!(links("Answer q57.", &targets, true), vec![TextLink::new(7..10, format!("{QUESTION}57"))], "a sentence ends");
+        assert_eq!(links("q57- and q41/", &targets, true).len(), 2, "nothing after the mark");
     }
 
     #[test]
     fn inline_code_that_is_only_a_q_ref_or_a_bare_pr_number_links_as_prose_does() {
         let (model, groups) = queue();
         let targets = Targets::new(&groups, &model);
-        assert_eq!(code_link(" q41 ", &targets).as_deref(), Some("question:41"));
-        assert_eq!(code_link("#412", &targets).as_deref(), Some("https://github.com/example/tally/pull/412"));
+        assert_eq!(code_link(" q41 ", &targets, true).as_deref(), Some("question:41"));
+        assert_eq!(code_link("#412", &targets, true).as_deref(), Some("https://github.com/example/tally/pull/412"));
         for text in ["q99", "q41b", "see q41", "#7", "tally#412", "#412 and #413", ""] {
-            assert_eq!(code_link(text, &targets), None, "{text:?}");
+            assert_eq!(code_link(text, &targets, true), None, "{text:?}");
         }
     }
 }

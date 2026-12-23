@@ -198,7 +198,7 @@ pub(super) fn markdown(s: &State, source: &str, size: f32, line: f32, p: &Palett
 
 /// How `rendered` draws a body: its font, whether its line breaks are kept (typed text), and
 /// whether it's a Today item's, which keeps the item's ink for text and links (`today_link_look`),
-/// sets paragraphs flush and leaves its text to the Today group's one selection.
+/// sets paragraphs flush, links bare `#N` and leaves its text to the Today group's one selection.
 #[derive(Clone, Copy)]
 pub(super) struct Look {
     body: rune::TextStyle,
@@ -251,14 +251,14 @@ pub(super) fn rendered(s: &State, source: &str, look: Look, p: &Palette) -> El {
             found.extend(paths::paths(run, &mention.home_dir));
             found.extend(mention.refs.find(run));
             found.extend(links::ticket_keys(run));
-            found.extend(today::links(run, &mention.targets));
+            found.extend(today::links(run, &mention.targets, quiet));
             found
         })
         .code_link(p.accent, move |text: &str| {
             links::code(text, &code)
                 .or_else(|| paths::code_path(text, &code.home_dir))
                 .or_else(|| links::code_ticket_key(text))
-                .or_else(|| today::code_link(text, &code.targets))
+                .or_else(|| today::code_link(text, &code.targets, quiet))
         })
         .link_style(move |url| Some(if quiet { today_link_look(url, inks) } else { link_look(url, accent) }))
         .link_targets(move |url| !matches!(links::follow(url, &targets.home_dir), links::Destination::Refused))
