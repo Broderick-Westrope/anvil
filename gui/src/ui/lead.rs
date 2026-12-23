@@ -32,7 +32,7 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
         .w_full()
         .child(kind_line(&theme::X_CIRCLE, "Error", &model::lead_handle(lead), 0.0, p))
         .child(title(model::label(lead), p))
-        .children(asked(s.asked_line(lead), p));
+        .children(asked(s.asked_or_brief_line(lead), p));
     if !lead.result.trim().is_empty() {
         out = out.child(section("The failure", p)).child(failure(&lead.result, p));
     }

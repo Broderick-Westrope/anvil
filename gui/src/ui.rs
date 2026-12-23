@@ -283,7 +283,7 @@ fn queue_row(s: &State, item: &Item, badge: Option<usize>, p: &Palette) -> El {
     let (glyph, tint) = row_glyph(item, p);
     let lit = if need { p.accent } else { p.ink };
     let age = model::age(s.now, item.since);
-    let asked = s.model.lead(&item.lead).map(|lead| s.asked_line(lead)).unwrap_or_default();
+    let asked = s.model.lead(&item.lead).map(|lead| s.asked_or_brief_line(lead)).unwrap_or_default();
     // Rune matches an unkeyed child by its place among its parent's children and animates it
     // from the rect of whatever held that place last frame. Every child here is keyed from the
     // row's key, and selected and unselected rows have the same children (the join corners are

@@ -129,7 +129,7 @@ pub(super) fn subtitle(content: String, p: &Palette) -> El {
     prose(text(content).key("focus-subtitle").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).pb(8.0)
 }
 
-/// What Brodie asked that started a lead, or its brief ([`State::asked_line`]), under its
+/// What Brodie asked that started a lead, or its brief ([`State::asked_or_brief_line`]), under its
 /// label; none when neither is known.
 pub(super) fn asked(line: String, p: &Palette) -> Option<El> {
     (!line.is_empty()).then(|| prose(text(line).key("focus-asked").selectable(true).font(sans(13.0, 400.0)).color(p.ink3)).pb(8.0))
@@ -163,7 +163,7 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));
     }
-    out = out.children(s.model.lead(&q.lead_id).and_then(|lead| asked(s.asked_line(lead), p)));
+    out = out.children(s.model.lead(&q.lead_id).and_then(|lead| asked(s.asked_or_brief_line(lead), p)));
     if !rest.is_empty() {
         out = out.child(message(s, &rest, p).mt(28.0));
     }

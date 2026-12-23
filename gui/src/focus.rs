@@ -57,7 +57,7 @@ impl State {
 
     /// What Brodie asked that started `lead`, or its brief when the host doesn't say
     /// ([`model::asked_or_brief`]).
-    pub fn asked_line(&self, lead: &Lead) -> String {
+    pub fn asked_or_brief_line(&self, lead: &Lead) -> String {
         let brief = match self.briefs.get(&lead.session_id) {
             Some(Brief::Found(brief)) => Some(brief.as_str()),
             _ => None,
