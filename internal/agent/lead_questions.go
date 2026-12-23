@@ -39,7 +39,7 @@ const (
 )
 
 type askChiefParams struct {
-	Question string `json:"question" description:"The question in under about 10 words on its first line, then its context, options and your recommendation, self-contained"`
+	Question string `json:"question" description:"The question in under about 10 words on its first line, then its context, options and your recommendation, self-contained, in short paragraphs or a list rather than one long paragraph (Markdown renders)"`
 }
 
 type questionAnswerParams struct {
@@ -55,8 +55,8 @@ type questionProposeParams struct {
 }
 
 type questionAskParams struct {
-	Body     string `json:"body" description:"The question's first line, under about 10 words and verb first, then the detail"`
-	Proposal string `json:"proposal,omitempty" description:"Your recommended answer, its first line the answer itself; he can accept it in one click"`
+	Body     string `json:"body" description:"The question's first line, under about 10 words and verb first, then the detail in short paragraphs or a list, not one long paragraph (Markdown renders)"`
+	Proposal string `json:"proposal,omitempty" description:"Your recommended answer, its first line the answer itself and any detail after it in short paragraphs or a list (Markdown renders); he can accept it in one click"`
 }
 
 type questionDismissParams struct {
