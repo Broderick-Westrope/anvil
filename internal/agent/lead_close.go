@@ -139,24 +139,25 @@ func closeOutcome(handle string, state session.SubagentCallState, closed bool, b
 	return fmt.Sprintf("Lead %s stays open: the close was %s.", handle, state)
 }
 
-// endWake says whether a background call's notice wakes its idle parent.
+// endWake says whether a background call's notice wakes its idle parent,
+// and whether it's aside: a closed lead's, whose work is finished, so the
+// parent won't act on it.
 // A lead_close that closed its lead ends silently, whatever it recorded:
 // the chief has nothing to act on, so the notice waits for its next turn
 // rather than costing a wake. A close that failed or left the lead open
 // for a question wakes the chief as any result does.
 // A lead waiting on its own jobs hasn't reported yet: its jobs wake it,
 // and the chief hears its next report.
-func (c *coordinator) endWake(ctx context.Context, end callEnd) jobevents.Wake {
+func (c *coordinator) endWake(ctx context.Context, end callEnd) (wake jobevents.Wake, aside bool) {
 	if end.waiting {
-		return jobevents.WakeNever
+		return jobevents.WakeNever, false
 	}
-	wake := stateWake(end.state)
 	// Only a lead_close call that completed closes a lead, and a closed
 	// lead runs nothing else, so a closed lead is the whole test.
 	lead, _, err := c.sessions.GetLead(context.WithoutCancel(ctx), end.childID)
 	if err != nil || lead.ClosedAt == 0 {
-		return wake
+		return stateWake(end.state), false
 	}
 	slog.Info("Lead closed; its notice waits for the chief's next turn", "lead", end.handle)
-	return jobevents.WakeNever
+	return jobevents.WakeNever, true
 }

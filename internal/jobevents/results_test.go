@@ -57,7 +57,7 @@ func TestAReservedResultHoldsItsParentsNotices(t *testing.T) {
 	require.Empty(t, results)
 	require.Empty(t, events, "a handed job's notice can't arrive before the result that introduces it")
 
-	s.CompleteChildResult("call-1", "", "done", WakeCapped)
+	s.CompleteChildResult(ChildResult{CallID: "call-1", Text: "done", Wake: WakeCapped})
 	results, events, _ = s.ClaimNotices("parent", 5, nil)
 	require.Equal(t, []string{"call-1"}, callIDs(results))
 	require.Equal(t, "done", results[0].Text)
@@ -134,7 +134,7 @@ func TestCompletingAResultSignalsPending(t *testing.T) {
 		t.Fatal("a reservation isn't pending")
 	default:
 	}
-	s.CompleteChildResult("call-1", "", "done", WakeCapped)
+	s.CompleteChildResult(ChildResult{CallID: "call-1", Text: "done", Wake: WakeCapped})
 	select {
 	case <-s.Pending():
 	default:
@@ -149,7 +149,7 @@ func TestAReservedSiblingHoldsBackTheWake(t *testing.T) {
 	s.ReserveChildResult("b", "parent")
 	require.False(t, s.HasWakingResult("parent", nil), "a wake now would deliver nothing")
 
-	s.CompleteChildResult("b", "", "done", WakeNever)
+	s.CompleteChildResult(ChildResult{CallID: "b", Text: "done", Wake: WakeNever})
 	require.True(t, s.HasWakingResult("parent", nil))
 }
 
@@ -210,13 +210,18 @@ func TestWakingResultsListsWhatAWakeWouldDeliver(t *testing.T) {
 	require.Empty(t, s.WakingResults("chief", nil), "a reservation holds every notice back")
 }
 
-func TestCompleteChildResultRecordsItsSource(t *testing.T) {
+func TestCompleteChildResultRecordsWhatItReports(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t, nil)
 	s.ReserveChildResult("a", "chief")
-	s.CompleteChildResult("a", "lead-a", "done", WakeFree)
+	s.CompleteChildResult(ChildResult{CallID: "a", Source: "lead-a", Text: "done", Wake: WakeFree})
+	s.ReserveChildResult("b", "chief")
+	s.CompleteChildResult(ChildResult{CallID: "b", Source: "lead-b", Text: "closed", Aside: true})
 
 	results, _, _ := s.ClaimNotices("chief", 5, nil)
-	require.Len(t, results, 1)
-	require.Equal(t, "lead-a", results[0].Source)
+	require.Len(t, results, 2)
+	require.Equal(t, []string{"lead-a", "lead-b"}, []string{results[0].Source, results[1].Source})
+	require.Equal(t, []string{"done", "closed"}, []string{results[0].Text, results[1].Text})
+	require.Equal(t, []Wake{WakeFree, WakeNever}, []Wake{results[0].Wake, results[1].Wake})
+	require.Equal(t, []bool{false, true}, []bool{results[0].Aside, results[1].Aside})
 }

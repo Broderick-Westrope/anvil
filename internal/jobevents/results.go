@@ -68,6 +68,10 @@ type ChildResult struct {
 	Text string
 	// Wake says whether the result wakes an idle parent.
 	Wake Wake
+	// Aside marks a call's result the parent won't act on: a closed
+	// lead's, whose work is finished. A waiting lead's, or a cancelled or
+	// interrupted call's, isn't: the parent may act on it or redo its work.
+	Aside bool
 
 	// ready is false while the result is reserved but not yet rendered.
 	ready   bool
@@ -86,16 +90,20 @@ func (s *Store) ReserveChildResult(callID, sessionID string) {
 	s.results = append(s.results, &ChildResult{CallID: callID, SessionID: sessionID})
 }
 
-// CompleteChildResult fills in a reserved result from the child session
-// source and makes it pending.
-func (s *Store) CompleteChildResult(callID, source, text string, wake Wake) {
+// CompleteChildResult fills in the result reserved for done.CallID with
+// done's source, text, wake and aside, and makes it pending.
+func (s *Store) CompleteChildResult(done ChildResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r := s.findResultLocked(callID)
+	r := s.findResultLocked(done.CallID)
 	if r == nil {
 		return
 	}
-	r.Source, r.Text, r.Wake, r.ready = source, text, wake, true
+	r.Source = done.Source
+	r.Text = done.Text
+	r.Wake = done.Wake
+	r.Aside = done.Aside
+	r.ready = true
 	s.signalLocked()
 }
 

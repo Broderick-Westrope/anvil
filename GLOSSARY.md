@@ -208,7 +208,7 @@ The chief gives it a label of at most 8 words when it starts it, which clients s
 
 A lead whose call completed keeps its own background jobs, unlike other subagents, whose jobs go to their parent: it is **waiting** while any still runs, and a job's end or watch match wakes the lead, not the chief, which hears only the lead's next report. After any other end, or a close, its jobs go to the chief or are killed.
 
-A lead also keeps what the user **asked** that led the chief to start it: the user's prompt as typed or answer to a chief ask that started the chief's run, or, when one lead's report alone woke the run, that lead's asked, via that lead. It's none whenever the run may have been acting on something else (any other notice, a question, a job, several leads, a prompt the user didn't type), since no "You asked" beats a wrong one.
+A lead also keeps what the user **asked** that led the chief to start it: the user's prompt as typed or answer to a chief ask that started the chief's run, or, when one lead's report alone woke the run, that lead's asked, via that lead. It's none whenever the run may have been acting on something else (any other notice but a closed lead's, a question, a job, several leads, a prompt the user didn't type), since no "You asked" beats a wrong one.
 
 - **Code:** `config.AgentLead`, `session.Lead`, `session.ChiefLead` and its `State` (`internal/session/chief_leads.go`), the `leads` table; waiting: `settleLeadJobs` (`internal/agent/job_handoff.go`), `WakeLead` (`internal/agent/lead_job_wakes.go`); asked: `session.LeadAsked`, `askedRun` and `coordinator.leadAsked` (`internal/agent/lead_asked.go`), `QueuedInput.Untyped`, `api.LeadAsked`
 - **Not:** specialist. A lead's specialists work under it; the chief starts only leads.
