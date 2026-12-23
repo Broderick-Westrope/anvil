@@ -35,8 +35,6 @@ pub(super) fn small_button(key: &str, label: &str, hint: &str, look: Look, p: &P
         .child(text(label.to_string()).font(sans(13.0, 550.0)).color(ink(look, p)).group_color(lit(look, p)))
 }
 
-/// What every `.btn` shares: its fill and hover by `look`, and its key `hint` on hover, as the
-/// mock's `.k` tooltip does.
 fn shape(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let (fill, hover) = match look {
         Look::Primary => (p.ink, p.ink2),
@@ -74,7 +72,6 @@ fn lit(look: Look, p: &Palette) -> Color {
     }
 }
 
-/// The mock's wash card: a block on the wash colour with 12pt corners.
 pub(super) fn card(block: El, p: &Palette) -> El {
     block.fill(p.wash).radius(12.0)
 }
@@ -82,18 +79,14 @@ pub(super) fn card(block: El, p: &Palette) -> El {
 /// The window's room below a modal card or popover, so one that would run past it scrolls instead.
 const FOOT: f32 = 24.0;
 
-/// A dialog on the page colour with its light edge and deep shadow, at `x`, `y`, and no taller
-/// than the window's `height` leaves it.
 pub(super) fn popover(key: &str, label: &str, w: f32, (x, y): (f32, f32), height: f32, p: &Palette) -> El {
     raised(col().key(key.to_string()).role("dialog").label(label.to_string()).w(w).max_h(height - y - FOOT).absolute(x, y).fill(p.page))
 }
 
-/// The mock's `.modal`: a [`popover`] with its top at 12% of the window's `height`.
 pub(super) fn modal(key: &str, label: &str, w: f32, x: f32, height: f32, p: &Palette) -> El {
     popover(key, label, w, (x, height * 0.12), height, p).radius(16.0)
 }
 
-/// A floating surface's light edge and deep shadow.
 pub(super) fn raised(surface: El) -> El {
     surface.border(1.0, theme::rgb(0xffffff).alpha(0.07)).shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55))
 }
@@ -103,7 +96,6 @@ pub(super) fn cover(key: &str, close: fn(&mut State)) -> El {
     el().key(key.to_string()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(close)
 }
 
-/// A [`cover`] that dims what's under it.
 pub(super) fn scrim(key: &str, p: &Palette, close: fn(&mut State)) -> El {
     cover(key, close).fill(p.scrim)
 }

@@ -601,7 +601,6 @@ pub struct Group {
     pub items: Vec<Item>,
 }
 
-/// A handle as shown, with one leading `@` whatever it was given.
 pub fn at_handle(handle: &str) -> String {
     format!("@{}", handle.trim_start_matches('@'))
 }
