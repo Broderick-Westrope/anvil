@@ -29,6 +29,13 @@ pub fn key(edit: &mut TextEdit, ev: &KeyEvent) -> bool {
     }
 }
 
+/// Whether `ev` is ⌘↵ with ⌘ the only modifier (`logo` comes with ⌘ on macOS), the one key
+/// that sends a prompt.
+pub fn is_send(ev: &KeyEvent) -> bool {
+    let mods = ev.mods;
+    ev.key == Key::Enter && mods.cmd && !(mods.shift || mods.alt || mods.ctrl)
+}
+
 /// The text a send field sends: trimmed, without a last line that is only an empty list or
 /// quote marker left by Enter continuing the list.
 pub fn sendable(text: &str) -> String {
