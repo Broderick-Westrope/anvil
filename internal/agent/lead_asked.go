@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"regexp"
@@ -30,8 +29,9 @@ type askedRun struct {
 	// answer, when set, is the chief's ask the run's prompt answers.
 	answer *askAnswer
 	// typed is the prompt as the user typed it, before skills and
-	// commands were rendered into it; empty when unknown.
-	typed string
+	// commands were rendered into it, when typedKnown.
+	typed      string
+	typedKnown bool
 	// byAgent is set on a run an agent's prompt started.
 	byAgent bool
 	// forwarded is set on a run a forward to the chief started, whose
@@ -120,7 +120,11 @@ func (r *askedRun) beginPrompt(prompt string, attachments []message.Attachment, 
 		}
 		return
 	}
-	typed := skills.CollapseContentXML(commands.CollapseExpansionXML(cmp.Or(r.typed, prompt)))
+	typed := prompt
+	if r.typedKnown {
+		typed = r.typed
+	}
+	typed = skills.CollapseContentXML(commands.CollapseExpansionXML(typed))
 	if r.forwarded {
 		typed = forwardPrefix.ReplaceAllString(typed, "")
 	}

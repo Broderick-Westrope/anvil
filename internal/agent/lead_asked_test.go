@@ -643,6 +643,7 @@ func TestAPromptRunsLeadsAreAskedWhatWasTyped(t *testing.T) {
 		"a command with skills": {
 			prompt: skill + "\n\n" + expansion, input: QueuedInput{Text: "/review ferry", Skills: []string{"tally-release"}}, want: "/review ferry",
 		},
+		"no input, as the GUI sends a prompt alone": {prompt: "Ship tally", want: "Ship tally"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -653,6 +654,32 @@ func TestAPromptRunsLeadsAreAskedWhatWasTyped(t *testing.T) {
 
 			asked, _ := call.asked.forLead()
 			require.Equal(t, &session.LeadAsked{Kind: session.LeadAskedPrompt, Text: tc.want, At: 3, ChiefMessageID: "msg-1"}, asked)
+		})
+	}
+}
+
+func TestAPromptWithOnlySkillsAndAttachmentsTypedAsksNothing(t *testing.T) {
+	t.Parallel()
+	skill := skills.FormatContentXML("tally-release", "Cut a release of tally.")
+	notes := []message.Attachment{{FileName: "notes.md", MimeType: "text/markdown", Content: []byte("Ship the CSV export")}}
+	tests := map[string]struct {
+		prompt string
+		input  QueuedInput
+	}{
+		"a skill chip":                   {prompt: skill + "\n\n", input: QueuedInput{Skills: []string{"tally-release"}}},
+		"a text attachment":              {prompt: "Ship the CSV export", input: QueuedInput{Attachments: notes}},
+		"a skill chip and an attachment": {prompt: skill + "\n\n", input: QueuedInput{Attachments: notes, Skills: []string{"tally-release"}}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			call := submittedRun(t, tc.prompt, tc.input)
+
+			call.asked.beginPrompt(call.Prompt, call.Attachments, "msg-1", time.UnixMilli(3))
+
+			asked, from := call.asked.forLead()
+			require.Nil(t, asked, "what rendered into the prompt isn't what the user wrote")
+			require.Empty(t, from)
 		})
 	}
 }
@@ -791,11 +818,11 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 		attachments []message.Attachment
 		want        string
 	}{
-		"a quoted report":           {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
-		"a heading without @":       {prompt: "About tally-lint (report):\n\n> Fixed.\n\nmine", want: "About tally-lint (report):\n\n> Fixed.\n\nmine"},
-		"a version, not a handle":   {prompt: "About tally (v2): fix it\n\nAlso X", want: "About tally (v2): fix it\n\nAlso X"},
-		"a reply quote":             {prompt: "> Fixed.\n> Shipped.\n\nmine", want: "mine"},
-		"a reply quote alone":       {prompt: "> Fixed.\n>\n> Shipped.", want: ""},
+		"a quoted report":         {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nmine", want: "mine"},
+		"a heading without @":     {prompt: "About tally-lint (report):\n\n> Fixed.\n\nmine", want: "About tally-lint (report):\n\n> Fixed.\n\nmine"},
+		"a version, not a handle": {prompt: "About tally (v2): fix it\n\nAlso X", want: "About tally (v2): fix it\n\nAlso X"},
+		"a reply quote":           {prompt: "> Fixed.\n> Shipped.\n\nmine", want: "mine"},
+		"a reply quote alone":     {prompt: "> Fixed.\n>\n> Shipped.", want: ""},
 		"a reply quote under an item": {
 			prompt: "About @tally-lint (report):\n\n> r\n\nYou wrote:\n\n> chief\n> says\n\nmine", want: "mine",
 		},
@@ -804,15 +831,15 @@ func TestAQuotedPromptIsAskedOnlyWhatWasWrittenUnderItsQuotes(t *testing.T) {
 		},
 		"a reply quote heading alone": {prompt: "You wrote:\n\n> chief", want: ""},
 		"you wrote mid-line":          {prompt: "You wrote: the docs\n\nmine", want: "You wrote: the docs\n\nmine"},
-		"stacked quotes":            {prompt: "About @ferry-sync (report):\n\n> b\n\nAbout @tally-lint (report):\n\n> first\n> second\n\nmine", want: "mine"},
-		"a quote with a blank line": {prompt: "About @tally-lint (ask q4):\n\n> one\n>\n> two\n\nShip it\n> and this", want: "Ship it\n> and this"},
-		"attachments under a quote": {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nMatch this", attachments: mockPNG, want: "Match this\nAttached: mock.png"},
-		"a heading mid-prompt":      {prompt: "Look\n\nAbout @tally-lint (report):\n\n> Fixed.", want: "Look\n\nAbout @tally-lint (report):\n\n> Fixed."},
-		"words for a handle":        {prompt: "About the docs (all):\n\n> x\n\ny", want: "About the docs (all):\n\n> x\n\ny"},
-		"a discussed item":          {prompt: "About @tally-lint (done): Add lint rules for deploy owners\n\nShip it", want: "Ship it"},
-		"a discussed ask":           {prompt: "About @chief (ask q61): Point ferry at v0.1.1?\n\nYes", want: "Yes"},
-		"a discussed item alone":    {prompt: "About @ferry-sync (report): ship it", want: ""},
-		"a snippet with brackets":   {prompt: "About @tally-lint (done): Fix (the) bug\n\nmine", want: "mine"},
+		"stacked quotes":              {prompt: "About @ferry-sync (report):\n\n> b\n\nAbout @tally-lint (report):\n\n> first\n> second\n\nmine", want: "mine"},
+		"a quote with a blank line":   {prompt: "About @tally-lint (ask q4):\n\n> one\n>\n> two\n\nShip it\n> and this", want: "Ship it\n> and this"},
+		"attachments under a quote":   {prompt: "About @tally-lint (report):\n\n> Fixed.\n\nMatch this", attachments: mockPNG, want: "Match this\nAttached: mock.png"},
+		"a heading mid-prompt":        {prompt: "Look\n\nAbout @tally-lint (report):\n\n> Fixed.", want: "Look\n\nAbout @tally-lint (report):\n\n> Fixed."},
+		"words for a handle":          {prompt: "About the docs (all):\n\n> x\n\ny", want: "About the docs (all):\n\n> x\n\ny"},
+		"a discussed item":            {prompt: "About @tally-lint (done): Add lint rules for deploy owners\n\nShip it", want: "Ship it"},
+		"a discussed ask":             {prompt: "About @chief (ask q61): Point ferry at v0.1.1?\n\nYes", want: "Yes"},
+		"a discussed item alone":      {prompt: "About @ferry-sync (report): ship it", want: ""},
+		"a snippet with brackets":     {prompt: "About @tally-lint (done): Fix (the) bug\n\nmine", want: "mine"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -952,7 +952,10 @@ func (c *coordinator) inputSubmission(sessionID, prompt string, input QueuedInpu
 	smallSelection := c.cfg.Config().Models[config.SelectedModelTypeSmall]
 	attachments := slices.Clone(input.Attachments)
 	state := &runState{}
-	asked := &askedRun{answer: input.answers, typed: input.Text, byAgent: input.byAgent, forwarded: input.forwarded}
+	// A client may send the prompt alone, with no input; one with skills
+	// or attachments but no text had nothing typed.
+	typedKnown := input.Text != "" || len(input.Attachments) > 0 || len(input.Skills) > 0
+	asked := &askedRun{answer: input.answers, typed: input.Text, typedKnown: typedKnown, byAgent: input.byAgent, forwarded: input.forwarded}
 	input.Attachments = attachments
 	return submission{prompt: prompt, input: input, run: func(ctx context.Context) (*fantasy.AgentResult, error) {
 		// The turn's first step carries what a failed carry missed. The
