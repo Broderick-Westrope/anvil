@@ -463,6 +463,45 @@ mod tests {
         assert!(outside.is_empty(), "{outside:#?}");
     }
 
+    fn held_answer_and_notice(size: (f32, f32), zoom: f32, chief: bool) -> rune::Runtime<State> {
+        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "answer-held").expect("an answer-held scene");
+        let mut rt = hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            setup(s);
+            s.zoom = zoom;
+            s.chief_open = chief;
+            s.actions.say("Full-width column (no wider in a pane this narrow)", s.clock);
+        });
+        rt.frame(0.0);
+        rt.frame(1.0);
+        rt
+    }
+
+    #[test]
+    fn under_large_text_the_toasts_stay_inside_the_pane() {
+        for window in [1100.0, 1200.0, 1280.0] {
+            let rt = held_answer_and_notice((window, 800.0), 2.0, false);
+            let pane = rect_of(&rt, "focus");
+            for key in ["toast", "toast-undo", "toast-notice"] {
+                let r = rect_of(&rt, key);
+                assert!(r[0] >= pane[0] - 0.5 && r[0] + r[2] <= pane[0] + pane[2] + 0.5, "{key} {r:?} leaves {pane:?} at {window}pt");
+            }
+        }
+    }
+
+    #[test]
+    fn the_toast_draws_over_the_chiefs_overlay() {
+        let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true);
+        let (undo, chief) = (rect_of(&rt, "toast-undo"), rect_of(&rt, "chief-pane"));
+        assert!(undo[0] + undo[2] > chief[0] + 4.0, "Undo {undo:?} reaches over the chief {chief:?}");
+        let (x, y) = ((chief[0] + undo[0] + undo[2]) / 2.0, undo[1] + undo[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.1);
+        assert!(rt.state.actions.held_toast().is_none(), "Undo takes the press");
+    }
+
     #[test]
     fn the_titlebar_band_zooms_with_the_top_bar_so_the_traffic_lights_stay_centred() {
         for zoom in [0.8, 1.0, 1.5, 2.0] {

@@ -27,6 +27,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = theme::palette();
     let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;
+    let queue = theme::queue_width(width, s.zoom);
     let window = row()
         .w_full()
         .h_full()
@@ -36,13 +37,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_drop_files(|s: &mut State, files, tx| s.drop_files(files, tx))
         .on_drop_hover(|s: &mut State, over, _| s.drop_over = over)
         .child(
-            col()
-                .key("queue")
-                .w(theme::queue_width(width, s.zoom))
-                .h_full()
-                .child(top_bar(s, inset, theme::queue_width(width, s.zoom), &p))
-                .child(queue_list(s, &p))
-                .children(hosts_footer(s, &p)),
+            col().key("queue").w(queue).h_full().child(top_bar(s, inset, queue, &p)).child(queue_list(s, &p)).children(hosts_footer(s, &p)),
         )
         .child(sheet::focus_pane(s, &p))
         .children(s.selected.is_some().then(|| chief::rail(s, &p)));
@@ -52,6 +47,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(cost::popover(s, &p).into_iter().flatten())
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
+        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::rail_width(s.zoom) } else { 8.0 }, &p))
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {

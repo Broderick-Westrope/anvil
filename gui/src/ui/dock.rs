@@ -307,9 +307,21 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-/// A toast, over the top of the focus sheet: what was sent and, while the send is held, Undo
-/// and a bar that drains as the hold runs out.
-pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
+/// The toasts, over the top of the focus pane, which runs from `left` to `right` of the window's
+/// `width`, and above the chief's overlay and the palette's: what was sent and, while the send is
+/// held, Undo and a bar that drains as the hold runs out.
+pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Option<El> {
+    let toasts = s.actions.toasts();
+    if toasts.is_empty() {
+        return None;
+    }
+    let pad = 24.0;
+    let room = width - left - right - 2.0 * pad;
+    let line = |toast: &Toast| row().w_full().justify_center().child(toast_card(toast, s.clock, room, p));
+    Some(col().pin(Some(left), Some(8.0 + 60.0), Some(right), None).gap(8.0).px(pad).raise().children(toasts.iter().map(line)))
+}
+
+fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
     let mut line = String::new();
     let mut spans = Vec::new();
     for (part, ink) in &toast.parts {
@@ -325,8 +337,8 @@ pub fn toast(toast: &Toast, clock: f64, p: &Palette) -> El {
         .key(if toast.undo.is_some() { "toast" } else { "toast-notice" })
         .label(toast.text())
         .h(44.0)
-        .min_w(280.0)
-        .max_w(720.0)
+        .min_w(280.0f32.min(room))
+        .max_w(720.0f32.min(room))
         .pl(18.0)
         .pr(8.0)
         .gap(12.0)

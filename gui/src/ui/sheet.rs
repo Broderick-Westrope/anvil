@@ -1,5 +1,5 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
-//! at its foot and the toast over it.
+//! at its foot.
 
 use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
@@ -56,12 +56,6 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
     };
     if let Some(bar) = dock::bar(s, p) {
         pane = pane.child(bar);
-    }
-    let toasts = s.actions.toasts();
-    if !toasts.is_empty() {
-        let stack = col().pin(Some(0.0), Some(60.0), Some(0.0), None).gap(8.0).px(24.0);
-        let line = |toast: &crate::actions::Toast| row().w_full().justify_center().child(dock::toast(toast, s.clock, p));
-        pane = pane.child(stack.children(toasts.iter().map(line)));
     }
     pane
 }
