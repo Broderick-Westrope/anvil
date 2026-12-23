@@ -1,13 +1,15 @@
 //! Today, the day-and-asks mock's group at the top of the queue column: the chief's todo list,
 //! open items numbered with their next step muted beneath, the current one's number in the
 //! accent, completed ones struck through at the foot with a check. Not a queue group: nothing in
-//! it is a row, so it has no hover fill, no selection and no place in `j`/`k`.
+//! it is a row, so it has no hover fill, can't be the selected row and has no place in `j`/`k`.
+//! Its text is one text selection across the items, which Quote offers to the chief.
 
-use rune::{El, col, icon, memo, row, text};
+use rune::{El, Tx, col, icon, memo, row, text};
 
 use super::fit::prose;
 use super::sheet::{Look, rendered};
 use crate::app::State;
+use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
 use crate::today::{self, Line};
 
@@ -29,7 +31,16 @@ pub fn group(s: &State, p: &Palette) -> Option<El> {
         .pt(16.0)
         .pb(8.0)
         .child(text("Today").font(sans(13.0, 600.0).lh(16.0)).color(p.ink2));
-    Some(col().key("today").label("Today's focus").w_full().child(header).child(list).on_press(super::inert))
+    Some(
+        col()
+            .key("today")
+            .label("Today's focus")
+            .w_full()
+            .child(header)
+            .child(list.selection_group(true))
+            .on_press(super::inert)
+            .on_selection_change(|s: &mut State, change, _: &mut Tx| s.selection_in(Source::Today, change)),
+    )
 }
 
 fn item(s: &State, index: usize, line: &Line, version: u64, p: &Palette) -> El {
@@ -46,8 +57,11 @@ fn item(s: &State, index: usize, line: &Line, version: u64, p: &Palette) -> El {
     if line.done() {
         let title = line.todo.content.clone();
         let len = title.len();
-        body =
-            body.child(prose(text(title).key(part("title")).font(serif(15.0, 400.0).lh(20.25)).color(p.ink3).strike(0, len, Some(p.ink4))));
+        body = body.child(prose(text(title).key(part("title")).selectable(true).font(serif(15.0, 400.0).lh(20.25)).color(p.ink3).strike(
+            0,
+            len,
+            Some(p.ink4),
+        )));
     } else {
         let content = line.todo.content.clone();
         let title = memo(part("title-md"), (content.clone(), version), || {

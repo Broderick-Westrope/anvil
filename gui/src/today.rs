@@ -485,6 +485,76 @@ mod headless {
     }
 
     #[test]
+    fn a_right_click_on_a_today_link_offers_its_copy_menu() {
+        let mut rt = runtime(true, None);
+        let board = rune::clipboard::memory();
+        rt.use_clipboard(&board);
+        let (x, y) = rt.find("question:41").expect("q41 links");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.resolve_popup(Some("0")).unwrap_or_else(|why| panic!("no menu on q41: {why:?}"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(board.text().map(|t| t.to_string()).as_deref(), Some("q41"));
+        assert_eq!(rt.state.selected, None, "a right-click selects no row");
+    }
+
+    fn drag(rt: &mut rune::Runtime<State>, from: &str, to: &str) {
+        let rect = |rt: &rune::Runtime<State>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.path.contains("today/") && e.text.as_deref().is_some_and(|t| t.contains(text)))
+                .unwrap_or_else(|| panic!("no {text:?} in Today"))
+                .rect
+        };
+        let (a, b) = (rect(rt, from), rect(rt, to));
+        let (start, end) = ((a[0] + 1.0, a[1] + 3.0), (b[0] + b[2] - 1.0, b[1] + b[3] - 3.0));
+        rt.pointer_move(start.0, start.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(start.0, start.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_selection_runs_across_todays_items_and_quotes_to_the_chief_headed_as_today() {
+        let mut rt = runtime(true, Some(Target::Lead("lead-lint".into())));
+        drag(&mut rt, "Accept the 5-attempt", "Get the lint rule");
+        let selected = rt.selected_text().unwrap_or_default();
+        assert!(selected.contains("Accept the 5-attempt") && selected.contains("Get the lint rule"), "{selected:?}");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "a drag presses nothing");
+        let quote = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-quote")).expect("Quote over the selection").rect;
+        let (x, y) = (quote[0] + quote[2] / 2.0, quote[1] + quote[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let text = rt.state.composer.text.clone();
+        assert!(text.starts_with("About @chief (Today):\n\n> Accept the 5-attempt cap"), "{text:?}");
+        assert!(text.contains("> Get the lint rule"), "{text:?}");
+        assert!(rt.state.chief_open && rt.state.composer.focused, "the chief slides in over the sheet");
+    }
+
+    #[test]
+    fn a_today_offer_goes_when_today_empties() {
+        let mut rt = runtime(true, None);
+        drag(&mut rt, "Accept the 5-attempt", "Accept the 5-attempt");
+        assert!(rt.state.quote_offer.is_some());
+        rt.state.chat.as_mut().expect("the fixture's chief").todos.clear();
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.quote_offer, None);
+    }
+
+    #[test]
     fn a_q_ref_is_text_once_its_question_leaves_the_queue() {
         let mut rt = runtime(true, Some(Target::Question(41)));
         assert!(links(&rt).iter().any(|k| k == "question:41"));

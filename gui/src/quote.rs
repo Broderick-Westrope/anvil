@@ -1,6 +1,7 @@
-//! Highlight-to-quote: text selected in one of the chief's replies or on a sheet offers a Quote
-//! button over it, which puts the selection in the composer as a `>` blockquote. A sheet's quote
-//! is headed `About @handle (kind):`, so the chief knows what it's about.
+//! Highlight-to-quote: text selected in one of the chief's replies, on a sheet or in Today offers
+//! a Quote button over it, which puts the selection in the composer as a `>` blockquote. A
+//! sheet's quote is headed `About @handle (kind):` and Today's `About @chief (Today):`, so the
+//! chief knows what it's about.
 
 use rune::{SelectionChange, TextEdit, Tx};
 
@@ -8,11 +9,13 @@ use crate::app::State;
 use crate::chat;
 use crate::model::Target;
 
-/// Where a selection was made: one of the chief's replies (`Line::id`) or the sheet of a row.
+/// Where a selection was made: one of the chief's replies (`Line::id`), the sheet of a row, or
+/// Today.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Reply(String),
     Sheet(Target),
+    Today,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +49,7 @@ impl State {
             None => return,
             Some(Source::Reply(_)) => self.chief_shown(),
             Some(Source::Sheet(target)) => self.selected.as_ref() == Some(target),
+            Some(Source::Today) => self.chat.as_ref().is_some_and(|chat| !chat.todos.is_empty()),
         };
         if !shown {
             self.quote_offer = None;
@@ -70,6 +74,7 @@ impl State {
                 };
                 format!("{heading}\n\n{}", offer.text)
             }
+            Source::Today => format!("{}\n\n{}", today_heading(), offer.text),
             Source::Reply(_) if self.attach.is_some() || about_an_item(&self.composer.text) => {
                 format!("{CHIEF_WROTE}\n\n{}", offer.text)
             }
@@ -83,6 +88,12 @@ impl State {
 }
 
 const CHIEF_WROTE: &str = "You wrote:";
+
+/// Today is the chief's own todo list, so its quote is headed as the chief's, by the name
+/// Brodie sees it under: `About @chief (Today):`.
+fn today_heading() -> String {
+    chat::sheet_heading(&format!("@{}", crate::model::CHIEF_HANDLE), "Today")
+}
 
 fn about_an_item(text: &str) -> bool {
     text.lines().any(chat::is_sheet_heading) || chat::split_quote(text).0.is_some()
