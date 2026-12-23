@@ -510,6 +510,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if draining {
         tx.wake_at(clock + 1.0 / 30.0);
     }
+    changed |= s.track_targets();
     let paint = changed || acted || draining;
     if paint {
         s.painted_at = clock;
@@ -1809,6 +1810,22 @@ mod tests {
         rt.click("row-lead-lead-lint");
         rt.frame(0.1);
         assert_token_wraps(&rt, "report", "focus");
+    }
+
+    #[test]
+    fn a_poll_that_moves_the_link_targets_relinks_and_paints() {
+        let mut rt = runtime(None);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(!poll(&mut rt.state, 1.0, &mut Tx::default()), "nothing to paint once settled");
+        let mut event = crate::fixture::diagram_report();
+        let data = event.data.to_string().replace("lead-lint", "lead-twin").replace("/tally/", "/ferry/");
+        event.key = "lead:lead-twin".into();
+        event.data = serde_json::from_str(&data).expect("a lead decodes");
+        rt.state.model.apply(model::Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+        assert!(poll(&mut rt.state, 1.0, &mut Tx::default()), "a second #412 unlinks the first");
+        assert_eq!(rt.state.linking.targets.prs.get(&412).map(|urls| urls.len()), Some(2));
     }
 
     fn runtime_at(size: (f32, f32), selected: Option<Target>) -> rune::Runtime<State> {

@@ -1,8 +1,9 @@
 //! Links in rendered Markdown: web links open in the browser, a known lead's handle (`@handle`,
 //! or the handle as inline code) opens that lead's sheet, closed leads included, a path to
-//! something that exists opens in its default app, and compact references (`repo#12`, `ENG-123`)
-//! open on GitHub or Linear (`crate::refs`). Unknown handles, missing paths and references
-//! nothing resolves stay text.
+//! something that exists opens in its default app, compact references (`repo#12`, `ENG-123`)
+//! open on GitHub or Linear (`crate::refs`), a `q<id>` showing in the queue opens that row, and in
+//! Today a bare `#N` that exactly one open lead's PR has opens that PR (`crate::today::Targets`).
+//! Unknown handles, missing paths and references nothing resolves stay text.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -16,18 +17,21 @@ use crate::app::State;
 use crate::model::{self, Target};
 use crate::paths::{FILE, Opening, existing, file_name, how_to_open, path_of};
 use crate::refs::Refs;
+use crate::today::Targets;
 
 pub const LEAD: &str = "lead:";
 pub const COPY_ONLY: &str = "copy:";
 
-/// What links resolve against: known handles, the home folder `~/` paths expand to, and where
-/// compact references point. `version` changes when any does or when `State::files_epoch`
-/// moves, so caches keyed on it relink paths to files made since.
+/// What links resolve against: known handles, the home folder `~/` paths expand to, where
+/// compact references point, and the queue's questions and open leads' PRs that `q<id>` and
+/// bare `#N` name (`today::Targets`). `version` changes when any does or when
+/// `State::files_epoch` moves, so caches keyed on it relink paths to files made since.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Linking {
     pub by_handle: BTreeMap<String, String>,
     pub home_dir: PathBuf,
     pub refs: Refs,
+    pub targets: Targets,
     pub version: u64,
 }
 
@@ -42,13 +46,21 @@ impl Linking {
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (&by_handle, &home_dir, files_epoch).hash(&mut hasher);
-        Linking { by_handle, home_dir, refs: Refs::default(), version: hasher.finish() }
+        Linking { by_handle, home_dir, refs: Refs::default(), targets: Targets::default(), version: hasher.finish() }
     }
 
     pub fn with_refs(mut self, refs: Refs) -> Linking {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (self.version, &refs).hash(&mut hasher);
         self.refs = refs;
+        self.version = hasher.finish();
+        self
+    }
+
+    pub fn with_targets(mut self, targets: Targets) -> Linking {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.version, &targets).hash(&mut hasher);
+        self.targets = targets;
         self.version = hasher.finish();
         self
     }
@@ -142,7 +154,7 @@ pub enum Destination {
     Lead(String),
     File(PathBuf),
     Copy(String),
-    /// A question's queue row, from a q-ref in Today.
+    /// A question's queue row, from a q-ref.
     Question(i64),
     Refused,
 }
@@ -176,9 +188,27 @@ impl State {
     }
 
     pub fn index_links(&mut self) {
+        self.relink(self.linking.targets.clone());
+    }
+
+    /// Relinks when the queue's questions or the open leads' PRs, as `last_groups` holds them,
+    /// moved since the last poll, update or not (a held answer hides its question); true when
+    /// they did, so the poll paints.
+    pub fn track_targets(&mut self) -> bool {
+        let targets = Targets::new(&self.last_groups, &self.model);
+        if targets == self.linking.targets {
+            return false;
+        }
+        self.relink(targets);
+        true
+    }
+
+    fn relink(&mut self, targets: Targets) {
         let open = self.model.leads().map(|l| (l.handle.clone(), l.session_id.clone()));
         let closed = self.home.leads.iter().chain(&self.home.known).map(|l| (l.handle.clone(), l.session_id.clone()));
-        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch).with_refs(self.refs());
+        let fresh = Linking::new(open.chain(closed).collect::<Vec<_>>(), self.home_dir.clone(), self.files_epoch)
+            .with_refs(self.refs())
+            .with_targets(targets);
         if fresh != *self.linking {
             self.linking = Rc::new(fresh);
         }
@@ -454,6 +484,39 @@ mod headless {
         );
         click(&mut rt, "https://github.com/acme/studio.site/pull/306");
         assert_eq!(rt.take_url_requests(), ["https://github.com/acme/studio.site/pull/306"]);
+    }
+
+    #[test]
+    fn a_q_ref_in_a_chief_reply_opens_its_question_while_it_shows_in_the_queue() {
+        let mut rt = runtime();
+        say(&mut rt, "q1", Role::Chief, "Answer q57 next, then `q41`; q99 isn't asked and q57b is a word.");
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-q1/")).filter_map(|e| e.key).collect();
+        assert_eq!(found, ["question:57", "question:41"], "as Today links them");
+        click(&mut rt, "question:57");
+        assert_eq!(rt.state.selected, Some(Target::Question(57)));
+        rt.state.select(Some(Target::Question(41)));
+        rt.state.accept(&mut rune::Tx::default());
+        rt.state.select(None);
+        rt.frame(1.0 / 60.0);
+        let found: Vec<String> =
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains("chief-line-q1/")).filter_map(|e| e.key).collect();
+        assert_eq!(found, ["question:57"], "an answered q41 leaves the queue, so its link goes");
+    }
+
+    #[test]
+    fn a_bare_pr_number_links_in_today_but_stays_text_in_a_chief_reply() {
+        let mut rt = runtime();
+        say(&mut rt, "n1", Role::Chief, "Merge #412, then `#412`.");
+        let links_in = |rt: &rune::Runtime<State>, within: &str| -> Vec<String> {
+            rt.elements().into_iter().filter(|e| e.role == "link" && e.path.contains(within)).filter_map(|e| e.key).collect()
+        };
+        assert_eq!(links_in(&rt, "chief-line-n1/"), Vec::<String>::new(), "the chief cites other repos' numbers too");
+        let todos =
+            serde_json::from_value(json!([{"content": "Merge #412", "status": "in_progress", "active_form": "then `#412`"}])).unwrap();
+        rt.update(move |s: &mut State, _: &mut rune::Tx| s.chat.as_mut().expect("the fixture's chief").todos = todos);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(links_in(&rt, "today/"), ["https://github.com/example/tally/pull/412"; 2], "lead-lint's PR is the one #412");
     }
 
     #[test]

@@ -163,13 +163,19 @@ fn digits_at(text: &str, at: usize) -> Option<(usize, i64)> {
     rest[..len].parse().ok().map(|number| (at + len, number))
 }
 
-/// Each `q<id>` in `text` that stands alone as a word, with its byte range.
+/// Each `q<id>` in `text` that stands alone as a word, with its byte range; one inside a path,
+/// branch or file name (`feat/q57-fix`, `/tmp/q57`, `q57.md`) is none.
 fn q_refs(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, i64)> + '_ {
     text.match_indices('q').filter_map(|(at, _)| {
-        if text[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if text[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '~')) {
             return None;
         }
-        digits_at(text, at + 1).map(|(end, id)| (at..end, id))
+        let (end, id) = digits_at(text, at + 1)?;
+        let mut after = text[end..].chars();
+        if matches!(after.next(), Some('-' | '/' | '.')) && after.next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        Some((at..end, id))
     })
 }
 
@@ -182,8 +188,8 @@ fn pr_numbers(text: &str) -> impl Iterator<Item = (std::ops::Range<usize>, i64, 
     })
 }
 
-/// What Today's references can link to: the questions showing in the queue, and the PRs of open
-/// leads by number.
+/// What `q<id>` and bare `#N` link to wherever Markdown is drawn (`links::Linking::targets`): the
+/// questions showing in the queue, and the PRs of open leads by number.
 #[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub struct Targets {
     pub questions: BTreeSet<i64>,
@@ -207,15 +213,16 @@ impl Targets {
     }
 }
 
-/// Links in a plain run of a Today item: `q<id>` to a question showing in the queue, and a bare
-/// `#N` to the one open lead's PR with that number.
-pub fn links(run: &str, targets: &Targets) -> Vec<TextLink> {
-    references(run, targets).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
+/// Links in a plain run of text: `q<id>` to a question showing in the queue, and, when
+/// `bare_prs` (Today only, since the chief cites other repos' `#N` elsewhere), a bare `#N` to the
+/// one open lead's PR with that number.
+pub fn links(run: &str, targets: &Targets, bare_prs: bool) -> Vec<TextLink> {
+    references(run, targets, bare_prs).into_iter().map(|(range, target)| TextLink::new(range, target)).collect()
 }
 
-fn references(run: &str, targets: &Targets) -> Vec<(std::ops::Range<usize>, String)> {
+fn references(run: &str, targets: &Targets, bare_prs: bool) -> Vec<(std::ops::Range<usize>, String)> {
     let questions = q_refs(run).filter(|(_, id)| targets.questions.contains(id)).map(|(range, id)| (range, format!("{QUESTION}{id}")));
-    let prs = pr_numbers(run).filter(|(_, _, bare)| *bare).filter_map(|(range, number, _)| match targets.prs.get(&number) {
+    let prs = pr_numbers(run).filter(|(_, _, bare)| bare_prs && *bare).filter_map(|(range, number, _)| match targets.prs.get(&number) {
         Some(urls) if urls.len() == 1 => urls.first().map(|url| (range, url.clone())),
         _ => None,
     });
@@ -225,9 +232,9 @@ fn references(run: &str, targets: &Targets) -> Vec<(std::ops::Range<usize>, Stri
 }
 
 /// Inline code that is only a `q<id>` or a bare `#N`, linked as [`links`] would link it in prose.
-pub fn code_link(code: &str, targets: &Targets) -> Option<String> {
+pub fn code_link(code: &str, targets: &Targets, bare_prs: bool) -> Option<String> {
     let code = code.trim();
-    match references(code, targets).as_slice() {
+    match references(code, targets, bare_prs).as_slice() {
         [(range, target)] if *range == (0..code.len()) => Some(target.clone()),
         _ => None,
     }
@@ -299,6 +306,13 @@ mod tests {
     }
 
     #[test]
+    fn a_q_ref_inside_a_path_or_branch_badges_nothing() {
+        let (model, groups) = queue();
+        let todos = [todo("Rebase feat/q57-fix", "pending", "see ~/notes/q41.md and tally-q57")];
+        assert_eq!(badges(&todos, &groups, &model), BTreeMap::new());
+    }
+
+    #[test]
     fn a_compact_pr_reference_badges_only_the_lead_whose_pr_is_in_that_repo() {
         let (model, groups) = queue();
         let lint = BTreeMap::from([(Target::Lead("lead-lint".into()), 1)]);
@@ -328,20 +342,26 @@ mod tests {
         assert!(targets.questions.contains(&41) && targets.questions.contains(&57));
         let run = "q41 then #412, not q99, #231x, tally#412, q41b or #7";
         let want = vec![TextLink::new(0..3, format!("{QUESTION}41")), TextLink::new(9..13, "https://github.com/example/tally/pull/412")];
-        assert_eq!(links(run, &targets), want);
+        assert_eq!(links(run, &targets, true), want);
+        assert_eq!(links(run, &targets, false), want[..1], "bare numbers only where asked");
         let mut twice = targets.clone();
         twice.prs.entry(412).or_default().insert("https://github.com/example/ferry/pull/412".into());
-        assert_eq!(links("#412", &twice), vec![], "a number two leads' PRs share stays text");
+        assert_eq!(links("#412", &twice, true), vec![], "a number two leads' PRs share stays text");
+        for text in ["feat/q57-fix", "~/nope/q57/x.md", "/tmp/q57", "v1.q57", "tally-q57", "~q57", "q57.md", "q57-fix", "q57/x"] {
+            assert_eq!(links(text, &targets, true), vec![], "{text:?} is a path or branch");
+        }
+        assert_eq!(links("Answer q57.", &targets, true), vec![TextLink::new(7..10, format!("{QUESTION}57"))], "a sentence ends");
+        assert_eq!(links("q57- and q41/", &targets, true).len(), 2, "nothing after the mark");
     }
 
     #[test]
     fn inline_code_that_is_only_a_q_ref_or_a_bare_pr_number_links_as_prose_does() {
         let (model, groups) = queue();
         let targets = Targets::new(&groups, &model);
-        assert_eq!(code_link(" q41 ", &targets).as_deref(), Some("question:41"));
-        assert_eq!(code_link("#412", &targets).as_deref(), Some("https://github.com/example/tally/pull/412"));
+        assert_eq!(code_link(" q41 ", &targets, true).as_deref(), Some("question:41"));
+        assert_eq!(code_link("#412", &targets, true).as_deref(), Some("https://github.com/example/tally/pull/412"));
         for text in ["q99", "q41b", "see q41", "#7", "tally#412", "#412 and #413", ""] {
-            assert_eq!(code_link(text, &targets), None, "{text:?}");
+            assert_eq!(code_link(text, &targets, true), None, "{text:?}");
         }
     }
 }
@@ -464,6 +484,110 @@ mod headless {
         assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/412"]);
         click(&mut rt, "lead:lead-lint");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
+    }
+
+    #[test]
+    fn compact_references_and_ticket_keys_link_in_today_as_in_the_chat() {
+        let mut rt = runtime(false, None);
+        rt.state.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
+            {"content": "Merge tally#413 for TLY-1432", "status": "in_progress", "active_form": "Then https://github.com/o/r/pull/9"}
+        ]))
+        .unwrap();
+        rt.frame(1.0 / 60.0);
+        let found = links(&rt);
+        for want in ["https://github.com/example/tally/pull/413", "copy:TLY-1432", "https://github.com/o/r/pull/9"] {
+            assert!(found.iter().any(|k| k == want), "missing {want}: {found:?}");
+        }
+        click(&mut rt, "https://github.com/example/tally/pull/413");
+        click(&mut rt, "https://github.com/o/r/pull/9");
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/tally/pull/413", "https://github.com/o/r/pull/9"]);
+        assert_eq!(rt.state.selected, None, "opening a link selects no row");
+    }
+
+    #[test]
+    fn a_right_click_on_a_today_link_offers_its_copy_menu() {
+        let mut rt = runtime(true, None);
+        let board = rune::clipboard::memory();
+        rt.use_clipboard(&board);
+        let (x, y) = rt.find("question:41").expect("q41 links");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.resolve_popup(Some("0")).unwrap_or_else(|why| panic!("no menu on q41: {why:?}"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(board.text().map(|t| t.to_string()).as_deref(), Some("q41"));
+        assert_eq!(rt.state.selected, None, "a right-click selects no row");
+    }
+
+    fn drag(rt: &mut rune::Runtime<State>, from: &str, to: &str) {
+        let rect = |rt: &rune::Runtime<State>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.path.contains("today/") && e.text.as_deref().is_some_and(|t| t.contains(text)))
+                .unwrap_or_else(|| panic!("no {text:?} in Today"))
+                .rect
+        };
+        let (a, b) = (rect(rt, from), rect(rt, to));
+        let (start, end) = ((a[0] + 1.0, a[1] + 3.0), (b[0] + b[2] - 1.0, b[1] + b[3] - 3.0));
+        rt.pointer_move(start.0, start.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(start.0, start.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn press_quote(rt: &mut rune::Runtime<State>) {
+        let quote = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chief-quote")).expect("Quote over the selection").rect;
+        let (x, y) = (quote[0] + quote[2] / 2.0, quote[1] + quote[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_today_selection_on_home_quotes_into_the_composer_beside_it() {
+        let mut rt = runtime(true, None);
+        drag(&mut rt, "Accept the 5-attempt", "Accept the 5-attempt");
+        press_quote(&mut rt);
+        let text = rt.state.composer.text.clone();
+        assert!(text.starts_with("About @chief (Today):\n\n> Accept the 5-attempt cap"), "{text:?}");
+        assert!(rt.state.composer.focused, "the composer takes the cursor");
+        assert_eq!(rt.state.selected, None, "home stays home");
+        assert_eq!(rt.state.quote_offer, None, "the offer goes once used");
+    }
+
+    #[test]
+    fn a_selection_runs_across_todays_items_and_quotes_to_the_chief_headed_as_today() {
+        let mut rt = runtime(true, Some(Target::Lead("lead-lint".into())));
+        drag(&mut rt, "Accept the 5-attempt", "Get the lint rule");
+        let selected = rt.selected_text().unwrap_or_default();
+        assert!(selected.contains("Accept the 5-attempt") && selected.contains("Get the lint rule"), "{selected:?}");
+        assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "a drag presses nothing");
+        press_quote(&mut rt);
+        let text = rt.state.composer.text.clone();
+        assert!(text.starts_with("About @chief (Today):\n\n> Accept the 5-attempt cap"), "{text:?}");
+        assert!(text.contains("> Get the lint rule"), "{text:?}");
+        assert!(rt.state.chief_open && rt.state.composer.focused, "the chief slides in over the sheet");
+    }
+
+    #[test]
+    fn a_today_offer_goes_when_today_empties() {
+        let mut rt = runtime(true, None);
+        drag(&mut rt, "Accept the 5-attempt", "Accept the 5-attempt");
+        assert!(rt.state.quote_offer.is_some());
+        rt.state.chat.as_mut().expect("the fixture's chief").todos.clear();
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.quote_offer, None);
     }
 
     #[test]

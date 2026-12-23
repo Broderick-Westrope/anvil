@@ -12,7 +12,7 @@ use rune::{
 };
 
 use super::fit::{clipped, prose};
-use super::sheet::{kind_line, kvline, markdown, rendered, subtitle, title};
+use super::sheet::{Look, kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
 use crate::app::State;
 use crate::attachments;
@@ -370,7 +370,12 @@ fn message(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
                 ),
             );
         }
-        body = body.child(col().key(part("text")).w_full().child(rendered(s, &line.text(), sans(14.5, 400.0).lh(22.5), true, p)));
+        body = body.child(col().key(part("text")).w_full().child(rendered(
+            s,
+            &line.text(),
+            Look::page(sans(14.5, 400.0).lh(22.5), true, p),
+            p,
+        )));
         if !line.files.is_empty() {
             let files = format!("Attached {}", line.files.join(", "));
             body = body.child(
@@ -401,13 +406,14 @@ const QUOTE_H: f32 = 28.0;
 const QUOTE_W: f32 = 64.0;
 const QUOTE_GAP: f32 = 6.0;
 
-/// The Quote button over a settled selection in one of the chief's replies or on a sheet, at its
-/// first line still in view, under its last when there's no room above, and pinned to the top of
-/// the scrolled area when there's no room below either, so it never covers the composer or the
-/// dock. It shows only over boxes inside the reply or sheet the offer came from, so a selection
-/// made elsewhere never shows it, and on a sheet only over boxes the chief's overlay leaves
-/// uncovered. It reads them only while an offer waits, since a view reading them re-runs on every
-/// drag move. It hides while an overlay is open, keeping the offer for when it closes.
+/// The Quote button over a settled selection in one of the chief's replies, on a sheet or in
+/// Today, at its first line still in view, under its last when there's no room above, and pinned
+/// to the top of the scrolled area when there's no room below either, so it never covers the
+/// composer or the dock. It shows only over boxes inside the reply, sheet or Today group the
+/// offer came from, so a selection made elsewhere never shows it, and on a sheet only over boxes
+/// the chief's overlay leaves uncovered. It reads them only while an offer waits, since a view
+/// reading them re-runs on every drag move. It hides while an overlay is open, keeping the offer
+/// for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
     let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
     let (view, within, right) = match &offer.source {
@@ -416,6 +422,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
             let right = if s.chief_open { width - theme::chief_width(width) } else { width };
             (cx.layout(&super::sheet_scroll_key(target))?, None, right)
         }
+        Source::Today => (cx.layout("queue-scroll")?, Some(cx.window_layout("today")?), width),
     };
     let (top, bottom) = (view[1], view[1] + view[3]);
     let rects = cx.selection_rects();
@@ -437,7 +444,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
     let x = first[0].clamp(8.0, (right - QUOTE_W - 8.0).max(8.0));
     let label = match &offer.source {
         Source::Reply(_) => "Quote in your reply",
-        Source::Sheet(_) => "Quote to the chief",
+        Source::Sheet(_) | Source::Today => "Quote to the chief",
     };
     Some(
         row()
@@ -730,7 +737,7 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
                 .gap(4.0)
                 .child(text("Why the chief settled it").font(sans(12.5, 600.0).lh(17.0)).color(p.ink3))
                 .child(col().key("handled-why/text").w_full().child(memo("handled-why-md", (reason.clone(), s.linking().version), || {
-                    rendered(s, &reason, sans(13.5, 400.0).lh(20.0), false, p)
+                    rendered(s, &reason, Look::page(sans(13.5, 400.0).lh(20.0), false, p), p)
                 }))),
         );
     }
