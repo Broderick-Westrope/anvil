@@ -19,9 +19,9 @@ pub enum Column {
     Full,
 }
 
-fn step(levels: &[f32], at: f32, by: isize) -> f32 {
-    let here = (0..levels.len()).min_by(|a, b| (levels[*a] - at).abs().total_cmp(&(levels[*b] - at).abs())).unwrap_or_default();
-    levels[here.saturating_add_signed(by).min(levels.len() - 1)]
+fn step(at: f32, by: isize) -> f32 {
+    let here = (0..ZOOMS.len()).min_by(|a, b| (ZOOMS[*a] - at).abs().total_cmp(&(ZOOMS[*b] - at).abs())).unwrap_or_default();
+    ZOOMS[here.saturating_add_signed(by).min(ZOOMS.len() - 1)]
 }
 
 impl State {
@@ -51,7 +51,7 @@ impl State {
     }
 
     pub fn step_zoom(&mut self, by: isize) {
-        self.zoom = step(&ZOOMS, self.zoom, by);
+        self.zoom = step(self.zoom, by);
         self.zoom_changed();
     }
 
@@ -101,7 +101,7 @@ fn read(prefs: &rune::prefs::Prefs) -> (f32, Column) {
         Some(raw) if raw == FULL => Column::Full,
         _ => Column::Normal,
     };
-    (zoom.map_or(1.0, |k| step(&ZOOMS, k, 0)), column)
+    (zoom.map_or(1.0, |k| step(k, 0)), column)
 }
 
 fn pref_values(zoom: f32, column: Column) -> [(&'static str, String); 2] {
