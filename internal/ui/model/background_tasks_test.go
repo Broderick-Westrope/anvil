@@ -73,7 +73,7 @@ func TestQuitOnAHostSaysBackgroundTasksKeepRunning(t *testing.T) {
 	f.press(ctrlCKey)
 
 	view := drawDialog(f.u.dialog.Dialog(dialog.QuitID))
-	require.Contains(t, view, "These background subagents keep running on the host:")
+	require.Contains(t, view, "These subagents keep running on the host:")
 	require.Contains(t, view, "fixer-3a2f")
 	require.NotContains(t, view, "interrupted")
 }
@@ -241,6 +241,8 @@ func (w *backgroundTasksFake) AgentSubagentRunning(id string) bool {
 }
 
 func (*backgroundTasksFake) AgentIsReady() bool { return true }
+
+func (*backgroundTasksFake) BackgroundTasksOutliveWindow() bool { return false }
 
 func (w *backgroundTasksFake) AgentRunningBackgroundTasks(string) []agent.BackgroundTask {
 	return w.tasks

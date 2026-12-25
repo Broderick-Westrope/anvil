@@ -415,6 +415,10 @@ const hostReloadTimeout = 45 * time.Second
 
 func (w *Workspace) ReloadsHost() bool { return true }
 
+// BackgroundTasksOutliveWindow implements workspace.Workspace: they run in
+// the host, which stays up while any runs.
+func (*Workspace) BackgroundTasksOutliveWindow() bool { return true }
+
 func (w *Workspace) HostReload(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, hostReloadTimeout)
 	defer cancel()

@@ -14,7 +14,7 @@ func TestQuit_LinesListBackgroundTasks(t *testing.T) {
 	t.Parallel()
 	s := styles.TokyoNight()
 
-	q := NewQuit(&common.Common{Styles: &s}, "A saved pre-branch draft will be lost.", []string{"fixer-3a2f: fix the bug (running 4m)"}, nil)
+	q := NewQuit(&common.Common{Styles: &s}, "A saved pre-branch draft will be lost.", []string{"fixer-3a2f: fix the bug (running 4m)"}, false)
 	require.Equal(t, []string{
 		"A saved pre-branch draft will be lost.",
 		"",
@@ -23,27 +23,8 @@ func TestQuit_LinesListBackgroundTasks(t *testing.T) {
 		"Each one's parent gets a notice saying how to resume it.",
 	}, q.warningLines())
 
-	q = NewQuit(&common.Common{Styles: &s}, "", nil, nil)
+	q = NewQuit(&common.Common{Styles: &s}, "", nil, false)
 	require.Empty(t, q.warningLines())
-}
-
-func TestQuit_LinesListBackgroundTasksThatKeepRunning(t *testing.T) {
-	t.Parallel()
-	s := styles.TokyoNight()
-
-	q := NewQuit(&common.Common{Styles: &s}, "1 parked item will be lost.", nil, []string{"tooling-t90: build the lead page (running 4m)"})
-	require.Equal(t, []string{
-		"1 parked item will be lost.",
-		"",
-		"These background subagents keep running on the host:",
-		"• tooling-t90: build the lead page (running 4m)",
-	}, q.warningLines())
-
-	q = NewQuit(&common.Common{Styles: &s}, "", nil, []string{"tooling-t90: build the lead page (running 4m)"})
-	require.Equal(t, []string{
-		"These background subagents keep running on the host:",
-		"• tooling-t90: build the lead page (running 4m)",
-	}, q.warningLines())
 }
 
 func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {
@@ -52,8 +33,9 @@ func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {
 	tasks := []string{"fixer-3a2f: fix the bug (running 4m)"}
 
 	tests := map[string]struct {
-		warning string
-		tasks   []string
+		warning     string
+		tasks       []string
+		keepRunning bool
 		// rows maps text to its row below the question.
 		rows map[string]int
 	}{
@@ -67,11 +49,22 @@ func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {
 			tasks:   tasks,
 			rows:    map[string]int{"A saved pre-branch draft": 2, "These background subagents": 4},
 		},
+		"tasks kept on the host": {
+			tasks:       tasks,
+			keepRunning: true,
+			rows:        map[string]int{"These subagents keep running on the host:": 2, "• fixer-3a2f": 3, "Yep!": 5},
+		},
+		"draft and tasks kept on the host": {
+			warning:     "A saved pre-branch draft will be lost.",
+			tasks:       tasks,
+			keepRunning: true,
+			rows:        map[string]int{"A saved pre-branch draft": 2, "These subagents keep running on the host:": 4, "• fixer-3a2f": 5, "Yep!": 7},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			q := NewQuit(&common.Common{Styles: &s}, tc.warning, tc.tasks, nil)
+			q := NewQuit(&common.Common{Styles: &s}, tc.warning, tc.tasks, tc.keepRunning)
 
 			rows := strings.Split(screenText(drawMouseDialog(q)), "\n")
 
