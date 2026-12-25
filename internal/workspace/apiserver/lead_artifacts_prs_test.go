@@ -121,7 +121,7 @@ func blocking(calls *atomic.Int32) runner {
 
 func TestALeadsArtifactsKeepItsFilesWhenGitOutlastsTheDeadline(t *testing.T) {
 	var calls atomic.Int32
-	h := startChiefWith(t, blocking(&calls), blocking(&calls), 50*time.Millisecond)
+	h := startChiefWith(t, blocking(&calls), blocking(&calls), time.Second)
 	_, leadID := chiefWithLead(t, h)
 	file := filepath.Join(resolvedTempDir(t), "a.go")
 	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
@@ -138,7 +138,7 @@ func TestALeadsArtifactsKeepItsFilesWhenGitOutlastsTheDeadline(t *testing.T) {
 
 func TestALeadsArtifactsArePartialWhenOnlyAPRLookupOutlastsTheDeadline(t *testing.T) {
 	var calls atomic.Int32
-	h := startChiefWith(t, apiserver.RunGit, blocking(&calls), 50*time.Millisecond)
+	h := startChiefWith(t, apiserver.RunGit, blocking(&calls), time.Second)
 	_, leadID := chiefWithLead(t, h)
 	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
 
@@ -166,7 +166,7 @@ func TestALeadsArtifactsArePartialWhenGitCannotReadAWorktree(t *testing.T) {
 
 func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
 	var calls atomic.Int32
-	h := startChiefWith(t, blocking(&calls), blocking(&calls), 50*time.Millisecond)
+	h := startChiefWith(t, blocking(&calls), blocking(&calls), time.Second)
 	release := apiserver.HoldChangeReads(h.s)
 	t.Cleanup(release)
 	_, leadID := chiefWithLead(t, h)

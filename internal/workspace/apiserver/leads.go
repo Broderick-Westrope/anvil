@@ -151,6 +151,10 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 		out.Partial = true
 		return out, nil
 	}
+	if readCtx.Err() != nil {
+		out.Partial = true
+		return out, nil
+	}
 	select {
 	case s.changes.reads <- struct{}{}:
 		defer func() { <-s.changes.reads }()
