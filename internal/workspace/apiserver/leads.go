@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -126,25 +127,30 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 }
 
 // leadArtifacts reads a lead's changes on demand, closed leads included,
-// which attach leaves out so a list never runs git for them. Git and gh
-// get what's left of artifactsDeadline once a change read slot frees, and
-// whatever they read by then is returned with the files, marked partial
-// when the slot, the deadline or git cut it short.
+// which attach leaves out so a list never runs git for them. The whole
+// read gets artifactsDeadline: the lead's messages and reports, then git
+// and gh once a change read slot frees. Whatever it read by then is
+// returned, marked partial when the slot, the deadline, an unreadable
+// message or git cut it short; only a lead it can't read is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
 	if err := s.ownLead(ctx, p.SessionID); err != nil {
 		return api.LeadArtifacts{}, err
 	}
-	work, err := s.leadWork(ctx, p.SessionID)
-	if err != nil {
-		return api.LeadArtifacts{}, err
-	}
-	reports, err := s.app.Sessions.ListSubagentCallResults(ctx, p.SessionID)
-	if err != nil {
-		return api.LeadArtifacts{}, err
-	}
+	work, err := s.leadWork(readCtx, p.SessionID)
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
+	if err != nil {
+		slog.Warn("Failed to read every message of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
+		out.Partial = true
+		return out, nil
+	}
+	reports, err := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
+	if err != nil {
+		slog.Warn("Failed to read a lead's reports; its artifacts are partial", "lead", p.SessionID, "error", err)
+		out.Partial = true
+		return out, nil
+	}
 	select {
 	case s.changes.reads <- struct{}{}:
 		defer func() { <-s.changes.reads }()

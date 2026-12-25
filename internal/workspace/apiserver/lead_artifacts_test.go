@@ -162,3 +162,35 @@ func TestAnUnknownLeadsArtifactsAreNotFound(t *testing.T) {
 
 	requireReason(t, err, api.ReasonNotFound)
 }
+
+func TestALeadsArtifactsKeepTheFilesReadBeforeASpecialistCannotBeRead(t *testing.T) {
+	h := startChiefReadingChanges(t, false)
+	_, leadID := chiefWithLead(t, h)
+	file := filepath.Join(t.TempDir(), "a.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+	task, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, h.f.Workspace.CreateAgentToolSessionID(task.ID, "t1"), leadID, "Specialist")
+	require.NoError(t, err)
+	unreadable := createFileCall(t, h, child.ID, fileCall{id: "s1", tool: tools.EditToolName, path: filepath.Join(t.TempDir(), "b.go"), startedAt: 3})
+	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE messages SET parts = 'not json' WHERE id = ?", unreadable.ID)
+	require.NoError(t, err)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
+	require.True(t, got.Partial)
+}
+
+func TestALeadsArtifactsArePartialWhenTheDeadlineCutsTheirMessagesShort(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), time.Nanosecond)
+	_, leadID := chiefWithLead(t, h)
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: filepath.Join(t.TempDir(), "a.go"), startedAt: 7})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Empty(t, got.Files, "the deadline passed before the lead's messages were read")
+	require.True(t, got.Partial)
+}
