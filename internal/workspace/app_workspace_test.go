@@ -335,5 +335,6 @@ func TestAnInProcessWorkspaceReloadsItselfNotAHost(t *testing.T) {
 	w := &AppWorkspace{}
 
 	require.False(t, w.ReloadsHost())
+	require.False(t, w.BackgroundTasksOutliveWindow())
 	require.ErrorIs(t, w.HostReload(t.Context()), ErrReloadsItself)
 }

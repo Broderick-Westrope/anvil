@@ -64,6 +64,32 @@ func TestQuitWithBackgroundTasksListsThemBeforeThePinPrompt(t *testing.T) {
 	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
 }
 
+func TestQuitOnAHostSaysBackgroundTasksKeepRunning(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.hosted = true
+	f.ws.background = []agent.BackgroundTask{runningFixer("other-session")}
+
+	f.press(ctrlCKey)
+
+	view := drawDialog(f.u.dialog.Dialog(dialog.QuitID))
+	require.Contains(t, view, "These subagents keep running on the host:")
+	require.Contains(t, view, "fixer-3a2f")
+	require.NotContains(t, view, "interrupted")
+}
+
+func TestQuitOnAHostWithBackgroundTasksOpensThePinPrompt(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.hosted = true
+	f.ws.background = []agent.BackgroundTask{runningFixer("other-session")}
+	f.ws.pinned = true
+
+	f.press(ctrlCKey)
+
+	require.IsType(t, &dialog.QuitPinned{}, f.u.dialog.Dialog(dialog.QuitID))
+}
+
 func TestQuitOnAPinnedSessionOpensThePinPrompt(t *testing.T) {
 	t.Parallel()
 	f := newReloadFixture(t)
@@ -105,6 +131,18 @@ func TestPaletteQuitWithBackgroundTasksAsksFirst(t *testing.T) {
 
 	msgs = f.press(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	require.True(t, hasQuit(msgs))
+}
+
+func TestPaletteQuitOnAHostWithBackgroundTasksQuits(t *testing.T) {
+	t.Parallel()
+	f := newReloadFixture(t)
+	f.ws.hosted = true
+	f.ws.background = []agent.BackgroundTask{runningFixer("sess-1")}
+	f.u.dialog.OpenDialog(&stubDialog{id: dialog.CommandsID, action: tea.QuitMsg{}})
+
+	msgs := f.press(enterKey)
+	require.True(t, hasQuit(msgs))
+	require.False(t, f.u.dialog.ContainsDialog(dialog.QuitID))
 }
 
 func TestPaletteQuitWithoutBackgroundTasksQuits(t *testing.T) {
@@ -203,6 +241,8 @@ func (w *backgroundTasksFake) AgentSubagentRunning(id string) bool {
 }
 
 func (*backgroundTasksFake) AgentIsReady() bool { return true }
+
+func (*backgroundTasksFake) BackgroundTasksOutliveWindow() bool { return false }
 
 func (w *backgroundTasksFake) AgentRunningBackgroundTasks(string) []agent.BackgroundTask {
 	return w.tasks

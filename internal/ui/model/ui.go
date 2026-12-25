@@ -5768,9 +5768,11 @@ func (m *UI) quit() tea.Cmd {
 
 // openQuitDialog opens the quit confirmation dialog. When the active
 // session is pinned (choke point A: pin state is re-read from the DB at
-// prompt time), the pinned settle variant opens instead, unless background
-// task calls are running: the plain dialog lists them first, and confirming
-// it reaches the pinned variant through choke point B.
+// prompt time), the pinned settle variant opens instead, unless quitting
+// interrupts background task calls: the plain dialog lists them first, and
+// confirming it reaches the pinned variant through choke point B. A host's
+// background task calls run on, so they never hold back the pinned prompt
+// and the plain dialog lists them as kept.
 func (m *UI) openQuitDialog() tea.Cmd {
 	// A settle write is in flight: ignore the quit request so a plain
 	// quit cannot race the write.
@@ -5785,7 +5787,8 @@ func (m *UI) openQuitDialog() tea.Cmd {
 	}
 
 	tasks := m.runningBackgroundTasks()
-	if len(tasks) == 0 && !m.pinSettled && m.session != nil {
+	keepRunning := m.com.Workspace.BackgroundTasksOutliveWindow()
+	if (keepRunning || len(tasks) == 0) && !m.pinSettled && m.session != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		sess, err := m.com.Workspace.GetSession(ctx, m.session.ID)
 		cancel()
@@ -5805,7 +5808,7 @@ func (m *UI) openQuitDialog() tea.Cmd {
 	if w := m.queue.QueueLossWarning(); w != "" {
 		warnings = append(warnings, w)
 	}
-	m.dialog.OpenDialog(dialog.NewQuit(m.com, strings.Join(warnings, " "), backgroundTaskLabels(tasks, time.Now())))
+	m.dialog.OpenDialog(dialog.NewQuit(m.com, strings.Join(warnings, " "), backgroundTaskLabels(tasks, time.Now()), keepRunning))
 	return nil
 }
 

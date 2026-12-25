@@ -16,6 +16,7 @@ func TestHostReloadAsksTheHostToRestartOnceConfirmed(t *testing.T) {
 	w := attach(t, f)
 
 	require.True(t, w.ReloadsHost())
+	require.True(t, w.BackgroundTasksOutliveWindow())
 	require.NoError(t, w.HostReload(t.Context()))
 
 	require.Equal(t, []map[string]any{{"confirmed": true}}, f.callsTo("instance.reload"))

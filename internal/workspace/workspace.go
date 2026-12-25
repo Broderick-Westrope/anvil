@@ -207,6 +207,10 @@ type Workspace interface {
 	// this workspace is attached to, through HostReload, rather than this
 	// process reloading itself.
 	ReloadsHost() bool
+	// BackgroundTasksOutliveWindow reports whether background task calls
+	// run on after this window quits: true when they run in a host, which
+	// stays up while any runs.
+	BackgroundTasksOutliveWindow() bool
 	// HostReload asks the attached instance to restart in place on its new
 	// binary, once the person confirmed it; it returns once the instance
 	// has checked the binary and started its drain. An in-process

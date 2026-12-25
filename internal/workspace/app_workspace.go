@@ -913,6 +913,10 @@ var ErrReloadsItself = errors.New("this window reloads itself rather than a host
 
 func (w *AppWorkspace) ReloadsHost() bool { return false }
 
+// BackgroundTasksOutliveWindow implements Workspace: this process runs
+// them, so quitting it interrupts them.
+func (*AppWorkspace) BackgroundTasksOutliveWindow() bool { return false }
+
 func (w *AppWorkspace) HostReload(context.Context) error { return ErrReloadsItself }
 
 func (w *AppWorkspace) AgentDrain(ctx context.Context) (func(), error) {
