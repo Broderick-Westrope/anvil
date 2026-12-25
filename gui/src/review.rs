@@ -19,6 +19,14 @@ pub struct Review {
     pub open: BTreeMap<String, bool>,
     /// Whether the Recorded line shows its files.
     pub recorded_open: bool,
+    /// The lead's last `lead.artifacts` reply, shown while a later read is out.
+    pub artifacts: Option<crate::api::LeadArtifacts>,
+    /// The selection (its `chosen_at`) the last `lead.artifacts` read went for, and whether that
+    /// read is still out.
+    pub artifacts_asked: Option<f64>,
+    pub artifacts_reading: bool,
+    /// Whether the Touched files show past the first `touched::FILES_SHOWN`.
+    pub files_open: bool,
 }
 
 /// A change's ID among its lead's: its worktree, without slashes so it can sit in an element
@@ -379,10 +387,10 @@ impl State {
         review.recorded_open = !review.recorded_open;
     }
 
-    /// Forgets the review state of leads the model no longer holds.
+    /// Forgets the review state of leads neither the model nor home holds any more.
     pub fn prune_reviews(&mut self) {
-        let model = &self.model;
-        self.reviews.retain(|lead, _| model.lead(lead).is_some());
+        let (model, home) = (&self.model, &self.home);
+        self.reviews.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
     }
 
     /// The change `id`, selecting it, or the selected one.

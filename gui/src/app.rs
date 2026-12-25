@@ -242,6 +242,9 @@ impl State {
         s.chat = Some(fixture::chief_chat());
         s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
+        for (lead, artifacts) in fixture::artifacts() {
+            s.reviews.insert(lead, crate::review::Review { artifacts: Some(artifacts), ..Default::default() });
+        }
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
         s
@@ -262,6 +265,7 @@ impl State {
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Brief { lead, line } => self.brief_arrived(lead, line),
+                Update::Artifacts { lead, artifacts } => self.artifacts_arrived(&lead, artifacts),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -353,6 +357,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.read_brief();
+    s.read_artifacts();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {

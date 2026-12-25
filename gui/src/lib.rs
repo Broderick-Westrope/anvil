@@ -34,6 +34,7 @@ pub mod settings;
 pub mod sizing;
 pub mod theme;
 pub mod today;
+pub mod touched;
 pub mod transcript;
 pub mod ui;
 pub mod unread;

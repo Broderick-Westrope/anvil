@@ -249,6 +249,26 @@ pub struct LeadCommit {
     pub pushed: bool,
 }
 
+/// The result of `lead.artifacts`: what a lead touched across every run, closed leads included.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadArtifacts {
+    pub changes: Vec<LeadChange>,
+    pub recorded: Vec<LeadChange>,
+    /// The files the lead and its specialists wrote or edited, newest `last_at` first.
+    pub files: Vec<TouchedFile>,
+}
+
+/// A file a lead wrote or edited. Times are Unix ms.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TouchedFile {
+    pub path: String,
+    pub first_at: i64,
+    pub last_at: i64,
+    pub edits: i64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ChangedFile {

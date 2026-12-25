@@ -31,6 +31,8 @@ pub enum Update {
     /// `message.list_user` for a lead's brief came back: its first line, or none when the read
     /// failed.
     Brief { lead: String, line: Option<String> },
+    /// `lead.artifacts` for a done or closed lead came back, or none when the read failed.
+    Artifacts { lead: String, artifacts: Option<crate::api::LeadArtifacts> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
     /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
@@ -146,6 +148,7 @@ impl Model {
             Update::Sent { .. }
             | Update::Messages { .. }
             | Update::Brief { .. }
+            | Update::Artifacts { .. }
             | Update::Session { .. }
             | Update::ChiefLines { .. }
             | Update::Chief { .. }

@@ -26,6 +26,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     if !lead.recorded.is_empty() {
         out = out.child(recorded(s, lead, p));
     }
+    out = out.children(touched(s, lead, false, p));
     if s.dock.mode == Mode::Feedback {
         let who = model::at_handle(&lead.handle);
         let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
@@ -81,7 +82,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }
         if !reading.items.is_empty() {
-            out = out.child(read_chips(&reading.items, &lead.changes, home, p));
+            out = out.child(read_chips("read", &reading.items, &lead.changes, home, p).pt(20.0));
         }
         if !reading.report.is_empty() {
             out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
@@ -148,10 +149,10 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
     }
 }
 
-fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> El {
-    let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
+fn read_chips(name: &str, items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> El {
+    let mut chips = row().key(name).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
-        let key = format!("read-{at}");
+        let key = format!("{name}-{at}");
         let part = |name: &str| format!("{key}/{name}");
         let Chip { glyph, tint, name, under, label, press, copy } = chip(item, changes, home, p);
         let words = col()
@@ -263,6 +264,83 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
     out.child(list)
 }
 
+/// What the lead touched across every run, from `lead.artifacts`: on a closed sheet its PRs as
+/// chips, then its own commits, then the files; on a done sheet, whose review card already shows
+/// the changes, only the files. None until a reply comes, or when it holds nothing to show.
+pub(super) fn touched(s: &State, lead: &Lead, closed: bool, p: &Palette) -> Option<El> {
+    let artifacts = s.artifacts(lead)?;
+    let home = &s.linking().home_dir;
+    let mut parts = Vec::new();
+    if closed {
+        let prs: Vec<ReadItem> = artifacts
+            .changes
+            .iter()
+            .filter_map(|change| {
+                let pr = change.pr.as_ref().filter(|pr| !pr.url.is_empty())?;
+                let link = reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| link);
+                Some(ReadItem::Pr(link.unwrap_or_else(|| reading::PrLink {
+                    url: pr.url.clone(),
+                    repo: review::repo_name(change).to_string(),
+                    number: pr.number,
+                })))
+            })
+            .collect();
+        if !prs.is_empty() {
+            parts.push(read_chips("touched-pr", &prs, &artifacts.changes, home, p));
+        }
+        for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
+            parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
+        }
+    }
+    if !artifacts.files.is_empty() {
+        parts.push(touched_files(&artifacts.files, s.touched_files_open(lead), home, p));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(col().key("touched").w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts))
+}
+
+/// The files the lead wrote or edited, newest first, each opening by the `paths` rules: the
+/// first `touched::FILES_SHOWN`, then "+N more" for the rest.
+fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path::Path, p: &Palette) -> El {
+    let shown = if open { files.len() } else { files.len().min(crate::touched::FILES_SHOWN) };
+    let mut list = col().key("touched-files").w_full().mt(8.0);
+    for (at, file) in files.iter().take(shown).enumerate() {
+        let key = format!("touched-file-{at}");
+        let path = std::path::PathBuf::from(&file.path);
+        let label = format!("Open {}", file.path);
+        let line = row()
+            .key(key.clone())
+            .label(label.clone())
+            .help(label)
+            .w_full()
+            .py(3.0)
+            .gap(16.0)
+            .items_center()
+            .hover_group()
+            .child(clipped(text(tilde(&path, home)).key(format!("{key}/path")).font(mono(12.5).lh(18.75)).color(p.ink2).group_color(p.ink)))
+            .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3))
+            .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
+        list = list.child(copy::on_right_click(line, vec![CopyItem::new("path", file.path.clone())]));
+    }
+    let hidden = files.len().saturating_sub(crate::touched::FILES_SHOWN);
+    if hidden > 0 {
+        let words = if open { "Show fewer".to_string() } else { format!("+{hidden} more") };
+        list = list.child(
+            row()
+                .key("touched-more")
+                .label(if open { "Show fewer files" } else { "Show every file" })
+                .min_h(28.0)
+                .items_center()
+                .hover_group()
+                .child(text(words).key("touched-more/words").font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
+                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_touched_files())),
+        );
+    }
+    list
+}
+
 fn state_ink(look: ChangeLook, p: &Palette) -> Color {
     match look {
         ChangeLook::Open => p.ink2,
@@ -346,7 +424,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         );
     }
     if open && !change.commits.is_empty() {
-        group = group.child(commit_list(change, &key, p));
+        group = group.child(commit_list(change, &key, 24.0, p));
     }
     if open && !change.files.is_empty() {
         let mut files = col().key(part("files")).w_full().pl(24.0).mt(8.0).mb(4.0);
@@ -373,9 +451,9 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
 
 /// The commits the lead made here, oldest first: the short hash, the subject, and the up glyph on
 /// one not pushed. Under the change's header, so they sit under its PR when it has one.
-fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
+fn commit_list(change: &LeadChange, key: &str, indent: f32, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
-    let mut list = col().key(part("commits")).w_full().pl(24.0).mt(8.0);
+    let mut list = col().key(part("commits")).w_full().pl(indent).mt(8.0);
     for (at, commit) in change.commits.iter().enumerate() {
         let short: String = commit.sha.chars().take(7).collect();
         let mut line = row()

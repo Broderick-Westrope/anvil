@@ -372,5 +372,9 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
 /// changes, so none show.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
-    col().key("focus-closed").w_full().child(super::review::reported(s, lead, "closed-result", word, word, p))
+    col()
+        .key("focus-closed")
+        .w_full()
+        .child(super::review::reported(s, lead, "closed-result", word, word, p))
+        .children(super::review::touched(s, lead, true, p))
 }

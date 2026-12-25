@@ -672,6 +672,47 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
     .expect("fixture closed leads")
 }
 
+/// What `lead.artifacts` returns for the done `lead-lint` (ten files, so two sit behind "+2
+/// more") and the closed `lead-muninn` (its merged PR, its commits and its files).
+pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 40), "last_at": ago(minutes), "edits": edits});
+    let lint: Vec<Value> = [
+        ("lint/rules/gate-owner.yaml", 14, 4),
+        ("lint/config.go", 16, 2),
+        ("lint/config_test.go", 17, 3),
+        ("lint/severity.go", 21, 1),
+        ("lint/severity_test.go", 22, 2),
+        ("lint/rules/rules.go", 25, 1),
+        ("docs/lint.md", 28, 1),
+        ("lint/rollout.go", 31, 2),
+        ("lint/rollout_test.go", 33, 1),
+        ("CHANGELOG.md", 36, 1),
+    ]
+    .iter()
+    .map(|(path, minutes, edits)| file(&format!("/Users/brodie/wt/tally-lint/{path}"), *minutes, *edits))
+    .collect();
+    let muninn = json!({
+        "changes": [{
+            "repo": "/Users/brodie/dev/muninn", "worktree": "/Users/brodie/wt/muninn-sync", "branch": "fix/slow-fetch", "base": "main",
+            "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged", "checks": "success", "review_decision": "approved"},
+            "commits": [
+                {"sha": "7d41a9c03e5b2f6a8c1d9e0f4b3a2c1d0e9f8a7b", "subject": "Keep a repo whose fetch outlives the sync tick", "committed_at": ago(70), "pushed": true},
+                {"sha": "b2e98f1a4c6d3e5f7a9b0c1d2e3f4a5b6c7d8e9f", "subject": "Test sync against a slow remote", "committed_at": ago(52), "pushed": true}
+            ]
+        }],
+        "files": [
+            file("/Users/brodie/wt/muninn-sync/sync/fetch.go", 40, 5),
+            file("/Users/brodie/wt/muninn-sync/sync/fetch_test.go", 44, 3),
+            file("/Users/brodie/wt/muninn-sync/sync/tick.go", 60, 1)
+        ]
+    });
+    [("lead-lint", json!({"files": lint})), ("lead-muninn", muninn)]
+        .into_iter()
+        .map(|(lead, value)| (lead.to_string(), serde_json::from_value(stretch(value)).expect("fixture artifacts")))
+        .collect()
+}
+
 pub const MARKDOWN_DRAFT: &str = "## Before the gate lands\n\
 Make **503s** retry like 429s, but *only* in `gates/runner.go`:\n\
 - [ ] cap at 5 attempts\n\
