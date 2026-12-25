@@ -252,6 +252,10 @@ type LeadArtifacts struct {
 	Changes  []LeadChange  `json:"changes,omitempty"`
 	Recorded []LeadChange  `json:"recorded,omitempty"`
 	Files    []TouchedFile `json:"files,omitempty"`
+	// PRs are the pull requests the lead's reports name that no change
+	// holds, first named first. One gh couldn't read has only its number
+	// and URL.
+	PRs []PullRequest `json:"prs,omitempty"`
 }
 
 // TouchedFile is a file the lead or its specialists wrote or edited.

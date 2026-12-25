@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -124,8 +126,12 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 }
 
 // leadArtifacts reads a lead's changes on demand, closed leads included,
-// which attach leaves out so a list never runs git for them.
+// which attach leaves out so a list never runs git for them. Git and gh
+// get what's left of artifactsDeadline once a change read slot frees, and
+// whatever they read by then is returned with the files.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
+	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
+	defer cancel()
 	if err := s.ownLead(ctx, p.SessionID); err != nil {
 		return api.LeadArtifacts{}, err
 	}
@@ -133,9 +139,28 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	if err != nil {
 		return api.LeadArtifacts{}, err
 	}
-	changes, _ := s.changes.reader.read(ctx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	reports, err := s.app.Sessions.ListSubagentCallResults(ctx, p.SessionID)
+	if err != nil {
+		return api.LeadArtifacts{}, err
+	}
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
+	select {
+	case s.changes.reads <- struct{}{}:
+		defer func() { <-s.changes.reads }()
+	case <-readCtx.Done():
+		return out, nil
+	}
+	var changes []api.LeadChange
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		changes, _ = s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	})
+	prs := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), reportedPRs(reports))
+	wg.Wait()
 	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
+	out.PRs = slices.DeleteFunc(prs, func(pr api.PullRequest) bool {
+		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && c.PR.URL == pr.URL })
+	})
 	return out, nil
 }
 

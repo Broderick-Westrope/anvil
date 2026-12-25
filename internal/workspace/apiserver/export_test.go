@@ -130,3 +130,21 @@ func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
 
 // OwnSocketDir checks dir as the $TMPDIR socket fallback does, for user uid.
 func OwnSocketDir(dir string, uid int) error { return ownSocketDir(dir, uid) }
+
+// ReadArtifactsWithin gives a lead.artifacts read d instead of
+// artifactsDeadline. Call it before Listen.
+func ReadArtifactsWithin(s *Server, d time.Duration) {
+	s.changes.artifactsDeadline = d
+}
+
+// HoldChangeReads takes every change read slot until release.
+func HoldChangeReads(s *Server) (release func()) {
+	for range cap(s.changes.reads) {
+		s.changes.reads <- struct{}{}
+	}
+	return func() {
+		for range cap(s.changes.reads) {
+			<-s.changes.reads
+		}
+	}
+}

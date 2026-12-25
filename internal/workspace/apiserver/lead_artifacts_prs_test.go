@@ -1,0 +1,164 @@
+package apiserver_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
+	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
+	"github.com/stretchr/testify/require"
+)
+
+type runner = func(ctx context.Context, dir string, args ...string) (string, error)
+
+// startChiefWith is startChief reading changes with git and gh, giving a
+// lead.artifacts read deadline (0 keeps the server's).
+func startChiefWith(t *testing.T, git, gh runner, deadline time.Duration) *harness {
+	t.Helper()
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	return serveFixture(t, f, func(s *apiserver.Server) {
+		apiserver.TreatPeersAs(s, false)
+		apiserver.ReadChangesWith(s, git, gh)
+		if deadline > 0 {
+			apiserver.ReadArtifactsWithin(s, deadline)
+		}
+	}, chief.ID)
+}
+
+// leadReport stores result as the report of a run of the lead, made at
+// createdAt (Unix seconds).
+func leadReport(t *testing.T, h *harness, leadID, callID, result string, createdAt int64) {
+	t.Helper()
+	require.NoError(t, h.f.Sessions.CreateSubagentCall(h.f.Context, session.SubagentCall{
+		ID: callID, SessionID: leadID, Kind: session.SubagentCallResume, Background: true, State: session.SubagentCallCompleted,
+	}))
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET result = ?, created_at = ? WHERE id = ?", result, createdAt, callID)
+	require.NoError(t, err)
+}
+
+const prJSON = `{"number":%d,"url":"%s","state":"%s","isDraft":false,"baseRefName":"main","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}`
+
+func ghByArg(prs map[string]string) runner {
+	return func(_ context.Context, _ string, args ...string) (string, error) {
+		if out, ok := prs[args[2]]; ok {
+			return out, nil
+		}
+		return "", errors.New("gh: could not resolve to a PullRequest")
+	}
+}
+
+func prOf(number int, state string) string {
+	return fmt.Sprintf(prJSON, number, "https://github.com/tally/ferry/pull/"+strconv.Itoa(number), state)
+}
+
+func TestALeadsArtifactsListThePRsItsReportsNameThatNoChangeHolds(t *testing.T) {
+	gh := ghByArg(map[string]string{
+		"feat/y":                                prOf(7, "OPEN"),
+		"https://github.com/tally/ferry/pull/7": prOf(7, "OPEN"),
+		"https://github.com/tally/ferry/pull/8": prOf(8, "MERGED"),
+		"https://github.com/tally/ferry/pull/9": prOf(9, "CLOSED"),
+	})
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	dir := resolvedTempDir(t)
+	file := repoWithFile(t, dir, "feat/y", "new.go")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+	leadReport(t, h, leadID, "msg-3$$call-3", "Merged https://github.com/tally/ferry/pull/8, then opened https://github.com/tally/ferry/pull/7.", 300)
+	leadReport(t, h, leadID, "msg-2$$call-2", "Opened https://github.com/tally/ferry/pull/9 and https://github.com/tally/ferry/pull/8.", 200)
+	closeLead(t, h, leadID)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.Equal(t, 7, got.Changes[0].PR.Number)
+	require.Equal(t, []api.PullRequest{
+		{Number: 9, URL: "https://github.com/tally/ferry/pull/9", State: "closed", Base: "main", Checks: "success", ReviewDecision: "approved"},
+		{Number: 8, URL: "https://github.com/tally/ferry/pull/8", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
+	}, got.PRs, "oldest report first, each once, leaving out the change's")
+}
+
+func TestAPRWhoseLookupFailsIsStillListed(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "See https://github.com/tally/ferry/pull/12/files.", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{{Number: 12, URL: "https://github.com/tally/ferry/pull/12"}}, got.PRs)
+}
+
+func blocking(calls *atomic.Int32) runner {
+	return func(ctx context.Context, _ string, _ ...string) (string, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+}
+
+func TestALeadsArtifactsKeepItsFilesWhenGitOutlastsTheDeadline(t *testing.T) {
+	var calls atomic.Int32
+	h := startChiefWith(t, blocking(&calls), blocking(&calls), 50*time.Millisecond)
+	_, leadID := chiefWithLead(t, h)
+	file := filepath.Join(resolvedTempDir(t), "a.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
+	require.Empty(t, got.Changes)
+	require.Equal(t, []api.PullRequest{{Number: 3, URL: "https://github.com/tally/ferry/pull/3"}}, got.PRs)
+	require.Positive(t, calls.Load())
+}
+
+func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
+	var calls atomic.Int32
+	h := startChiefWith(t, blocking(&calls), blocking(&calls), 50*time.Millisecond)
+	release := apiserver.HoldChangeReads(h.s)
+	t.Cleanup(release)
+	_, leadID := chiefWithLead(t, h)
+	file := filepath.Join(resolvedTempDir(t), "a.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
+	require.Empty(t, got.PRs)
+	require.Zero(t, calls.Load(), "no git or gh without a slot")
+}
+
+func TestALeadsArtifactsReadGivesGitAndGHEightSeconds(t *testing.T) {
+	var deadline atomic.Int64
+	gh := func(ctx context.Context, _ string, _ ...string) (string, error) {
+		d, _ := ctx.Deadline()
+		deadline.Store(d.UnixNano())
+		return "", errors.New("gh: not found")
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
+	start := time.Now()
+
+	leadArtifacts(t, h, "gui", leadID)
+
+	end := time.Now()
+	got := time.Unix(0, deadline.Load())
+	require.False(t, got.Before(start.Add(8*time.Second)), "deadline %v, called at %v", got, start)
+	require.False(t, got.After(end.Add(8*time.Second)), "deadline %v, returned at %v", got, end)
+}

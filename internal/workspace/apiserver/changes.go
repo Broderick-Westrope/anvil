@@ -341,11 +341,18 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 	if remotes, err := r.git(ctx, top, "remote"); err == nil && remotes == "" {
 		return nil, nil
 	}
-	out, err := r.gh(ctx, top, "pr", "view", branch, "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup")
+	pr, err := r.viewPR(ctx, top, branch)
+	if err != nil && noPullRequest(err) {
+		return nil, nil
+	}
+	return pr, err
+}
+
+// viewPR reads the pull request selector names, a branch or a URL, with
+// gh run in dir: nil when gh reads no number.
+func (r changeReader) viewPR(ctx context.Context, dir, selector string) (*api.PullRequest, error) {
+	out, err := r.gh(ctx, dir, "pr", "view", selector, "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup")
 	if err != nil {
-		if noPullRequest(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	var pr struct {
