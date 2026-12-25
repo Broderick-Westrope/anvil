@@ -66,10 +66,11 @@ func prOf(number int, state string) string {
 
 func TestALeadsArtifactsListThePRsItsReportsNameThatNoChangeHolds(t *testing.T) {
 	gh := ghByArg(map[string]string{
-		"feat/y":                                prOf(7, "OPEN"),
-		"https://github.com/tally/ferry/pull/7": prOf(7, "OPEN"),
-		"https://github.com/tally/ferry/pull/8": prOf(8, "MERGED"),
-		"https://github.com/tally/ferry/pull/9": prOf(9, "CLOSED"),
+		"feat/y":                                 prOf(7, "OPEN"),
+		"https://github.com/tally/ferry/pull/7":  prOf(7, "OPEN"),
+		"https://github.com/tally/ferry/pull/8":  prOf(8, "MERGED"),
+		"https://github.com/tally/ferry/pull/9":  prOf(9, "CLOSED"),
+		"https://github.com/tally/ferry/pull/10": prOf(10, "OPEN"),
 	})
 	h := startChiefWith(t, apiserver.RunGit, gh, 0)
 	_, leadID := chiefWithLead(t, h)
@@ -78,7 +79,7 @@ func TestALeadsArtifactsListThePRsItsReportsNameThatNoChangeHolds(t *testing.T) 
 	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
 	require.NoError(t, err, string(out))
 	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
-	leadReport(t, h, leadID, "msg-3$$call-3", "Merged https://github.com/tally/ferry/pull/8, then opened https://github.com/tally/ferry/pull/7.", 300)
+	leadReport(t, h, leadID, "msg-3$$call-3", "Merged https://github.com/tally/ferry/pull/8, then opened https://github.com/tally/ferry/pull/7 and https://github.com/tally/ferry/pull/10.", 300)
 	leadReport(t, h, leadID, "msg-2$$call-2", "Opened https://github.com/tally/ferry/pull/9 and https://github.com/tally/ferry/pull/8.", 200)
 	closeLead(t, h, leadID)
 
@@ -89,17 +90,21 @@ func TestALeadsArtifactsListThePRsItsReportsNameThatNoChangeHolds(t *testing.T) 
 	require.Equal(t, []api.PullRequest{
 		{Number: 9, URL: "https://github.com/tally/ferry/pull/9", State: "closed", Base: "main", Checks: "success", ReviewDecision: "approved"},
 		{Number: 8, URL: "https://github.com/tally/ferry/pull/8", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
+		{Number: 10, URL: "https://github.com/tally/ferry/pull/10", State: "open", Base: "main", Checks: "success", ReviewDecision: "approved"},
 	}, got.PRs, "oldest report first, each once, leaving out the change's")
 }
 
-func TestAPRWhoseLookupFailsIsStillListed(t *testing.T) {
-	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
+func TestAPRGHCannotReadIsStillListed(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(map[string]string{"https://github.com/tally/ferry/pull/13": `{}`}), 0)
 	_, leadID := chiefWithLead(t, h)
-	leadReport(t, h, leadID, "msg-2$$call-2", "See https://github.com/tally/ferry/pull/12/files.", 200)
+	leadReport(t, h, leadID, "msg-2$$call-2", "See https://github.com/tally/ferry/pull/12/files and https://github.com/tally/ferry/pull/13.", 200)
 
 	got := leadArtifacts(t, h, "gui", leadID)
 
-	require.Equal(t, []api.PullRequest{{Number: 12, URL: "https://github.com/tally/ferry/pull/12"}}, got.PRs)
+	require.Equal(t, []api.PullRequest{
+		{Number: 12, URL: "https://github.com/tally/ferry/pull/12"},
+		{Number: 13, URL: "https://github.com/tally/ferry/pull/13"},
+	}, got.PRs, "gh failed for 12 and read no number for 13")
 }
 
 func blocking(calls *atomic.Int32) runner {
