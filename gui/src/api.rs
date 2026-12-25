@@ -260,6 +260,9 @@ pub struct LeadArtifacts {
     pub prs: Vec<PullRequest>,
     /// The files the lead and its specialists wrote or edited, newest `last_at` first.
     pub files: Vec<TouchedFile>,
+    /// The host's read of `changes`, `recorded` and `prs` was cut short (no slot, its deadline,
+    /// or git failing), so they may be missing some or all; `files` is whole.
+    pub partial: bool,
 }
 
 /// A file a lead wrote or edited. Times are Unix ms.

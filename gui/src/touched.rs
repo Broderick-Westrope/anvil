@@ -40,13 +40,15 @@ impl State {
         review.artifacts_reading = true;
     }
 
-    /// `lead.artifacts` came back: shown until a later reply; a failure keeps the last one, and a
-    /// later selection reads again.
+    /// `lead.artifacts` came back: shown until a later reply; a failure keeps the last one, a
+    /// partial reply only replaces its files, and a later selection reads again.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
-        if artifacts.is_some() {
-            review.artifacts = artifacts;
+        match (artifacts, review.artifacts.as_mut()) {
+            (Some(reply), Some(last)) if reply.partial => last.files = reply.files,
+            (Some(reply), _) => review.artifacts = Some(reply),
+            (None, _) => {}
         }
         true
     }
@@ -258,6 +260,65 @@ mod tests {
         assert_eq!(reads(&rt).len(), 2, "not before it holds");
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 3, "again on a later selection");
+    }
+
+    fn whole(files_at: &[&str]) -> Value {
+        let mut artifacts = files(files_at);
+        artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn",
+            "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged"},
+            "commits": [{"sha": "4be1c0d9e8f7", "subject": "Retry slow fetches", "pushed": true}]}]);
+        artifacts["recorded"] = json!([{"repo": "/w/notes", "worktree": "/w/notes"}]);
+        artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}]);
+        artifacts
+    }
+
+    #[test]
+    fn a_partial_reply_takes_its_files_and_keeps_the_last_replys_changes_and_prs() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        let mut partial = files(&["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(partial));
+        let kept = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        let last: LeadArtifacts = serde_json::from_value(whole(&[])).unwrap();
+        assert_eq!((kept.changes, kept.recorded, kept.prs), (last.changes, last.recorded, last.prs));
+        let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/later.go"));
+        rt.frame(1.0);
+        assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 3, "again on a later selection");
+    }
+
+    #[test]
+    fn a_partial_first_reply_shows_what_came() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        let mut partial = whole(&["/w/muninn/sync.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(partial.clone()));
+        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(partial).unwrap());
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+    }
+
+    #[test]
+    fn a_whole_reply_replaces_the_last_one() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/later.go"])));
+        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(files(&["/w/muninn/later.go"])).unwrap());
+        assert!(chip_names(&rt, "touched-pr").is_empty());
     }
 
     #[test]
