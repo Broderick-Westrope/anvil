@@ -15,10 +15,9 @@ import (
 var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
 
 // reportedPRs are the GitHub pull requests the lead's own reports name,
-// each once whatever its case, first named first, holding only their
-// number and URL. A
-// stored result also quotes the call's task, steers and follow-ups, which
-// the lead didn't write.
+// each once whatever its case, first named first, holding only their number
+// and URL. A stored result also quotes the call's task, steers and
+// follow-ups, which the lead didn't write.
 func reportedPRs(results []string) []api.PullRequest {
 	var out []api.PullRequest
 	for _, result := range results {

@@ -119,7 +119,7 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 	c.s.derived.poke(0)
 }
 
-var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
+var fileTools = map[string]struct{}{tools.EditToolName: {}, tools.MultiEditToolName: {}, tools.WriteToolName: {}}
 
 // leadWork is what a lead's tree wrote: files holds every file a write
 // call named that didn't fail, touched only those whose call succeeded.
@@ -237,7 +237,7 @@ func (w *workWalk) shell(call message.ToolCall, dir string) {
 // write records call's file, as touched only once it succeeded; createdAt
 // is its message's, in Unix seconds.
 func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64, succeeded bool) {
-	if !fileTools[call.Name] {
+	if _, ok := fileTools[call.Name]; !ok {
 		return
 	}
 	var in struct {

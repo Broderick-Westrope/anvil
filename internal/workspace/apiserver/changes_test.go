@@ -442,6 +442,7 @@ func (r changeReader) changes(ctx context.Context, files, dirs []string, tag str
 }
 
 func TestAChangeCommandEndsSoonAfterItsDeadlineThoughAGrandchildHoldsItsOutput(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("needs sh")
 	}
