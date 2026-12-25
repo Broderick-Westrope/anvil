@@ -236,7 +236,7 @@ impl State {
     /// The working lead's session is already loaded.
     pub fn fixture() -> State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
-        s.followed.transcript = Some(fixture::gate_transcript());
+        s.followed = focus::Followed::with(fixture::gate_transcript());
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());

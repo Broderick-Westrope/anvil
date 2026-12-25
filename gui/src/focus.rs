@@ -31,11 +31,21 @@ pub enum Brief {
 /// stream that follows it.
 #[derive(Default)]
 pub struct Followed {
-    pub transcript: Option<Transcript>,
+    transcript: Option<Transcript>,
     follower: Option<Follow>,
 }
 
 impl Followed {
+    /// Following nothing yet, with `transcript` already loaded.
+    pub fn with(transcript: Transcript) -> Followed {
+        Followed { transcript: Some(transcript), follower: None }
+    }
+
+    #[cfg(test)]
+    pub fn transcript(&self) -> Option<&Transcript> {
+        self.transcript.as_ref()
+    }
+
     /// The transcript, when it is `lead`'s.
     pub fn of(&self, lead: &str) -> Option<&Transcript> {
         self.transcript.as_ref().filter(|t| t.lead == lead)

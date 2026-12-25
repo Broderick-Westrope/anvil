@@ -18,7 +18,7 @@ pub fn seen_ask(name: &str) -> Option<i64> {
 /// judges an ask when it first arrives. The live app keeps both in prefs.
 #[derive(Clone, Debug, Default)]
 pub struct AskMarks {
-    pub seen: BTreeSet<i64>,
+    seen: BTreeSet<i64>,
     met: BTreeSet<i64>,
 }
 
