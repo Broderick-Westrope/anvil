@@ -36,6 +36,15 @@ func HoldCount(s *Server) int {
 	return len(s.holds.byID)
 }
 
+// RunGit runs git as the server's change reader does.
+var RunGit = runGit
+
+// ReadChangesWith makes the server read leads' changes with git and gh.
+// Call it before Listen.
+func ReadChangesWith(s *Server, git, gh func(ctx context.Context, dir string, args ...string) (string, error)) {
+	s.changes.reader = changeReader{git: git, gh: gh}
+}
+
 func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
 	work, _ := s.leadWork(ctx, sessionID)
 	return work.files

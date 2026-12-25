@@ -91,6 +91,7 @@ func TestLeadCallsAtAnEndpointWithoutTheChief(t *testing.T) {
 		"question.answer":  {"id": 1, "text": "x"},
 		"question.dismiss": {"id": 1},
 		"lead.mark_viewed": {"session_id": "lead"},
+		"lead.artifacts":   {"session_id": "lead"},
 	}
 	for method, params := range calls {
 		t.Run(method, func(t *testing.T) {
@@ -165,6 +166,7 @@ func TestAnotherChiefsLeadIsTheWrongEndpoint(t *testing.T) {
 		"lead.message":     {"session_id": lead.ID, "text": "x"},
 		"lead.close":       {"session_id": lead.ID},
 		"lead.mark_viewed": {"session_id": lead.ID},
+		"lead.artifacts":   {"session_id": lead.ID},
 	} {
 		_, err := c.Call(t.Context(), method, params, nil)
 		requireReason(t, err, api.ReasonWrongEndpoint)

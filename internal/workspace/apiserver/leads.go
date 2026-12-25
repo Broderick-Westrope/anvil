@@ -9,6 +9,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -75,6 +76,7 @@ type (
 func (s *Server) leadMethods() map[string]method {
 	return map[string]method{
 		"lead.list":        {fn: handle(s.leadList), agentAllowed: true},
+		"lead.artifacts":   {fn: handle(s.leadArtifacts), agentAllowed: true},
 		"lead.mark_viewed": {fn: handle(s.leadMarkViewed), mutates: true},
 		"lead.message":     {fn: handle(s.leadMessage), mutates: true},
 		"lead.close":       {fn: handle(s.leadClose), mutates: true},
@@ -119,6 +121,22 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 		return nil, err
 	}
 	return s.listLeads(ctx, chief, p.IncludeClosed || p.ClosedSince > 0, p.ClosedSince)
+}
+
+// leadArtifacts reads a lead's changes on demand, closed leads included,
+// which attach leaves out so a list never runs git for them.
+func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
+	if err := s.ownLead(ctx, p.SessionID); err != nil {
+		return api.LeadArtifacts{}, err
+	}
+	work, err := s.leadWork(ctx, p.SessionID)
+	if err != nil {
+		return api.LeadArtifacts{}, err
+	}
+	changes, _ := s.changes.reader.read(ctx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	out := api.LeadArtifacts{Files: work.touchedFiles()}
+	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
+	return out, nil
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {

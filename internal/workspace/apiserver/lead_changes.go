@@ -1,11 +1,14 @@
 package apiserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,14 +115,28 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
 type leadWork struct {
-	files []string
-	dirs  []string
+	files   []string
+	dirs    []string
+	touched map[string]*api.TouchedFile
+}
+
+// touchedFiles are the files w's file tools touched, newest first, ties by
+// path.
+func (w leadWork) touchedFiles() []api.TouchedFile {
+	out := []api.TouchedFile{}
+	for _, f := range w.touched {
+		out = append(out, *f)
+	}
+	slices.SortFunc(out, func(a, b api.TouchedFile) int {
+		return cmp.Or(cmp.Compare(b.LastAt, a.LastAt), strings.Compare(a.Path, b.Path))
+	})
+	return out
 }
 
 // leadWork reads sessionID's tree; on an error it returns what it read
 // before it.
 func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, error) {
-	w := workWalk{s: s, written: map[string]bool{}, dirs: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
+	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
@@ -134,12 +151,11 @@ func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, erro
 }
 
 type workWalk struct {
-	s       *Server
-	work    leadWork
-	written map[string]bool
-	dirs    map[string]bool
-	seen    map[string]bool
-	queue   []string
+	s     *Server
+	work  leadWork
+	dirs  map[string]bool
+	seen  map[string]bool
+	queue []string
 }
 
 func (w *workWalk) session(ctx context.Context, id string) error {
@@ -169,7 +185,7 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 				// later resume writes in that same child.
 				w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
 			case !failed[call.ID]:
-				w.write(call, dir)
+				w.write(call, dir, msg.CreatedAt)
 			}
 		}
 	}
@@ -190,7 +206,8 @@ func (w *workWalk) shell(call message.ToolCall, dir string) {
 	}
 }
 
-func (w *workWalk) write(call message.ToolCall, dir string) {
+// write records call's file; createdAt is its message's, in Unix seconds.
+func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64) {
 	if !fileTools[call.Name] {
 		return
 	}
@@ -201,8 +218,17 @@ func (w *workWalk) write(call message.ToolCall, dir string) {
 		return
 	}
 	path := resolveDir(dir, in.FilePath)
-	if !w.written[path] {
-		w.written[path] = true
+	at := call.StartedAt
+	if at == 0 {
+		at = time.Unix(createdAt, 0).UnixMilli()
+	}
+	f := w.work.touched[path]
+	if f == nil {
+		f = &api.TouchedFile{Path: path, FirstAt: at}
+		w.work.touched[path] = f
 		w.work.files = append(w.work.files, path)
 	}
+	f.FirstAt = min(f.FirstAt, at)
+	f.LastAt = max(f.LastAt, at)
+	f.Edits++
 }

@@ -247,6 +247,21 @@ type LeadAsked struct {
 	Via string `json:"via,omitempty"`
 }
 
+// LeadArtifacts is what a lead touched across every run, open or closed.
+type LeadArtifacts struct {
+	Changes  []LeadChange  `json:"changes,omitempty"`
+	Recorded []LeadChange  `json:"recorded,omitempty"`
+	Files    []TouchedFile `json:"files,omitempty"`
+}
+
+// TouchedFile is a file the lead or its specialists wrote or edited.
+type TouchedFile struct {
+	Path    string `json:"path"`     // absolute
+	FirstAt int64  `json:"first_at"` // Unix ms
+	LastAt  int64  `json:"last_at"`  // Unix ms
+	Edits   int    `json:"edits"`
+}
+
 // LeadChange is what a lead changed in one worktree.
 type LeadChange struct {
 	Repo     string `json:"repo"`
