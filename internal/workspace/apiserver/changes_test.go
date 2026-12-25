@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/stretchr/testify/require"
@@ -438,4 +439,18 @@ func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
 func (r changeReader) changes(ctx context.Context, files, dirs []string, tag string) []api.LeadChange {
 	got, _ := r.read(ctx, files, dirs, tag)
 	return got
+}
+
+func TestAChangeCommandEndsSoonAfterItsDeadlineThoughAGrandchildHoldsItsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+
+	_, err := run(ctx, t.TempDir(), "sh", "-c", "sleep 5; true")
+
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 3*time.Second)
 }

@@ -41,6 +41,9 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 	ctx, cancel := context.WithTimeout(ctx, changeCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	// A grandchild still holding stdout would otherwise keep Output waiting
+	// past ctx.
+	cmd.WaitDelay = time.Second
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), gitsafe.ReadEnv)
 	var stderr bytes.Buffer
