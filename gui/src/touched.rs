@@ -60,9 +60,15 @@ impl State {
         match (artifacts, review.artifacts.as_mut()) {
             (Some(reply), Some(last)) if reply.partial && !last.partial => last.files = reply.files,
             (Some(reply), _) => review.artifacts = Some(reply),
-            (None, _) => {}
+            (None, _) => return true,
         }
+        review.artifacts_replies += 1;
         true
+    }
+
+    /// How many replies have changed `lead`'s artifacts, for the memos that draw them.
+    pub fn artifacts_replies(&self, lead: &Lead) -> u64 {
+        self.reviews.get(&lead.session_id).map_or(0, |review| review.artifacts_replies)
     }
 
     /// The last reply for `lead`.

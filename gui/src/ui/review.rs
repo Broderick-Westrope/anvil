@@ -73,7 +73,12 @@ pub(super) fn reported(
         format!("{:.2}", lead.cost),
         named,
         unnamed,
-        format!("{prs:?}"),
+        s.artifacts_replies(lead),
+        lead.changes
+            .iter()
+            .filter_map(|change| change.pr.as_ref())
+            .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
+            .collect::<Vec<_>>(),
     );
     memo(format!("{key}-{}", lead.session_id), deps, || {
         let home = &s.linking().home_dir;
@@ -273,8 +278,9 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
 pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) -> Option<El> {
     let artifacts = s.artifacts(lead)?;
     let open = s.touched_files_open(lead);
-    let deps = (lead.result.clone(), s.linking().version, format!("{artifacts:?}"), open);
-    Some(memo(format!("touched-{}", lead.session_id), deps, || {
+    let key = format!("touched-{}", lead.session_id);
+    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open);
+    Some(memo(key.clone(), deps, || {
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
         let in_report = |pr: &PullRequest| {
@@ -303,9 +309,9 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
             parts.push(touched_files(&artifacts.files, open, home, p));
         }
         if parts.is_empty() {
-            return col().key("touched-none");
+            return col().key(key);
         }
-        col().key("touched").w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts)
+        col().key(key).w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts)
     }))
 }
 

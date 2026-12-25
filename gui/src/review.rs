@@ -27,6 +27,8 @@ pub struct Review {
     pub artifacts_reading: bool,
     /// When the last whole (not partial) `lead.artifacts` reply came, on the window clock.
     pub artifacts_whole_at: Option<f64>,
+    /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
+    pub artifacts_replies: u64,
     /// Whether the Touched files show past the first `touched::FILES_SHOWN`.
     pub files_open: bool,
 }
