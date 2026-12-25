@@ -23,8 +23,8 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     }?;
     Some(
         col().key("dock").instant_changes().w_full().items_center().child(el().w_full().h(1.0).fill(p.line)).child(
-            super::measured(content.w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom()), s)
-                .px(theme::sheet_gutter(s.view_zoom()))
+            super::measured(content.w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.sizes.view_zoom()), s)
+                .px(theme::sheet_gutter(s.sizes.view_zoom()))
                 .pt(14.0)
                 .pb(16.0)
                 .min_h(68.0)

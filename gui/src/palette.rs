@@ -252,11 +252,11 @@ impl State {
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
                 Command::Home | Command::NextNeeding | Command::Keys | Command::Settings => true,
-                Command::IncreaseTextSize => self.zoom < crate::sizing::ZOOM_MAX,
-                Command::DecreaseTextSize => self.zoom > crate::sizing::ZOOM_MIN,
-                Command::ResetTextSize => self.zoom != 1.0,
-                Command::FullColumn => self.column == Column::Normal,
-                Command::NormalColumn => self.column == Column::Full,
+                Command::IncreaseTextSize => self.sizes.zoom < crate::sizing::ZOOM_MAX,
+                Command::DecreaseTextSize => self.sizes.zoom > crate::sizing::ZOOM_MIN,
+                Command::ResetTextSize => self.sizes.zoom != 1.0,
+                Command::FullColumn => self.sizes.column == Column::Normal,
+                Command::NormalColumn => self.sizes.column == Column::Full,
             })
             .collect()
     }
@@ -584,11 +584,11 @@ mod tests {
         let want = [("Increase text size", "⌘="), ("Decrease text size", "⌘-")];
         assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Reset text size at 100%");
         let titles = |s: &State| -> Vec<String> { s.palette_entries("text size").into_iter().map(|e| e.title).collect() };
-        rt.state.zoom = crate::sizing::ZOOM_MAX;
+        rt.state.sizes.zoom = crate::sizing::ZOOM_MAX;
         assert_eq!(titles(&rt.state), ["Decrease text size", "Reset text size"], "no Increase text size at the largest");
-        rt.state.zoom = crate::sizing::ZOOM_MIN;
+        rt.state.sizes.zoom = crate::sizing::ZOOM_MIN;
         assert_eq!(titles(&rt.state), ["Increase text size", "Reset text size"], "no Decrease text size at the smallest");
-        rt.state.zoom = 1.0;
+        rt.state.sizes.zoom = 1.0;
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
             rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
         };
@@ -597,20 +597,20 @@ mod tests {
         typed(&mut rt, ">increase");
         press(&mut rt, Key::Enter, Mods::default());
         assert!(!rt.state.overlays.palette.open);
-        assert_eq!(rt.state.zoom, 1.1);
+        assert_eq!(rt.state.sizes.zoom, 1.1);
         let mut tx = Tx::default();
         rt.state.run_command(Command::IncreaseTextSize, &mut tx);
         rt.state.run_command(Command::DecreaseTextSize, &mut tx);
         rt.state.run_command(Command::DecreaseTextSize, &mut tx);
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         rt.state.run_command(Command::IncreaseTextSize, &mut tx);
         rt.state.run_command(Command::ResetTextSize, &mut tx);
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         rt.state.run_command(Command::FullColumn, &mut tx);
-        assert_eq!(rt.state.column, crate::sizing::Column::Full);
+        assert_eq!(rt.state.sizes.column, crate::sizing::Column::Full);
         assert_eq!(column(&rt), [("Normal column".to_string(), String::new())]);
         rt.state.run_command(Command::NormalColumn, &mut tx);
-        assert_eq!(rt.state.column, crate::sizing::Column::Normal);
+        assert_eq!(rt.state.sizes.column, crate::sizing::Column::Normal);
     }
 
     #[test]

@@ -151,18 +151,7 @@ pub struct State {
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
-    /// The chosen text size, which prefs, toasts and the palette go by.
-    pub zoom: f32,
-    /// The zoom the view last laid out at (`sizing::effective_zoom`), which Rune doesn't hand
-    /// back: chrome that keeps its window size divides by it, and the view's width times it is
-    /// the window's.
-    view_zoom: std::cell::Cell<f32>,
-    /// The window's width in window points at the last layout; unbounded until the first.
-    window_width: std::cell::Cell<f32>,
-    pub column: crate::sizing::Column,
-    /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
-    /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
-    pub saves_sizes: bool,
+    pub sizes: crate::sizing::Sizes,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -237,11 +226,7 @@ impl State {
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
-            zoom: 1.0,
-            view_zoom: std::cell::Cell::new(1.0),
-            window_width: std::cell::Cell::new(f32::INFINITY),
-            column: crate::sizing::Column::Normal,
-            saves_sizes: false,
+            sizes: crate::sizing::Sizes::default(),
         }
     }
 
@@ -250,26 +235,8 @@ impl State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
         (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
-        (s.zoom, s.column) = crate::sizing::saved();
-        s.saves_sizes = true;
+        s.sizes = crate::sizing::Sizes::saved();
         s
-    }
-
-    /// The zoom the view last laid out at.
-    pub fn view_zoom(&self) -> f32 {
-        self.view_zoom.get()
-    }
-
-    /// The window's width in window points at the last layout.
-    pub fn window_width(&self) -> f32 {
-        self.window_width.get()
-    }
-
-    /// Records the zoom the view lays out at and the window's width, from the view, which can
-    /// only read `State`.
-    pub fn laid_out_at(&self, zoom: f32, window_width: f32) {
-        self.view_zoom.set(zoom);
-        self.window_width.set(window_width);
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
@@ -708,7 +675,7 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
-                s.zoom = 1.5;
+                s.sizes.zoom = 1.5;
             }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
@@ -2347,7 +2314,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 setup(s);
-                s.zoom = zoom;
+                s.sizes.zoom = zoom;
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2376,7 +2343,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.zoom = zoom;
+                s.sizes.zoom = zoom;
             });
             rt.window_focus(true);
             rt.frame(0.0);

@@ -67,7 +67,7 @@ fn setting(key: &str, label: &str, lines: Vec<String>, control: El, p: &Palette)
 /// The text size's muted lines: what the keys do, and the size shown when the window caps it.
 fn size_lines(s: &State) -> Vec<String> {
     let mut lines = vec!["Every pane, as ⌘= and ⌘- do anywhere.".to_string()];
-    let (chosen, shown) = (sizing::percent(s.zoom), sizing::percent(s.shown_zoom()));
+    let (chosen, shown) = (sizing::percent(s.sizes.zoom), sizing::percent(s.sizes.shown_zoom()));
     if shown != chosen {
         lines.push(format!("{chosen}% (showing {shown}% at this width)"));
     }
@@ -77,7 +77,7 @@ fn size_lines(s: &State) -> Vec<String> {
 /// Reset, then − / the size / +; each stays in the tab order, disabled where it would do nothing,
 /// so focus never jumps and the row never shifts.
 fn size_control(s: &State, p: &Palette) -> El {
-    let off = s.zoom == 1.0;
+    let off = s.sizes.zoom == 1.0;
     let reset = text("Reset").font(sans(12.5, 500.0).lh(17.0)).color(if off { p.ink4 } else { p.ink3 });
     let mut reset = row()
         .key("settings-zoom-reset")
@@ -93,14 +93,15 @@ fn size_control(s: &State, p: &Palette) -> El {
     if !off {
         reset = reset.hover_group().on_press(super::guard(|s: &mut State, _: &mut Tx| s.reset_zoom()));
     }
-    let value = text(format!("{}%", sizing::percent(s.zoom))).key("settings-zoom-value").font(sans(13.0, 500.0).lh(18.0)).color(p.ink);
+    let value =
+        text(format!("{}%", sizing::percent(s.sizes.zoom))).key("settings-zoom-value").font(sans(13.0, 500.0).lh(18.0)).color(p.ink);
     row()
         .gap(6.0)
         .items_center()
         .child(reset)
-        .child(step("settings-zoom-down", "−", "Decrease text size", s.zoom > sizing::ZOOM_MIN, -1, p))
+        .child(step("settings-zoom-down", "−", "Decrease text size", s.sizes.zoom > sizing::ZOOM_MIN, -1, p))
         .child(row().w(48.0).justify_center().child(value))
-        .child(step("settings-zoom-up", "+", "Increase text size", s.zoom < sizing::ZOOM_MAX, 1, p))
+        .child(step("settings-zoom-up", "+", "Increase text size", s.sizes.zoom < sizing::ZOOM_MAX, 1, p))
 }
 
 fn step(key: &str, glyph: &str, label: &str, enabled: bool, by: isize, p: &Palette) -> El {
@@ -126,7 +127,7 @@ fn step(key: &str, glyph: &str, label: &str, enabled: bool, by: isize, p: &Palet
 /// Normal and Full width as one segmented control, the chosen one filled.
 fn column_control(s: &State, p: &Palette) -> El {
     let segment = |key: &str, words: &str, column: Column| {
-        let on = s.column == column;
+        let on = s.sizes.column == column;
         row()
             .key(key.to_string())
             .role("radio")
@@ -142,7 +143,7 @@ fn column_control(s: &State, p: &Palette) -> El {
             .press_on_return()
             .child(text(words.to_string()).font(sans(12.5, 500.0).lh(17.0)).color(if on { p.ink } else { p.ink3 }).group_color(p.ink))
             .on_press(super::guard(move |s: &mut State, _: &mut Tx| {
-                if s.column != column {
+                if s.sizes.column != column {
                     s.set_column(column);
                 }
             }))

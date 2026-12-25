@@ -547,7 +547,7 @@ mod tests {
         for (key, want) in [('=', 1.1), ('-', 1.0), ('=', 1.1), ('0', 1.0)] {
             rt.key(KeyEvent { key: Key::Command(key), mods: cmd });
             rt.frame(1.0 / 60.0);
-            assert_eq!(rt.state.zoom, want, "⌘{key}");
+            assert_eq!(rt.state.sizes.zoom, want, "⌘{key}");
         }
     }
 

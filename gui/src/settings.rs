@@ -134,27 +134,27 @@ mod tests {
         cmd(&mut rt, ',');
         assert!(disabled(&rt, "settings-zoom-reset"), "Reset shows disabled at 100%");
         click(&mut rt, "settings-zoom-up");
-        assert_eq!(rt.state.zoom, 1.1);
+        assert_eq!(rt.state.sizes.zoom, 1.1);
         assert!(texts(&rt).iter().any(|t| t == "110%"));
         assert!(!disabled(&rt, "settings-zoom-reset"));
         click(&mut rt, "settings-zoom-reset");
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         assert!(disabled(&rt, "settings-zoom-reset"), "and is disabled again at 100%");
         click(&mut rt, "settings-zoom-down");
-        assert_eq!(rt.state.zoom, 0.9);
+        assert_eq!(rt.state.sizes.zoom, 0.9);
         cmd(&mut rt, '=');
         cmd(&mut rt, '=');
-        assert_eq!(rt.state.zoom, 1.1, "⌘= works with it open");
+        assert_eq!(rt.state.sizes.zoom, 1.1, "⌘= works with it open");
         cmd(&mut rt, '-');
         cmd(&mut rt, '0');
-        assert_eq!(rt.state.zoom, 1.0, "⌘- and ⌘0 too");
+        assert_eq!(rt.state.sizes.zoom, 1.0, "⌘- and ⌘0 too");
         assert!(rt.state.overlays.settings_open, "and leave it open");
     }
 
     #[test]
     fn the_panel_shows_the_size_a_narrow_window_caps_it_at() {
         let mut rt = runtime((1100.0, 800.0));
-        rt.state.zoom = 2.0;
+        rt.state.sizes.zoom = 2.0;
         cmd(&mut rt, ',');
         let texts = texts(&rt);
         assert!(texts.iter().any(|t| t == "200% (showing 172% at this width)"), "{texts:?}");
@@ -171,11 +171,11 @@ mod tests {
         };
         assert!(checked(&rt, "Normal") && !checked(&rt, "Full width"), "the chosen segment reads checked");
         click(&mut rt, "settings-column-full");
-        assert_eq!(rt.state.column, Column::Full);
+        assert_eq!(rt.state.sizes.column, Column::Full);
         assert!(!checked(&rt, "Normal") && checked(&rt, "Full width"));
         assert!(rt.state.actions.notice().is_none(), "the panel shows it, so nothing toasts");
         click(&mut rt, "settings-column-normal");
-        assert_eq!(rt.state.column, Column::Normal);
+        assert_eq!(rt.state.sizes.column, Column::Normal);
         assert!(rt.state.overlays.settings_open);
     }
 
@@ -195,9 +195,9 @@ mod tests {
         }
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "Tab reaches +: {seen:?}");
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.zoom, 1.1, "Return presses it");
+        assert_eq!(rt.state.sizes.zoom, 1.1, "Return presses it");
         press(&mut rt, Key::Text(" ".into()));
-        assert_eq!(rt.state.zoom, 1.25, "and Space");
+        assert_eq!(rt.state.sizes.zoom, 1.25, "and Space");
         for _ in 0..6 {
             if focused(&rt).as_deref() == Some("settings-column-full") {
                 break;
@@ -205,7 +205,7 @@ mod tests {
             press(&mut rt, Key::Tab);
         }
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.column, Column::Full, "Tab reaches the column");
+        assert_eq!(rt.state.sizes.column, Column::Full, "Tab reaches the column");
         assert!(rt.state.overlays.settings_open);
     }
 
@@ -222,13 +222,13 @@ mod tests {
         for _ in 0..5 {
             press(&mut rt, Key::Enter);
         }
-        assert_eq!(rt.state.zoom, 2.0);
+        assert_eq!(rt.state.sizes.zoom, 2.0);
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "focus stays on +");
         assert!(disabled(&rt, "settings-zoom-up") && !disabled(&rt, "settings-zoom-reset"));
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.zoom, 2.0, "a sixth Return does nothing");
+        assert_eq!(rt.state.sizes.zoom, 2.0, "a sixth Return does nothing");
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"));
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = sizing::ZOOM_MIN);
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.zoom = sizing::ZOOM_MIN);
         rt.frame(1.0 / 60.0);
         assert!(disabled(&rt, "settings-zoom-down"));
         let down = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-zoom-down")).map(|e| e.focusable);
