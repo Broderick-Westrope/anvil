@@ -52,16 +52,25 @@ func repoWithFile(t *testing.T, dir, branch, name string) string {
 }
 
 type fileCall struct {
-	id, tool, path string
-	startedAt      int64
+	id, tool, path     string
+	startedAt          int64
+	failed, unfinished bool
 }
 
+// createFileCall stores c and, unless it's unfinished, its result.
 func createFileCall(t *testing.T, h *harness, sessionID string, c fileCall) message.Message {
 	t.Helper()
 	msg, err := h.f.Messages.Create(h.f.Context, sessionID, message.CreateMessageParams{
 		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{
 			ID: c.id, Name: c.tool, Input: `{"file_path":"` + c.path + `"}`, Finished: true, StartedAt: c.startedAt,
 		}},
+	})
+	require.NoError(t, err)
+	if c.unfinished {
+		return msg
+	}
+	_, err = h.f.Messages.Create(h.f.Context, sessionID, message.CreateMessageParams{
+		Role: message.Tool, ParentMessageID: msg.ID, Parts: []message.ContentPart{message.ToolResult{ToolCallID: c.id, Name: c.tool, Content: "done", IsError: c.failed}},
 	})
 	require.NoError(t, err)
 	return msg
@@ -117,11 +126,8 @@ func TestALeadsTouchedFilesSpanItsRunsAndSpecialists(t *testing.T) {
 	unstarted := createFileCall(t, h, leadID, fileCall{id: "c5", tool: tools.MultiEditToolName, path: path("b.go")})
 	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE messages SET created_at = 4 WHERE id = ?", unstarted.ID)
 	require.NoError(t, err)
-	failed := createFileCall(t, h, leadID, fileCall{id: "c6", tool: tools.EditToolName, path: path("c.go"), startedAt: 9000})
-	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
-		Role: message.Tool, ParentMessageID: failed.ID, Parts: []message.ContentPart{message.ToolResult{ToolCallID: "c6", Name: tools.EditToolName, Content: "no match", IsError: true}},
-	})
-	require.NoError(t, err)
+	createFileCall(t, h, leadID, fileCall{id: "c6", tool: tools.EditToolName, path: path("c.go"), startedAt: 9000, failed: true})
+	createFileCall(t, h, leadID, fileCall{id: "c8", tool: tools.WriteToolName, path: path("g.go"), startedAt: 9500, unfinished: true})
 	task, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
 		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
 	})
@@ -140,7 +146,7 @@ func TestALeadsTouchedFilesSpanItsRunsAndSpecialists(t *testing.T) {
 		{Path: path("d.go"), FirstAt: 3000, LastAt: 3000, Edits: 1},
 		{Path: path("e.go"), FirstAt: 2000, LastAt: 2000, Edits: 1},
 		{Path: path("f.go"), FirstAt: 2000, LastAt: 2000, Edits: 1},
-	}, got.Files, "newest first, ties by path; a failed edit and a read don't count")
+	}, got.Files, "newest first, ties by path; a failed edit, one with no result yet and a read don't count")
 	require.Empty(t, got.Changes)
 }
 

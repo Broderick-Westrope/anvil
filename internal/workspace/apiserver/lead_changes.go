@@ -120,13 +120,15 @@ func (c *leadChanges) read(leadID string, finishedAt int64) {
 
 var fileTools = map[string]bool{tools.EditToolName: true, tools.MultiEditToolName: true, tools.WriteToolName: true}
 
+// leadWork is what a lead's tree wrote: files holds every file a write
+// call named that didn't fail, touched only those whose call succeeded.
 type leadWork struct {
 	files   []string
 	dirs    []string
 	touched map[string]*api.TouchedFile
 }
 
-// touchedFiles are the files w's file tools touched, newest first, ties by
+// touchedFiles are the files w's file tools wrote, newest first, ties by
 // path.
 func (w leadWork) touchedFiles() []api.TouchedFile {
 	out := []api.TouchedFile{}
@@ -142,7 +144,7 @@ func (w leadWork) touchedFiles() []api.TouchedFile {
 // leadWork reads sessionID's tree; on an error it returns what it read
 // before it.
 func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, error) {
-	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]bool{}, seen: map[string]bool{}, queue: []string{sessionID}}
+	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]bool{}, seen: map[string]bool{}, files: map[string]struct{}{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
@@ -161,6 +163,7 @@ type workWalk struct {
 	work  leadWork
 	dirs  map[string]bool
 	seen  map[string]bool
+	files map[string]struct{}
 	queue []string
 }
 
@@ -173,12 +176,10 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 	if sess, err := w.s.app.Sessions.Get(ctx, id); err == nil && sess.WorkingDir != "" {
 		dir = sess.WorkingDir
 	}
-	failed := map[string]bool{}
+	resultIsError := map[string]bool{}
 	for _, msg := range msgs {
 		for _, result := range msg.ToolResults() {
-			if result.IsError {
-				failed[result.ToolCallID] = true
-			}
+			resultIsError[result.ToolCallID] = result.IsError
 		}
 	}
 	for _, msg := range msgs {
@@ -190,8 +191,11 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 				// A failed task call may still have a child that wrote, and a
 				// later resume writes in that same child.
 				w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
-			case !failed[call.ID]:
-				w.write(call, dir, msg.CreatedAt)
+			default:
+				isError, finished := resultIsError[call.ID]
+				if !isError {
+					w.write(call, dir, msg.CreatedAt, finished)
+				}
 			}
 		}
 	}
@@ -212,8 +216,9 @@ func (w *workWalk) shell(call message.ToolCall, dir string) {
 	}
 }
 
-// write records call's file; createdAt is its message's, in Unix seconds.
-func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64) {
+// write records call's file, as touched only once it succeeded; createdAt
+// is its message's, in Unix seconds.
+func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64, succeeded bool) {
 	if !fileTools[call.Name] {
 		return
 	}
@@ -224,6 +229,13 @@ func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64) {
 		return
 	}
 	path := resolveDir(dir, in.FilePath)
+	if _, ok := w.files[path]; !ok {
+		w.files[path] = struct{}{}
+		w.work.files = append(w.work.files, path)
+	}
+	if !succeeded {
+		return
+	}
 	at := call.StartedAt
 	if at == 0 {
 		at = time.Unix(createdAt, 0).UnixMilli()
@@ -232,7 +244,6 @@ func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64) {
 	if f == nil {
 		f = &api.TouchedFile{Path: path, FirstAt: at}
 		w.work.touched[path] = f
-		w.work.files = append(w.work.files, path)
 	}
 	f.FirstAt = min(f.FirstAt, at)
 	f.LastAt = max(f.LastAt, at)
