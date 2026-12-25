@@ -135,7 +135,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
-	if err := s.ownLead(ctx, p.SessionID); err != nil {
+	err := s.ownLead(ctx, p.SessionID)
+	if err != nil {
 		return api.LeadArtifacts{}, err
 	}
 	work, err := s.leadWork(readCtx, p.SessionID)
