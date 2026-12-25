@@ -41,12 +41,12 @@ impl State {
     }
 
     /// `lead.artifacts` came back: shown until a later reply; a failure keeps the last one, a
-    /// partial reply only replaces its files, and a later selection reads again.
+    /// partial reply only replaces the files of a whole one, and a later selection reads again.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
         match (artifacts, review.artifacts.as_mut()) {
-            (Some(reply), Some(last)) if reply.partial => last.files = reply.files,
+            (Some(reply), Some(last)) if reply.partial && !last.partial => last.files = reply.files,
             (Some(reply), _) => review.artifacts = Some(reply),
             (None, _) => {}
         }
@@ -306,6 +306,24 @@ mod tests {
         let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
         assert_eq!(got, serde_json::from_value::<LeadArtifacts>(partial).unwrap());
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+    }
+
+    #[test]
+    fn a_partial_reply_replaces_a_partial_one_whole() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        let mut first = whole(&["/w/muninn/sync.go"]);
+        first["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(first));
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        let mut second = files(&["/w/muninn/later.go"]);
+        second["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
+        second["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(second.clone()));
+        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(second).unwrap());
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #9"]);
     }
 
     #[test]
