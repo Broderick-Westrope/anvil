@@ -51,6 +51,8 @@ type reloadWorkspace struct {
 	queuedBySession map[string][]agent.QueuedItem
 	// chief is what ChiefSessionID returns.
 	chief         string
+	// hosted is what BackgroundTasksOutliveWindow returns.
+	hosted        bool
 	reloadsHost   bool
 	hostReloads   int
 	hostReloadErr error
@@ -150,6 +152,8 @@ func (w *reloadWorkspace) GetSession(ctx context.Context, id string) (session.Se
 	}
 	return session.Session{ID: id, Pinned: w.pinned}, nil
 }
+
+func (w *reloadWorkspace) BackgroundTasksOutliveWindow() bool { return w.hosted }
 
 func (w *reloadWorkspace) AgentRunningBackgroundTasks(parent string) []agent.BackgroundTask {
 	var tasks []agent.BackgroundTask

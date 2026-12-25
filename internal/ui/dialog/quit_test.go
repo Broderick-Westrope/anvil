@@ -14,7 +14,7 @@ func TestQuit_LinesListBackgroundTasks(t *testing.T) {
 	t.Parallel()
 	s := styles.TokyoNight()
 
-	q := NewQuit(&common.Common{Styles: &s}, "A saved pre-branch draft will be lost.", []string{"fixer-3a2f: fix the bug (running 4m)"})
+	q := NewQuit(&common.Common{Styles: &s}, "A saved pre-branch draft will be lost.", []string{"fixer-3a2f: fix the bug (running 4m)"}, nil)
 	require.Equal(t, []string{
 		"A saved pre-branch draft will be lost.",
 		"",
@@ -23,8 +23,21 @@ func TestQuit_LinesListBackgroundTasks(t *testing.T) {
 		"Each one's parent gets a notice saying how to resume it.",
 	}, q.warningLines())
 
-	q = NewQuit(&common.Common{Styles: &s}, "", nil)
+	q = NewQuit(&common.Common{Styles: &s}, "", nil, nil)
 	require.Empty(t, q.warningLines())
+}
+
+func TestQuit_LinesListBackgroundTasksThatKeepRunning(t *testing.T) {
+	t.Parallel()
+	s := styles.TokyoNight()
+
+	q := NewQuit(&common.Common{Styles: &s}, "1 parked item will be lost.", nil, []string{"tooling-t90: build the lead page (running 4m)"})
+	require.Equal(t, []string{
+		"1 parked item will be lost.",
+		"",
+		"These background subagents keep running on the host:",
+		"• tooling-t90: build the lead page (running 4m)",
+	}, q.warningLines())
 }
 
 func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {
@@ -52,7 +65,7 @@ func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			q := NewQuit(&common.Common{Styles: &s}, tc.warning, tc.tasks)
+			q := NewQuit(&common.Common{Styles: &s}, tc.warning, tc.tasks, nil)
 
 			rows := strings.Split(screenText(drawMouseDialog(q)), "\n")
 

@@ -30,3 +30,8 @@ func (w *Workspace) KeepJobs(ctx context.Context, ids []string) error {
 func (w *Workspace) KillJobs(ctx context.Context, ids []string) error {
 	return w.call(ctx, "job.kill", map[string]any{"ids": ids}, nil)
 }
+
+// BackgroundTasksOutliveWindow reports that this window's background task
+// calls run on after it quits: they run in the host, which stays up while
+// any does.
+func (*Workspace) BackgroundTasksOutliveWindow() bool { return true }

@@ -17,6 +17,7 @@ type Quit struct {
 	selectedNo bool // true if "No" button is selected
 	warning    string
 	tasks      []string
+	kept       []string
 	keyMap     struct {
 		LeftRight,
 		EnterSpace,
@@ -31,13 +32,15 @@ type Quit struct {
 var _ Dialog = (*Quit)(nil)
 
 // NewQuit creates a new quit confirmation dialog. tasks labels the
-// background task calls quitting interrupts.
-func NewQuit(com *common.Common, warning string, tasks []string) *Quit {
+// background task calls quitting interrupts, and kept those that run on in
+// the host after this window quits.
+func NewQuit(com *common.Common, warning string, tasks, kept []string) *Quit {
 	q := &Quit{
 		com:        com,
 		selectedNo: true,
 		warning:    warning,
 		tasks:      tasks,
+		kept:       kept,
 	}
 	q.keyMap.LeftRight = key.NewBinding(
 		key.WithKeys("left", "right"),
@@ -136,7 +139,8 @@ func (q *Quit) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	return nil
 }
 
-// warningLines returns what quitting would lose, one entry per line.
+// warningLines returns what quitting would lose, and what it leaves
+// running, one entry per line.
 func (q *Quit) warningLines() []string {
 	var lines []string
 	if q.warning != "" {
@@ -149,6 +153,13 @@ func (q *Quit) warningLines() []string {
 		lines = append(lines, "These background subagents will be interrupted:")
 		lines = append(lines, bulletList(q.tasks)...)
 		lines = append(lines, backgroundTaskResumeHint)
+	}
+	if len(q.kept) > 0 {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "These background subagents keep running on the host:")
+		lines = append(lines, bulletList(q.kept)...)
 	}
 	return lines
 }

@@ -37,6 +37,20 @@ func backgroundTaskLabels(tasks []agent.BackgroundTask, now time.Time) []string 
 	return labels
 }
 
+// hostedWorkspace is a workspace whose agents run in a host. The host
+// stays up while any background task call runs, so quitting a window
+// interrupts none of them.
+type hostedWorkspace interface {
+	BackgroundTasksOutliveWindow() bool
+}
+
+// tasksOutliveWindow reports whether ws's background task calls run on
+// after this window quits.
+func tasksOutliveWindow(ws any) bool {
+	hosted, ok := ws.(hostedWorkspace)
+	return ok && hosted.BackgroundTasksOutliveWindow()
+}
+
 // runningBackgroundTasks lists every session's running background task
 // calls.
 func (m *UI) runningBackgroundTasks() []agent.BackgroundTask {
@@ -342,13 +356,13 @@ func tickBackgroundTasks() tea.Cmd {
 
 // HandleAction implements feature. A quit from anywhere but the quit
 // dialog (the command palette) asks first while background task calls
-// would be interrupted.
+// would be interrupted, which a host's never are.
 func (f *backgroundTasksFeature) HandleAction(action dialog.Action) (tea.Cmd, bool) {
 	if _, ok := action.(dialog.ActionQuit); !ok {
 		return nil, false
 	}
 	dialogs := f.host.Dialogs()
-	if dialogs.ContainsDialog(dialog.QuitID) || !f.ws.AgentIsReady() || len(f.ws.AgentRunningBackgroundTasks("")) == 0 {
+	if dialogs.ContainsDialog(dialog.QuitID) || tasksOutliveWindow(f.ws) || !f.ws.AgentIsReady() || len(f.ws.AgentRunningBackgroundTasks("")) == 0 {
 		return nil, false
 	}
 	dialogs.CloseDialog(dialog.CommandsID)

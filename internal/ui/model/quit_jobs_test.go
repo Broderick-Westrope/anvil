@@ -66,7 +66,7 @@ func TestTheLastWindowIsAskedToKeepOrStopTheHostsJobs(t *testing.T) {
 	t.Parallel()
 	ws := &quitJobsHost{jobs: []shell.JobInfo{{ID: "J1", Command: "npm run dev"}}}
 	f, host := newQuitJobsFixture(t, ws)
-	host.overlay.OpenDialog(dialog.NewQuit(&common.Common{Styles: f.com.Styles}, "", nil))
+	host.overlay.OpenDialog(dialog.NewQuit(&common.Common{Styles: f.com.Styles}, "", nil, nil))
 
 	cmd, claimed := f.HandleAction(dialog.ActionQuit{})
 	require.True(t, claimed)
@@ -161,7 +161,7 @@ func TestQuittingTheLastAttachedWindowAsksAboutItsJobsThenQuits(t *testing.T) {
 	jobs := &quitJobsHost{jobs: []shell.JobInfo{{ID: "J1", Command: "npm run dev"}}}
 	f.u.com.Workspace = attachedTestWorkspace{f.ws, jobs}
 	f.u.features.register(newQuitJobs(uiHost{f.u}, f.u.com, f.u.com.Workspace))
-	f.u.dialog.OpenDialog(dialog.NewQuit(f.u.com, "", nil))
+	f.u.dialog.OpenDialog(dialog.NewQuit(f.u.com, "", nil, nil))
 
 	_, cmd := f.u.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	_, _ = f.u.Update(msgOf[quitJobsCheckedMsg](t, cmd))
