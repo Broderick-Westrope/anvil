@@ -13,6 +13,7 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
 	"github.com/stretchr/testify/require"
@@ -199,4 +200,26 @@ func TestALeadsArtifactsArePartialWhenTheDeadlineCutsTheirMessagesShort(t *testi
 
 	require.Empty(t, got.Files, "the deadline passed before the lead's messages were read")
 	require.True(t, got.Partial)
+}
+
+func TestALeadsArtifactsListWhatASpecialistItResumedWroteInItsOriginalSession(t *testing.T) {
+	h := startChiefReadingChanges(t, false)
+	chiefID, leadID := chiefWithLead(t, h)
+	specialist, err := h.f.Sessions.CreateTaskSession(h.f.Context, "msg-5$$call-5", chiefID, "Specialist")
+	require.NoError(t, err)
+	resume, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t2", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, h.f.Sessions.CreateSubagentCall(h.f.Context, session.SubagentCall{
+		ID: h.f.Workspace.CreateAgentToolSessionID(resume.ID, "t2"), SessionID: specialist.ID, Kind: session.SubagentCallResume,
+	}))
+	file := filepath.Join(t.TempDir(), "a.go")
+	createFileCall(t, h, specialist.ID, fileCall{id: "s1", tool: tools.EditToolName, path: file, startedAt: 3})
+	closeLead(t, h, leadID)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 3, LastAt: 3, Edits: 1}}, got.Files)
+	require.False(t, got.Partial)
 }

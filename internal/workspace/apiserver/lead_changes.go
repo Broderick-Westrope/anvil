@@ -3,6 +3,7 @@ package apiserver
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,9 +189,11 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 			case tools.BashToolName:
 				w.shell(call, dir)
 			case agent.TaskToolName:
-				// A failed task call may still have a child that wrote, and a
-				// later resume writes in that same child.
-				w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
+				child, err := w.child(ctx, msg.ID, call.ID)
+				if err != nil {
+					return err
+				}
+				w.queue = append(w.queue, child)
 			default:
 				isError, finished := resultIsError[call.ID]
 				if !isError {
@@ -200,6 +203,21 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+// child is the session a task call ran in: a resume continues the session
+// its row links, and a call with no row, such as a failed one that may
+// still have a child that wrote, has its derived ID.
+func (w *workWalk) child(ctx context.Context, messageID, callID string) (string, error) {
+	id := w.s.ws.CreateAgentToolSessionID(messageID, callID)
+	call, err := w.s.app.Sessions.GetSubagentCall(ctx, id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return id, nil
+	case err != nil:
+		return "", fmt.Errorf("read the task call %s: %w", id, err)
+	}
+	return cmp.Or(call.SessionID, id), nil
 }
 
 func (w *workWalk) shell(call message.ToolCall, dir string) {
