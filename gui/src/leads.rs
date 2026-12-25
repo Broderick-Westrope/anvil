@@ -562,7 +562,7 @@ mod tests {
 
         typed(&mut rt, "k");
         assert_eq!(opened(&rt), (1, 1), "moving away closes it at once");
-        assert!(rt.state.transcript.is_none());
+        assert!(rt.state.followed.transcript.is_none());
 
         let mut rt = runtime("lead-docs");
         feed(&mut rt, vec![messages_for("lead-docs")]);

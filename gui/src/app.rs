@@ -23,7 +23,7 @@ use crate::model::{self, Group, Model, Target, Update};
 use crate::notify::{self, Alerts, Notifier};
 use crate::palette::Overlays;
 use crate::theme;
-use crate::transcript::{Receipt, Transcript};
+use crate::transcript::Receipt;
 use crate::ui;
 use crate::wire::StreamMsg;
 
@@ -74,10 +74,7 @@ pub struct State {
     pub title: String,
     /// When `usage.summary` was last asked for, on the window clock; none to ask now.
     pub usage_asked: Option<f64>,
-    /// The selected lead's session, while its sheet shows its specialists and trace.
-    pub transcript: Option<Transcript>,
-    /// The selected lead's session stream, and where such streams come from.
-    pub follower: Option<Follow>,
+    pub followed: focus::Followed,
     /// Each lead's brief as read for its card, the first line of its first message, shown when
     /// the host doesn't say what Brodie asked.
     pub briefs: BTreeMap<String, crate::focus::Brief>,
@@ -183,8 +180,7 @@ impl State {
             last_groups: Vec::new(),
             title: TITLE.to_string(),
             usage_asked: None,
-            transcript: None,
-            follower: None,
+            followed: focus::Followed::default(),
             briefs: BTreeMap::new(),
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
@@ -243,7 +239,7 @@ impl State {
     /// The working lead's session is already loaded.
     pub fn fixture() -> State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
-        s.transcript = Some(fixture::gate_transcript());
+        s.followed.transcript = Some(fixture::gate_transcript());
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());

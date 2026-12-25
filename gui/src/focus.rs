@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::actions::{Action, Call, Read, SendKind};
 use crate::api::{DisplayState, Lead, LeadMessageResult};
 use crate::app::{State, now_ms};
-use crate::live::Stream;
+use crate::live::{Follow, Sessions, Stream};
 use crate::model::{self, Target};
 use crate::transcript::{self, Receipt, SessionNews, SlimMessage, Transcript};
 
@@ -25,6 +25,33 @@ pub enum Brief {
     /// The read for the selection made at this clock time failed or found no brief.
     Missing(f64),
     Found(String),
+}
+
+/// The selected lead's session, while its sheet shows its specialists and trace, and the
+/// stream that follows it.
+#[derive(Default)]
+pub struct Followed {
+    pub transcript: Option<Transcript>,
+    follower: Option<Follow>,
+}
+
+impl Followed {
+    /// The transcript, when it is `lead`'s.
+    pub fn of(&self, lead: &str) -> Option<&Transcript> {
+        self.transcript.as_ref().filter(|t| t.lead == lead)
+    }
+
+    pub fn of_mut(&mut self, lead: &str) -> Option<&mut Transcript> {
+        self.transcript.as_mut().filter(|t| t.lead == lead)
+    }
+
+    /// Lets the session go: closes its stream and drops its transcript.
+    fn close(&mut self, sessions: &mut Sessions) {
+        if let Some(follow) = self.follower.take() {
+            sessions.close(follow);
+        }
+        self.transcript = None;
+    }
 }
 
 impl State {
@@ -103,42 +130,35 @@ impl State {
         self.briefs.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
     }
 
-    fn unfollow(&mut self) {
-        if let Some(follow) = self.follower.take() {
-            self.sessions.close(follow);
-        }
-        self.transcript = None;
-    }
-
     /// Keeps exactly the selected lead's session followed. Moving away lets it go at once;
     /// arriving reads its messages once the selection has held, and the stream opens when they
     /// come back (from their cursor). With no endpoint for the lead it tries again next poll.
     pub fn follow_selected(&mut self) {
         let want = self.followed_lead();
-        if self.transcript.as_ref().map(|t| &t.lead) != want.as_ref().map(|(lead, _)| lead) {
-            self.unfollow();
+        if self.followed.transcript.as_ref().map(|t| &t.lead) != want.as_ref().map(|(lead, _)| lead) {
+            self.followed.close(&mut self.sessions);
         }
         let Some((lead, chief)) = want else { return };
-        if self.transcript.is_some() || !self.dwelt() {
+        if self.followed.transcript.is_some() || !self.dwelt() {
             return;
         }
         let Some(socket) = self.model.chief_socket(&chief) else { return };
         self.actions
             .read(Call { socket, method: "message.list".into(), params: json!({"session_id": lead}) }, Read::Messages(lead.clone()));
-        self.transcript = Some(Transcript::new(&lead, &chief));
+        self.followed.transcript = Some(Transcript::new(&lead, &chief));
     }
 
     /// `message.list` came back: take its messages and, the first time, open the stream from its
     /// cursor (or from now, when the read failed).
     pub fn messages_arrived(&mut self, lead: &str, seq: Option<String>, messages: Option<Vec<SlimMessage>>) -> bool {
-        let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) else { return false };
+        let Some(t) = self.followed.of_mut(lead) else { return false };
         if let Some(messages) = messages {
             t.set_messages(messages);
         }
-        if self.follower.is_none() {
+        if self.followed.follower.is_none() {
             let socket = self.model.socket_for(&Target::Lead(lead.to_string()));
             if let Some(socket) = socket {
-                self.follower = Some(self.sessions.open(&socket, Stream::Lead(lead.to_string()), seq));
+                self.followed.follower = Some(self.sessions.open(&socket, Stream::Lead(lead.to_string()), seq));
             }
         }
         true
@@ -146,7 +166,7 @@ impl State {
 
     /// News from the stream; true when the sheet shows something new.
     pub fn session_news(&mut self, lead: &str, news: SessionNews) -> bool {
-        let Some(t) = self.transcript.as_mut().filter(|t| t.lead == lead) else { return false };
+        let Some(t) = self.followed.of_mut(lead) else { return false };
         let applied = t.apply(news);
         let mut visible = applied.visible;
         if let Some(call) = applied.lead_call {
@@ -178,7 +198,7 @@ impl State {
                     self.receipts.push(Receipt::queued(lead, text, self.wall()));
                     let excess = self.receipts.len().saturating_sub(RECEIPTS);
                     self.receipts.drain(..excess);
-                    if let Some(call) = self.transcript.as_ref().filter(|t| &t.lead == lead).and_then(|t| t.lead_call.clone()) {
+                    if let Some(call) = self.followed.of(lead).and_then(|t| t.lead_call.clone()) {
                         transcript::deliver(&mut self.receipts, &call);
                     }
                 }

@@ -230,7 +230,7 @@ impl State {
             self.stream_dirty = true;
         }
         for call in calls {
-            let Some(t) = self.transcript.as_mut().filter(|t| t.lead == call.session_id) else { continue };
+            let Some(t) = self.followed.of_mut(&call.session_id) else { continue };
             let applied = t.apply(SessionNews::Call(call));
             visible |= applied.visible;
             if let Some(call) = applied.lead_call {
