@@ -315,8 +315,9 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
     }))
 }
 
-/// The files the lead wrote or edited, newest first, each opening by the `paths` rules: the
-/// first `touched::FILES_SHOWN`, then "+N more" for the rest.
+/// The files the lead wrote or edited, newest first, each its name then its folder, muted and
+/// clipped, as the report's chips show a document, and opening by the `paths` rules: the first
+/// `touched::FILES_SHOWN`, then "+N more" for the rest.
 fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path::Path, p: &Palette) -> El {
     let shown = if open { files.len() } else { files.len().min(crate::touched::FILES_SHOWN) };
     let mut list = col().key("touched-files").w_full().mt(8.0);
@@ -335,7 +336,23 @@ fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path
             .hover_group()
             .focusable(true)
             .press_on_return()
-            .child(clipped(text(tilde(&path, home)).key(format!("{key}/path")).font(mono(12.5).lh(18.75)).color(p.ink2).group_color(p.ink)))
+            .child(
+                row()
+                    .key(format!("{key}/where"))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(8.0)
+                    .items_baseline()
+                    .child(
+                        text(paths::file_name(&path))
+                            .key(format!("{key}/name"))
+                            .font(mono(12.5).lh(18.75))
+                            .color(p.ink2)
+                            .group_color(p.ink)
+                            .truncate(),
+                    )
+                    .child(clipped(text(folder(&path, home)).key(format!("{key}/folder")).font(sans(12.0, 400.0).lh(18.75)).color(p.ink3))),
+            )
             .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3))
             .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
         list = list.child(copy::on_right_click(line, vec![CopyItem::new("path", file.path.clone())]));

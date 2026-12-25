@@ -690,6 +690,7 @@ pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
         "files": [
             file("/Users/brodie/wt/muninn-sync/sync/fetch.go", 40, 5),
             file("/Users/brodie/wt/muninn-sync/sync/fetch_test.go", 44, 3),
+            file("/Users/brodie/Library/Application Support/wtp/worktrees/github.com-personal/example/muninn/fix/slow-fetch/sync/retry.go", 50, 2),
             file("/Users/brodie/wt/muninn-sync/sync/tick.go", 60, 1)
         ]
     });

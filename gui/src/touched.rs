@@ -158,6 +158,14 @@ mod tests {
         rt.elements().into_iter().filter_map(|e| e.text).collect()
     }
 
+    /// Each Touched file row's name and folder, in order.
+    fn file_rows(rt: &rune::Runtime<State>) -> Vec<(String, String)> {
+        let part = |at: usize, name: &str| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("touched-file-{at}/{name}"))).and_then(|e| e.text)
+        };
+        (0..).map_while(|at| Some((part(at, "name")?, part(at, "folder")?))).collect()
+    }
+
     fn files(paths: &[&str]) -> Value {
         let files: Vec<Value> = paths.iter().map(|path| json!({"path": path, "first_at": 1, "last_at": 2, "edits": 3})).collect();
         json!({"files": files})
@@ -214,7 +222,7 @@ mod tests {
         });
         rt.frame(1.0 / 60.0);
         assert!(!touched(&rt, "lead-lint"));
-        assert!(!texts(&rt).iter().any(|t| t == "/w/tally/lint.go"));
+        assert!(file_rows(&rt).is_empty());
     }
 
     #[test]
@@ -231,8 +239,9 @@ mod tests {
         assert!(!touched(&rt, "lead-muninn"), "nothing before the reply");
         feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"])));
         assert!(touched(&rt, "lead-muninn"));
+        let muninn = |name: &str| (name.to_string(), "/w/muninn".to_string());
+        assert_eq!(file_rows(&rt), [muninn("sync.go"), muninn("sync_test.go")]);
         let all = texts(&rt);
-        assert!(all.iter().any(|t| t == "/w/muninn/sync.go") && all.iter().any(|t| t == "/w/muninn/sync_test.go"), "{all:?}");
         assert!(all.iter().any(|t| t == "3 edits"), "{all:?}");
     }
 
@@ -247,7 +256,7 @@ mod tests {
         artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open", "checks": "success"}]);
         feed(&mut rt, "lead-muninn", Some(artifacts));
         let all = texts(&rt);
-        for want in ["4be1c0d", "Retry slow fetches", "/w/muninn/sync.go"] {
+        for want in ["4be1c0d", "Retry slow fetches", "sync.go"] {
             assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
         }
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
@@ -323,9 +332,9 @@ mod tests {
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "again on the next selection");
-        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"), "the last reply shows while the read is out");
+        assert_eq!(file_rows(&rt).len(), 1, "the last reply shows while the read is out");
         feed(&mut rt, "lead-muninn", None);
-        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"), "a failed read keeps the last reply");
+        assert_eq!(file_rows(&rt).len(), 1, "a failed read keeps the last reply");
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
         reselect(&mut rt, muninn());
@@ -383,7 +392,7 @@ mod tests {
         let kept = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
         let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, ["/w/muninn/later.go", "/w/muninn/sync.go"]);
-        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"));
+        assert_eq!(file_rows(&rt).len(), 2);
     }
 
     #[test]
@@ -502,6 +511,24 @@ mod tests {
         rt.click("touched-more");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("touched-file-8").is_none(), "a second press shuts them");
+    }
+
+    #[test]
+    fn files_under_a_long_worktree_show_their_names_before_their_folders() {
+        let mut rt = runtime(muninn());
+        let (_, scene) = spec().scenes.iter().find(|(scene, _)| *scene == "home-closed-sheet").copied().expect("the scene");
+        rt.update(move |s: &mut State, _: &mut rune::Tx| scene(s));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let rows = file_rows(&rt);
+        let names: Vec<_> = rows.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["fetch.go", "fetch_test.go", "retry.go", "tick.go"]);
+        let (_, folder) = &rows[2];
+        assert!(folder.contains("Application Support/wtp/worktrees") && folder.ends_with("/sync"), "{folder}");
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-2")).and_then(|e| e.label);
+        let path =
+            "/Users/brodie/Library/Application Support/wtp/worktrees/github.com-personal/example/muninn/fix/slow-fetch/sync/retry.go";
+        assert_eq!(label, Some(format!("Open {path}")), "the label keeps the whole path");
     }
 
     #[test]
