@@ -158,6 +158,11 @@ mod tests {
         rt.frame(1.0 / 60.0);
     }
 
+    /// Whether `lead`'s sheet draws a Touched section.
+    fn touched(rt: &rune::Runtime<State>, lead: &str) -> bool {
+        rt.find(&format!("touched-{lead}")).is_some()
+    }
+
     fn muninn() -> Target {
         Target::Closed("lead-muninn".into())
     }
@@ -196,7 +201,8 @@ mod tests {
                 Some(serde_json::from_value(files(&["/w/tally/lint.go"])).unwrap());
         });
         rt.frame(1.0 / 60.0);
-        assert!(rt.find("touched").is_none());
+        assert!(!touched(&rt, "lead-lint"));
+        assert!(!texts(&rt).iter().any(|t| t == "/w/tally/lint.go"));
     }
 
     #[test]
@@ -210,8 +216,9 @@ mod tests {
     fn a_closed_sheet_lists_the_files_with_their_edits() {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
-        assert!(rt.find("touched").is_none(), "nothing before the reply");
+        assert!(!touched(&rt, "lead-muninn"), "nothing before the reply");
         feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"])));
+        assert!(touched(&rt, "lead-muninn"));
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "/w/muninn/sync.go") && all.iter().any(|t| t == "/w/muninn/sync_test.go"), "{all:?}");
         assert!(all.iter().any(|t| t == "3 edits"), "{all:?}");
@@ -400,10 +407,12 @@ mod tests {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", None);
-        assert!(rt.find("touched").is_none());
+        assert!(!touched(&rt, "lead-muninn"));
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a failed read is read again on the next selection");
+        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        assert!(touched(&rt, "lead-muninn"), "the next reply shows");
     }
 
     #[test]
