@@ -135,7 +135,7 @@ fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palett
             copy: CopyItem::new("path", path.display().to_string()),
         },
         ReadItem::Pr(link) => {
-            let pr = reading::pr_of(prs, link);
+            let pr = reading::pr_of(prs, link).filter(|pr| !pr.state.is_empty());
             let (glyph, tint) = pr.map_or((&theme::PR, p.ink2), |pr| change_glyph(ChangeLook::of_pr(pr), p));
             let mut under = vec![link.repo.as_str()];
             under.extend(pr.map(reading::pr_words).unwrap_or_default());

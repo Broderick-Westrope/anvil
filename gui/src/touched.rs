@@ -244,6 +244,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_whose_lookup_failed_shows_no_state() {
+        let mut rt = runtime(muninn());
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-muninn") {
+                lead.result = "Fixed it.\n\n- Follow-up: https://github.com/example/muninn/pull/90".into();
+            }
+        });
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/muninn/sync.go"]);
+        artifacts["prs"] = json!([
+            {"number": 90, "url": "https://github.com/example/muninn/pull/90", "state": "", "checks": "success"},
+            {"number": 91, "url": "https://github.com/example/muninn/pull/91", "state": ""}
+        ]);
+        artifacts["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(artifacts));
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn"), "the report's chip");
+        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/muninn"), "Touched's chip");
+    }
+
+    #[test]
     fn a_failed_read_keeps_the_last_reply_and_reads_again_on_a_later_selection() {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
