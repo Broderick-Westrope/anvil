@@ -115,6 +115,56 @@ pub fn swallows(activation: Option<PressActivation>, clock: f64, until: f64) -> 
     }
 }
 
+/// The pointer press a drop to home swallows: until when the focusing click is swallowed, and
+/// whether the press being handled is the swallowed one, for its click's handler.
+#[derive(Clone, Debug, Default)]
+pub struct Swallow {
+    until: Option<f64>,
+    swallowed: bool,
+}
+
+impl Swallow {
+    /// A drop to home: swallows the focusing click until `until`, or the press already held.
+    fn arm(&mut self, until: f64, pressing: bool) {
+        self.until = Some(until);
+        self.swallowed = pressing;
+    }
+
+    /// The window lost focus, so the click that focuses it again isn't the one a drop swallows.
+    fn disarm(&mut self) {
+        self.until = None;
+    }
+
+    /// Swallows nothing: a notification click opened an item.
+    pub fn cancel(&mut self) {
+        *self = Swallow::default();
+    }
+
+    /// Whether a drop is waiting for the focusing click.
+    pub fn waiting(&self) -> bool {
+        self.until.is_some()
+    }
+
+    /// A pointer press: the swallowed one when it is the focusing click (see [`swallows`]).
+    fn press(&mut self, activation: Option<PressActivation>, clock: f64) {
+        if let Some(until) = self.until.take()
+            && swallows(activation, clock, until)
+        {
+            self.swallowed = true;
+        }
+    }
+
+    /// Whether the click being handled is the swallowed one.
+    fn take(&mut self) -> bool {
+        std::mem::take(&mut self.swallowed)
+    }
+
+    /// The pointer is up, so no press is being swallowed.
+    pub fn released(&mut self) {
+        self.swallowed = false;
+    }
+}
+
 /// A lead at one activity time: what `lead.mark_viewed` is sent for, once.
 pub type Activity = (String, i64);
 
@@ -303,7 +353,7 @@ impl State {
         self.clock = self.clock.max(clock);
         self.seen.restart();
         if !focused {
-            self.swallow_until = None;
+            self.swallow.disarm();
         }
         let back = self.presence.focus(focused, self.presence_wall());
         if focused {
@@ -353,8 +403,7 @@ impl State {
         self.new_look();
         if self.selected.is_some() && self.draft().is_none() && !self.opening() {
             self.go_home();
-            self.swallow_until = Some(self.clock + SWALLOW);
-            self.swallowed = pressing;
+            self.swallow.arm(self.clock + SWALLOW, pressing);
         }
     }
 
@@ -362,16 +411,12 @@ impl State {
     /// a drop swallows when it is the focusing click (see [`swallows`]).
     pub fn pointer_down(&mut self, clock: f64, activation: Option<PressActivation>) {
         self.input(clock);
-        if let Some(until) = self.swallow_until.take()
-            && swallows(activation, clock, until)
-        {
-            self.swallowed = true;
-        }
+        self.swallow.press(activation, clock);
     }
 
     /// Whether the click being handled is the swallowed one; a press handler acts only when not.
     pub fn take_swallowed(&mut self) -> bool {
-        std::mem::take(&mut self.swallowed)
+        self.swallow.take()
     }
 
     /// The selected sheet's unsent draft, or the open edit (an empty draft), if any.

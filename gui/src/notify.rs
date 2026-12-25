@@ -212,8 +212,7 @@ impl State {
             return false;
         }
         self.alerts.opened_at = Some(self.clock);
-        self.swallow_until = None;
-        self.swallowed = false;
+        self.swallow.cancel();
         self.overlays.close_all();
         self.open_row(target);
         true
@@ -374,7 +373,7 @@ mod tests {
         rt.window_focus(true);
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(Target::Question(70)), "the click's selection wins over the drop");
-        assert!(rt.state.swallow_until.is_none());
+        assert!(!rt.state.swallow.waiting());
     }
 
     fn failed(state: &str, since: i64) -> Update {

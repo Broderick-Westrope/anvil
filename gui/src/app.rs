@@ -91,10 +91,7 @@ pub struct State {
     /// A `forbidden` mark has been toasted this run; it never is again.
     pub told_forbidden: bool,
     pub home: home::Home,
-    /// A drop to home swallows a pointer press until then (window clock); `swallowed` marks the
-    /// press being swallowed, for its click's handler.
-    pub swallow_until: Option<f64>,
-    pub swallowed: bool,
+    pub swallow: home::Swallow,
     /// The handle and unsent draft of a selected row that left while the window was in the
     /// background, toasted when Brodie comes back.
     pub lost_draft: Option<(String, String)>,
@@ -206,8 +203,7 @@ impl State {
             seen: home::Seen::default(),
             told_forbidden: false,
             home: home::Home { known_stale: true, ..home::Home::default() },
-            swallow_until: None,
-            swallowed: false,
+            swallow: home::Swallow::default(),
             lost_draft: None,
             last_input: None,
             was_present: false,
@@ -410,7 +406,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     if !tx.pressing() {
-        s.swallowed = false;
+        s.swallow.released();
     }
     if let Some(at) = rune::last_input()
         && s.last_input != Some(at)
