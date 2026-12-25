@@ -157,10 +157,10 @@ fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palett
     }
 }
 
-fn read_chips(name: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
-    let mut chips = row().key(name).w_full().flex_wrap().gap(8.0);
+fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
+    let mut chips = row().key(group).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
-        let key = format!("{name}-{at}");
+        let key = format!("{group}-{at}");
         let part = |name: &str| format!("{key}/{name}");
         let Chip { glyph, tint, name, under, label, press, copy } = chip(item, prs, home, p);
         let words = col()
