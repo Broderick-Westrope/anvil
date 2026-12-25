@@ -128,7 +128,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 // leadArtifacts reads a lead's changes on demand, closed leads included,
 // which attach leaves out so a list never runs git for them. Git and gh
 // get what's left of artifactsDeadline once a change read slot frees, and
-// whatever they read by then is returned with the files.
+// whatever they read by then is returned with the files, marked partial
+// when the slot, the deadline or git cut it short.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
@@ -148,15 +149,18 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	case s.changes.reads <- struct{}{}:
 		defer func() { <-s.changes.reads }()
 	case <-readCtx.Done():
+		out.Partial = true
 		return out, nil
 	}
 	var changes []api.LeadChange
+	var readErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		changes, _ = s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+		changes, readErr = s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
 	})
 	prs := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), reportedPRs(reports))
 	wg.Wait()
+	out.Partial = readErr != nil || readCtx.Err() != nil
 	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
 	out.PRs = slices.DeleteFunc(prs, func(pr api.PullRequest) bool {
 		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && c.PR.URL == pr.URL })

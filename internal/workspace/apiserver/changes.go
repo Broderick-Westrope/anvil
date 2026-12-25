@@ -55,9 +55,9 @@ func run(ctx context.Context, dir, name string, args ...string) (string, error) 
 // read is best effort: a file, directory or reflog git couldn't read is
 // left out, and the error joins why.
 func (r changeReader) read(ctx context.Context, files, dirs []string, tag string) ([]api.LeadChange, error) {
-	byWorktree, _ := r.worktrees(ctx, files)
+	byWorktree, err := r.worktrees(ctx, files)
 	reached := slices.Collect(maps.Keys(byWorktree))
-	var errs []error
+	errs := []error{err}
 	for _, dir := range dirs {
 		top, err := r.toplevel(ctx, dir)
 		errs = append(errs, err)

@@ -256,6 +256,11 @@ type LeadArtifacts struct {
 	// holds, first named first. One gh couldn't read has only its number
 	// and URL.
 	PRs []PullRequest `json:"prs,omitempty"`
+	// Partial marks a reply whose changes, recorded changes and PRs may be
+	// missing some or all of what the lead has: no change read slot freed
+	// in time, the read's deadline passed, or git couldn't read part of it.
+	// Files are always whole.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // TouchedFile is a file the lead or its specialists wrote or edited.

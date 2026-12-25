@@ -92,6 +92,7 @@ func TestALeadsArtifactsListThePRsItsReportsNameThatNoChangeHolds(t *testing.T) 
 		{Number: 8, URL: "https://github.com/tally/ferry/pull/8", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
 		{Number: 10, URL: "https://github.com/tally/ferry/pull/10", State: "open", Base: "main", Checks: "success", ReviewDecision: "approved"},
 	}, got.PRs, "oldest report first, each once, leaving out the change's")
+	require.False(t, got.Partial)
 }
 
 func TestAPRGHCannotReadIsStillListed(t *testing.T) {
@@ -105,6 +106,7 @@ func TestAPRGHCannotReadIsStillListed(t *testing.T) {
 		{Number: 12, URL: "https://github.com/tally/ferry/pull/12"},
 		{Number: 13, URL: "https://github.com/tally/ferry/pull/13"},
 	}, got.PRs, "gh failed for 12 and read no number for 13")
+	require.False(t, got.Partial, "gh's answers are whole, though it read no PR")
 }
 
 func blocking(calls *atomic.Int32) runner {
@@ -129,6 +131,35 @@ func TestALeadsArtifactsKeepItsFilesWhenGitOutlastsTheDeadline(t *testing.T) {
 	require.Empty(t, got.Changes)
 	require.Equal(t, []api.PullRequest{{Number: 3, URL: "https://github.com/tally/ferry/pull/3"}}, got.PRs)
 	require.Positive(t, calls.Load())
+	require.True(t, got.Partial)
+}
+
+func TestALeadsArtifactsArePartialWhenOnlyAPRLookupOutlastsTheDeadline(t *testing.T) {
+	var calls atomic.Int32
+	h := startChiefWith(t, apiserver.RunGit, blocking(&calls), 50*time.Millisecond)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, int32(1), calls.Load())
+	require.True(t, got.Partial)
+}
+
+func TestALeadsArtifactsArePartialWhenGitCannotReadAWorktree(t *testing.T) {
+	git := func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("git rev-parse: exit status 128: fatal: unsafe repository")
+	}
+	h := startChiefWith(t, git, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	file := filepath.Join(resolvedTempDir(t), "a.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Files, 1)
+	require.Empty(t, got.Changes)
+	require.True(t, got.Partial)
 }
 
 func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
@@ -146,6 +177,7 @@ func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
 	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
 	require.Empty(t, got.PRs)
 	require.Zero(t, calls.Load(), "no git or gh without a slot")
+	require.True(t, got.Partial)
 }
 
 func TestALeadsArtifactsReadGivesGitAndGHEightSeconds(t *testing.T) {
