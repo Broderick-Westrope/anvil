@@ -33,14 +33,18 @@ func reportedPRs(results []string) []api.PullRequest {
 	return out
 }
 
-// pullRequests reads each of prs with gh run in dir, the last named first
-// so a deadline leaves the oldest unread, keeping one gh couldn't read as
-// it is and each one's URL as named. The error joins why gh couldn't look a pull request up, leaving
-// out one it found doesn't exist.
+// prLookups caps the gh lookups of a lead.artifacts read.
+const prLookups = 8
+
+// pullRequests reads the prLookups last named of prs with gh run in dir,
+// the last named first so a deadline leaves the oldest unread, keeping one
+// gh didn't read as it is and each one's URL as named. The error joins why
+// gh couldn't look a pull request up, leaving out one it found doesn't
+// exist.
 func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) ([]api.PullRequest, error) {
 	out := append([]api.PullRequest{}, prs...)
 	var errs []error
-	for i := len(out) - 1; i >= 0; i-- {
+	for i := len(out) - 1; i >= max(len(out)-prLookups, 0); i-- {
 		read, err := r.viewPR(ctx, dir, out[i].URL)
 		switch {
 		case err != nil && !noSuchPR(err):

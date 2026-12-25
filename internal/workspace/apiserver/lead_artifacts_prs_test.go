@@ -362,3 +362,37 @@ func TestALeadsArtifactsKeepTheURLItsReportNamesOnAPRGHRead(t *testing.T) {
 		{Number: 8, URL: "https://github.com/Tally/Ferry/pull/8", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
 	}, got.PRs, "a client matches the PR to the report's text by its URL")
 }
+
+func TestALeadsArtifactsLookUpOnlyTheEightNewestNamedPRs(t *testing.T) {
+	var mu sync.Mutex
+	var looked []string
+	prs := map[string]string{}
+	var report string
+	for n := 1; n <= 10; n++ {
+		url := "https://github.com/tally/ferry/pull/" + strconv.Itoa(n)
+		prs[url] = prOf(n, "MERGED")
+		report += url + " "
+	}
+	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
+		mu.Lock()
+		looked = append(looked, args[2])
+		mu.Unlock()
+		return ghByArg(prs)(ctx, dir, args...)
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", report, 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, looked, 8)
+	require.NotContains(t, looked, "https://github.com/tally/ferry/pull/1")
+	require.NotContains(t, looked, "https://github.com/tally/ferry/pull/2")
+	require.Len(t, got.PRs, 10)
+	require.Equal(t, []api.PullRequest{
+		{Number: 1, URL: "https://github.com/tally/ferry/pull/1"},
+		{Number: 2, URL: "https://github.com/tally/ferry/pull/2"},
+	}, got.PRs[:2], "the oldest named aren't looked up")
+	require.Equal(t, "merged", got.PRs[2].State)
+	require.False(t, got.Partial, "leaving the oldest unlooked-up is no failed read")
+}
