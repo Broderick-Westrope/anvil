@@ -141,6 +141,7 @@ impl Swallow {
     }
 
     /// Whether a drop is waiting for the focusing click.
+    #[cfg(test)]
     pub fn waiting(&self) -> bool {
         self.until.is_some()
     }
