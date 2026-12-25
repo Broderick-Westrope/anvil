@@ -249,17 +249,19 @@ type LeadAsked struct {
 
 // LeadArtifacts is what a lead touched across every run, open or closed.
 type LeadArtifacts struct {
-	Changes  []LeadChange  `json:"changes,omitempty"`
-	Recorded []LeadChange  `json:"recorded,omitempty"`
-	Files    []TouchedFile `json:"files,omitempty"`
-	// PRs are the pull requests the lead's reports name that no change
-	// holds, first named first. One gh couldn't read has only its number
-	// and URL.
+	Changes  []LeadChange `json:"changes,omitempty"`
+	Recorded []LeadChange `json:"recorded,omitempty"`
+	// Files can be short when the walk of the lead's messages is cut short.
+	Files []TouchedFile `json:"files,omitempty"`
+	// PRs are the pull requests the lead's reports name that no change in
+	// Changes holds, first named first, each with the URL as named. Only the
+	// 8 newest named are looked up; an older one, or one gh couldn't read,
+	// has only its number and URL.
 	PRs []PullRequest `json:"prs,omitempty"`
-	// Partial marks a reply whose changes, recorded changes and PRs may be
-	// missing some or all of what the lead has: no change read slot freed
-	// in time, the read's deadline passed, or git couldn't read part of it.
-	// Files are always whole.
+	// Partial marks a reply that may be missing some or all of what the lead
+	// has: no change read slot freed in time, the read's deadline passed,
+	// the walk of the lead's messages was cut short, git couldn't read part
+	// of it, or gh couldn't look a PR up.
 	Partial bool `json:"partial,omitempty"`
 }
 
