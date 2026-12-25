@@ -38,6 +38,12 @@ func TestQuit_LinesListBackgroundTasksThatKeepRunning(t *testing.T) {
 		"These background subagents keep running on the host:",
 		"• tooling-t90: build the lead page (running 4m)",
 	}, q.warningLines())
+
+	q = NewQuit(&common.Common{Styles: &s}, "", nil, []string{"tooling-t90: build the lead page (running 4m)"})
+	require.Equal(t, []string{
+		"These background subagents keep running on the host:",
+		"• tooling-t90: build the lead page (running 4m)",
+	}, q.warningLines())
 }
 
 func TestQuit_DrawSeparatesEachBlockWithOneBlankLine(t *testing.T) {

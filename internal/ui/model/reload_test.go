@@ -50,7 +50,7 @@ type reloadWorkspace struct {
 	// queuedBySession is what AgentQueuedItemsBySession returns.
 	queuedBySession map[string][]agent.QueuedItem
 	// chief is what ChiefSessionID returns.
-	chief         string
+	chief string
 	// hosted is what BackgroundTasksOutliveWindow returns.
 	hosted        bool
 	reloadsHost   bool
