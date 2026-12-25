@@ -307,3 +307,23 @@ func TestALeadsArtifactsListAPRNamedInAnotherCaseOnce(t *testing.T) {
 	require.Equal(t, 7, got.Changes[0].PR.Number)
 	require.Equal(t, []api.PullRequest{{Number: 8, URL: "https://github.com/Tally/Ferry/pull/8"}}, got.PRs)
 }
+
+func TestALeadsArtifactsArePartialWhenGHCannotLookAPRUp(t *testing.T) {
+	gh := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[2] == "https://github.com/tally/ferry/pull/5" {
+			return "", errors.New("gh pr: exit status 1: HTTP 403: API rate limit exceeded")
+		}
+		return "", errors.New("gh pr: exit status 1: GraphQL: Could not resolve to a PullRequest with the number of 6.")
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/5 https://github.com/tally/ferry/pull/6", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{
+		{Number: 5, URL: "https://github.com/tally/ferry/pull/5"},
+		{Number: 6, URL: "https://github.com/tally/ferry/pull/6"},
+	}, got.PRs)
+	require.True(t, got.Partial, "gh couldn't look 5 up, so its state is unknown")
+}

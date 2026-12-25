@@ -130,7 +130,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 // read gets artifactsDeadline: the lead's messages and reports, then, once
 // a change read slot frees, git and after it gh. Whatever it read by then is
 // returned, marked partial when the slot, the deadline, an unreadable
-// message or git cut it short; only a lead it can't read is an error.
+// message, git or a failed PR lookup cut it short; only a lead it can't
+// read is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
@@ -165,8 +166,9 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	mined := slices.DeleteFunc(reportedPRs(reports), func(pr api.PullRequest) bool {
 		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
 	})
-	out.PRs = s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
-	out.Partial = readErr != nil || readCtx.Err() != nil
+	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
+	out.PRs = prs
+	out.Partial = readErr != nil || prErr != nil || readCtx.Err() != nil
 	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
 	return out, nil
 }

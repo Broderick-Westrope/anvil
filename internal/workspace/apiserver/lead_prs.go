@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,13 +35,25 @@ func reportedPRs(results []string) []api.PullRequest {
 
 // pullRequests reads each of prs with gh run in dir, the last named first
 // so a deadline leaves the oldest unread, keeping one gh couldn't read as
-// it is.
-func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) []api.PullRequest {
+// it is. The error joins why gh couldn't look a pull request up, leaving
+// out one it found doesn't exist.
+func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) ([]api.PullRequest, error) {
 	out := append([]api.PullRequest{}, prs...)
+	var errs []error
 	for i := len(out) - 1; i >= 0; i-- {
-		if read, err := r.viewPR(ctx, dir, out[i].URL); err == nil && read != nil {
+		read, err := r.viewPR(ctx, dir, out[i].URL)
+		switch {
+		case err != nil && !noSuchPR(err):
+			errs = append(errs, err)
+		case err == nil && read != nil:
 			out[i] = *read
 		}
 	}
-	return out
+	return out, errors.Join(errs...)
+}
+
+// noSuchPR reports whether gh's err says the pull request or its repo
+// doesn't exist, rather than that gh couldn't look.
+func noSuchPR(err error) bool {
+	return noPullRequest(err) || strings.Contains(strings.ToLower(err.Error()), "could not resolve to a")
 }
