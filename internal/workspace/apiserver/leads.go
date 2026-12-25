@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -128,8 +127,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 
 // leadArtifacts reads a lead's changes on demand, closed leads included,
 // which attach leaves out so a list never runs git for them. The whole
-// read gets artifactsDeadline: the lead's messages and reports, then git
-// and gh once a change read slot frees. Whatever it read by then is
+// read gets artifactsDeadline: the lead's messages and reports, then, once
+// a change read slot frees, git and after it gh. Whatever it read by then is
 // returned, marked partial when the slot, the deadline, an unreadable
 // message or git cut it short; only a lead it can't read is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
@@ -162,19 +161,13 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 		out.Partial = true
 		return out, nil
 	}
-	var changes []api.LeadChange
-	var readErr error
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		changes, readErr = s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	changes, readErr := s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	mined := slices.DeleteFunc(reportedPRs(reports), func(pr api.PullRequest) bool {
+		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
 	})
-	prs := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), reportedPRs(reports))
-	wg.Wait()
+	out.PRs = s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
 	out.Partial = readErr != nil || readCtx.Err() != nil
 	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
-	out.PRs = slices.DeleteFunc(prs, func(pr api.PullRequest) bool {
-		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && c.PR.URL == pr.URL })
-	})
 	return out, nil
 }
 

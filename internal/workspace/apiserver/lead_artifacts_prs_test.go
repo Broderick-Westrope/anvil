@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -241,4 +242,68 @@ func TestAClosedLeadsArtifactsAreWholeOnceItsWorktreeIsRemoved(t *testing.T) {
 		{Number: 4, URL: "https://github.com/tally/ferry/pull/4", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
 	}, got.PRs)
 	require.False(t, got.Partial, "a removed worktree is no repo, not a failed read")
+}
+
+func TestALeadsArtifactsReadChangesThenLooksUpPRsNewestReportFirst(t *testing.T) {
+	var mu sync.Mutex
+	var inFlight, overlapped int
+	var looked []string
+	track := func(run runner) runner {
+		return func(ctx context.Context, dir string, args ...string) (string, error) {
+			mu.Lock()
+			inFlight++
+			if inFlight > 1 {
+				overlapped++
+			}
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+			}()
+			return run(ctx, dir, args...)
+		}
+	}
+	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
+		mu.Lock()
+		looked = append(looked, args[2])
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		return ghByArg(nil)(ctx, dir, args...)
+	}
+	h := startChiefWith(t, track(apiserver.RunGit), track(gh), 0)
+	_, leadID := chiefWithLead(t, h)
+	file := repoWithFile(t, resolvedTempDir(t), "feat/y", "new.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+	leadReport(t, h, leadID, "msg-3$$call-3", "https://github.com/tally/ferry/pull/3 https://github.com/tally/ferry/pull/4", 300)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/1 https://github.com/tally/ferry/pull/2", 200)
+	closeLead(t, h, leadID)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.Zero(t, overlapped, "git and gh ran at once")
+	require.Equal(t, []string{
+		"https://github.com/tally/ferry/pull/4", "https://github.com/tally/ferry/pull/3",
+		"https://github.com/tally/ferry/pull/2", "https://github.com/tally/ferry/pull/1",
+	}, looked)
+	require.Len(t, got.PRs, 4)
+	require.Equal(t, 1, got.PRs[0].Number, "listed oldest report first")
+}
+
+func TestALeadsArtifactsListAPRNamedInAnotherCaseOnce(t *testing.T) {
+	gh := ghByArg(map[string]string{"feat/y": prOf(7, "OPEN")})
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	dir := resolvedTempDir(t)
+	file := repoWithFile(t, dir, "feat/y", "new.go")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/Tally/Ferry/pull/7 https://github.com/Tally/Ferry/pull/8 https://github.com/tally/ferry/pull/8", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, 7, got.Changes[0].PR.Number)
+	require.Equal(t, []api.PullRequest{{Number: 8, URL: "https://github.com/Tally/Ferry/pull/8"}}, got.PRs)
 }

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -13,7 +14,8 @@ import (
 var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
 
 // reportedPRs are the GitHub pull requests the lead's own reports name,
-// each once, first named first, holding only their number and URL. A
+// each once whatever its case, first named first, holding only their
+// number and URL. A
 // stored result also quotes the call's task, steers and follow-ups, which
 // the lead didn't write.
 func reportedPRs(results []string) []api.PullRequest {
@@ -21,7 +23,7 @@ func reportedPRs(results []string) []api.PullRequest {
 	for _, result := range results {
 		for _, m := range prURL.FindAllStringSubmatch(agent.ReportText(result), -1) {
 			number, err := strconv.Atoi(m[1])
-			if err != nil || slices.ContainsFunc(out, func(pr api.PullRequest) bool { return pr.URL == m[0] }) {
+			if err != nil || slices.ContainsFunc(out, func(pr api.PullRequest) bool { return strings.EqualFold(pr.URL, m[0]) }) {
 				continue
 			}
 			out = append(out, api.PullRequest{Number: number, URL: m[0]})
@@ -30,15 +32,15 @@ func reportedPRs(results []string) []api.PullRequest {
 	return out
 }
 
-// pullRequests reads each of prs with gh run in dir, keeping one gh
-// couldn't read as it is.
+// pullRequests reads each of prs with gh run in dir, the last named first
+// so a deadline leaves the oldest unread, keeping one gh couldn't read as
+// it is.
 func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) []api.PullRequest {
-	out := []api.PullRequest{}
-	for _, pr := range prs {
-		if read, err := r.viewPR(ctx, dir, pr.URL); err == nil && read != nil {
-			pr = *read
+	out := append([]api.PullRequest{}, prs...)
+	for i := len(out) - 1; i >= 0; i-- {
+		if read, err := r.viewPR(ctx, dir, out[i].URL); err == nil && read != nil {
+			out[i] = *read
 		}
-		out = append(out, pr)
 	}
 	return out
 }
