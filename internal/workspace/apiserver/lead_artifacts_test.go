@@ -191,8 +191,28 @@ func TestALeadsArtifactsKeepTheFilesReadBeforeASpecialistCannotBeRead(t *testing
 	require.True(t, got.Partial)
 }
 
+// stalledLead holds List of the lead chiefWithLead makes until its ctx ends.
+type stalledLead struct{ message.Service }
+
+func (m stalledLead) List(ctx context.Context, sessionID string) ([]message.Message, error) {
+	if sessionID == "msg-1$$call-1" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return m.Service.List(ctx, sessionID)
+}
+
 func TestALeadsArtifactsArePartialWhenTheDeadlineCutsTheirMessagesShort(t *testing.T) {
-	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), time.Nanosecond)
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	f.Workspace.App().Messages = stalledLead{Service: f.Messages}
+	h := serveFixture(t, f, func(s *apiserver.Server) {
+		apiserver.TreatPeersAs(s, false)
+		apiserver.ReadChangesWith(s, apiserver.RunGit, ghByArg(nil))
+		apiserver.ReadArtifactsWithin(s, time.Second)
+	}, chief.ID)
 	_, leadID := chiefWithLead(t, h)
 	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: filepath.Join(t.TempDir(), "a.go"), startedAt: 7})
 
@@ -200,6 +220,15 @@ func TestALeadsArtifactsArePartialWhenTheDeadlineCutsTheirMessagesShort(t *testi
 
 	require.Empty(t, got.Files, "the deadline passed before the lead's messages were read")
 	require.True(t, got.Partial)
+}
+
+func TestALeadsArtifactsFailWhenTheDeadlinePassesBeforeTheLeadIsChecked(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), time.Nanosecond)
+	_, leadID := chiefWithLead(t, h)
+
+	_, err := h.client("gui").Call(t.Context(), "lead.artifacts", map[string]any{"session_id": leadID}, nil)
+
+	require.ErrorContains(t, err, "context deadline exceeded")
 }
 
 func TestALeadsArtifactsListWhatASpecialistItResumedWroteInItsOriginalSession(t *testing.T) {
