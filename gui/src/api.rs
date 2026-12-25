@@ -260,8 +260,9 @@ pub struct LeadArtifacts {
     pub prs: Vec<PullRequest>,
     /// The files the lead and its specialists wrote or edited, newest `last_at` first.
     pub files: Vec<TouchedFile>,
-    /// The host's read of `changes`, `recorded` and `prs` was cut short (no slot, its deadline,
-    /// or git failing), so they may be missing some or all; `files` is whole.
+    /// The host's read was cut short (no slot free, its deadline, its walk of the lead's runs
+    /// cut short, or `gh` couldn't look a PR up), so `changes`, `recorded`, `prs` and `files`
+    /// may be missing some or all of theirs.
     pub partial: bool,
 }
 

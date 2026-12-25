@@ -49,19 +49,31 @@ impl State {
         review.artifacts_reading = true;
     }
 
-    /// `lead.artifacts` came back: shown until a later reply; a failure keeps the last one, a
-    /// partial reply only replaces the files of a whole one, and a later selection reads again.
+    /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
+    /// A failure keeps the last reply. A closed lead writes nothing more, so a partial reply
+    /// leaves a whole one alone, and over a partial one keeps its `changes`, `recorded` and `prs`
+    /// where the new reply's are empty.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
-        if artifacts.as_ref().is_some_and(|reply| !reply.partial) {
+        let Some(mut reply) = artifacts else { return true };
+        if !reply.partial {
             review.artifacts_whole_at = Some(self.clock);
+        } else if let Some(last) = review.artifacts.take() {
+            if !last.partial {
+                review.artifacts = Some(last);
+                return true;
+            }
+            for (new, old) in [(&mut reply.changes, last.changes), (&mut reply.recorded, last.recorded)] {
+                if new.is_empty() {
+                    *new = old;
+                }
+            }
+            if reply.prs.is_empty() {
+                reply.prs = last.prs;
+            }
         }
-        match (artifacts, review.artifacts.as_mut()) {
-            (Some(reply), Some(last)) if reply.partial && !last.partial => last.files = reply.files,
-            (Some(reply), _) => review.artifacts = Some(reply),
-            (None, _) => return true,
-        }
+        review.artifacts = Some(reply);
         review.artifacts_replies += 1;
         true
     }
@@ -332,29 +344,46 @@ mod tests {
         artifacts
     }
 
-    #[test]
-    fn a_partial_reply_takes_its_files_and_keeps_the_last_replys_changes_and_prs() {
-        let mut rt = runtime(muninn());
-        dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+    /// Feeds a whole reply for muninn, then lets a minute pass and reselects so it's read again.
+    fn whole_then_read_again(rt: &mut rune::Runtime<State>, files_at: &[&str]) {
+        dwell(rt);
+        feed(rt, "lead-muninn", Some(whole(files_at)));
         rt.frame(ARTIFACTS_FRESH);
-        reselect(&mut rt, muninn());
-        dwell(&mut rt);
+        reselect(rt, muninn());
+        dwell(rt);
+    }
+
+    #[test]
+    fn a_partial_reply_leaves_a_whole_one_untouched() {
+        let mut rt = runtime(muninn());
+        whole_then_read_again(&mut rt, &["/w/muninn/sync.go"]);
+        let replies = rt.state.reviews["lead-muninn"].artifacts_replies;
         let mut partial = files(&["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        partial["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         partial["partial"] = json!(true);
         feed(&mut rt, "lead-muninn", Some(partial));
-        let kept = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
-        let last: LeadArtifacts = serde_json::from_value(whole(&[])).unwrap();
-        assert_eq!((kept.changes, kept.recorded, kept.prs), (last.changes, last.recorded, last.prs));
-        let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
-        assert_eq!(paths, ["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        let review = &rt.state.reviews["lead-muninn"];
+        assert_eq!(review.artifacts, Some(serde_json::from_value(whole(&["/w/muninn/sync.go"])).unwrap()));
+        assert_eq!(review.artifacts_replies, replies, "nothing to redraw");
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
-        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/later.go"));
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 3, "again on a later selection");
+    }
+
+    #[test]
+    fn a_partial_reply_with_fewer_files_doesnt_shrink_a_whole_one() {
+        let mut rt = runtime(muninn());
+        whole_then_read_again(&mut rt, &["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        let mut partial = files(&["/w/muninn/later.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-muninn", Some(partial));
+        let kept = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"));
     }
 
     #[test]
@@ -370,22 +399,27 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_reply_replaces_a_partial_one_whole() {
+    fn a_partial_reply_over_a_partial_one_keeps_what_it_left_empty() {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
-        let mut first = whole(&["/w/muninn/sync.go"]);
+        let mut first = whole(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"]);
         first["partial"] = json!(true);
         feed(&mut rt, "lead-muninn", Some(first));
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a partial reply is read again on the next selection");
+        let replies = rt.state.reviews["lead-muninn"].artifacts_replies;
         let mut second = files(&["/w/muninn/later.go"]);
         second["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         second["partial"] = json!(true);
         feed(&mut rt, "lead-muninn", Some(second.clone()));
-        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
-        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(second).unwrap());
-        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #9"]);
+        let review = &rt.state.reviews["lead-muninn"];
+        let got = review.artifacts.clone().unwrap();
+        let first: LeadArtifacts = serde_json::from_value(whole(&[])).unwrap();
+        let second: LeadArtifacts = serde_json::from_value(second).unwrap();
+        assert_eq!(got, LeadArtifacts { changes: first.changes, recorded: first.recorded, ..second });
+        assert_eq!(review.artifacts_replies, replies + 1);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #9"]);
     }
 
     #[test]
