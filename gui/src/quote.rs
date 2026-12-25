@@ -433,7 +433,7 @@ mod tests {
         };
         s.model.apply_event("chief", ask);
         assert_eq!(heading(&s, Target::Question(61)).as_deref(), Some("About @chief (ask q61):"));
-        s.handled.iter_mut().for_each(|q| q.handle.clear());
+        s.handled.questions.iter_mut().for_each(|q| q.handle.clear());
         assert_eq!(heading(&s, Target::Handled(33)), None, "a bare @ names nobody");
     }
 
@@ -746,7 +746,7 @@ mod tests {
             let mut rt = runtime(None);
             let selected = target.clone();
             rt.update(move |s: &mut State, _: &mut rune::Tx| {
-                s.handled_open = true;
+                s.handled.open = true;
                 s.select(Some(selected));
             });
             settle(&mut rt);

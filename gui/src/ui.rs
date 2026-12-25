@@ -190,7 +190,7 @@ fn queue_list(s: &State, p: &Palette) -> El {
         .scroll(ScrollSpec::default())
         .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home()))
         .child(list);
-    if s.handled_open {
+    if s.handled.open {
         return scroll;
     }
     col().w_full().grow(1.0).min_h(0.0).child(scroll).child(chief::fold_header(s, p))

@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
-use crate::api::Question;
 use crate::chat::{self, Chat};
 use crate::chief;
 use crate::discovery;
@@ -146,12 +145,7 @@ pub struct State {
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
     /// brought into view once.
     pub revealed: Option<Target>,
-    /// The Chief handled fold: open, its questions, and when they were last read.
-    pub handled_open: bool,
-    pub handled: Vec<Question>,
-    pub handled_asked: Option<f64>,
-    /// A question changed (or the fold opened) since the last read.
-    pub handled_stale: bool,
+    pub handled: chief::HandledFold,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
     pub compactions_open: BTreeSet<String>,
@@ -246,10 +240,7 @@ impl State {
             stream_dirty: false,
             painted_at: 0.0,
             revealed: None,
-            handled_open: false,
-            handled: Vec::new(),
-            handled_asked: None,
-            handled_stale: false,
+            handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             compactions_open: BTreeSet::new(),
             palette: Pal::default(),
@@ -301,7 +292,7 @@ impl State {
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
-        s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
+        s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
@@ -346,7 +337,7 @@ impl State {
                     true
                 }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
-                    self.handled_stale = true;
+                    self.handled.changed();
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
                     true
                 }
@@ -470,7 +461,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ask_handled(clock);
-    if let Some(due) = s.handled_due() {
+    if let Some(due) = s.handled.next_read() {
         tx.wake_at(due);
     }
     if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
@@ -676,14 +667,14 @@ pub fn spec() -> AppSpec<State> {
             }),
             ("handled", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.handled_open = true;
+                s.handled.open = true;
                 s.select(Some(Target::Handled(33)));
                 s.ensure_cursor();
             }),
             ("handled-long", |s| {
                 scene(s, None);
-                s.handled.insert(0, fixture::long_handled());
-                s.handled_open = true;
+                s.handled.questions.insert(0, fixture::long_handled());
+                s.handled.open = true;
                 s.select(Some(Target::Handled(20)));
             }),
             ("done-feedback", |s| {

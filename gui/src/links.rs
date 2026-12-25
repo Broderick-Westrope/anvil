@@ -235,7 +235,7 @@ impl State {
                 refs.learn(&question.body);
             }
         }
-        for question in self.model.questions().chain(&self.handled) {
+        for question in self.model.questions().chain(&self.handled.questions) {
             refs.learn(&question.body);
             refs.learn(&question.answer);
         }
