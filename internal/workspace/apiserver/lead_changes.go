@@ -144,12 +144,12 @@ func (w leadWork) touchedFiles() []api.TouchedFile {
 // leadWork reads sessionID's tree; on an error it returns what it read
 // before it.
 func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, error) {
-	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]bool{}, seen: map[string]bool{}, files: map[string]struct{}{}, queue: []string{sessionID}}
+	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]struct{}{}, seen: map[string]struct{}{}, files: map[string]struct{}{}, queue: []string{sessionID}}
 	for len(w.queue) > 0 {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
-		if !w.seen[id] {
-			w.seen[id] = true
+		if _, ok := w.seen[id]; !ok {
+			w.seen[id] = struct{}{}
 			if err := w.session(ctx, id); err != nil {
 				return w.work, err
 			}
@@ -161,8 +161,8 @@ func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, erro
 type workWalk struct {
 	s     *Server
 	work  leadWork
-	dirs  map[string]bool
-	seen  map[string]bool
+	dirs  map[string]struct{}
+	seen  map[string]struct{}
 	files map[string]struct{}
 	queue []string
 }
@@ -209,8 +209,8 @@ func (w *workWalk) shell(call message.ToolCall, dir string) {
 	}
 	ranIn := resolveDir(dir, in.WorkingDir)
 	for _, d := range append([]string{ranIn}, commandDirs(ranIn, in.Command)...) {
-		if !w.dirs[d] {
-			w.dirs[d] = true
+		if _, ok := w.dirs[d]; !ok {
+			w.dirs[d] = struct{}{}
 			w.work.dirs = append(w.work.dirs, d)
 		}
 	}
