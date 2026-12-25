@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rune::Tx;
 use serde_json::json;
 
@@ -10,6 +12,57 @@ const SEEN_AS: &str = "ask:";
 
 pub fn seen_ask(name: &str) -> Option<i64> {
     name.strip_prefix(SEEN_AS)?.parse().ok()
+}
+
+/// Which of the chief's asks are seen, and which this window has met, so the read mark only
+/// judges an ask when it first arrives. The live app keeps both in prefs.
+#[derive(Clone, Debug, Default)]
+pub struct AskMarks {
+    pub seen: BTreeSet<i64>,
+    met: BTreeSet<i64>,
+}
+
+impl AskMarks {
+    /// The marks the live app saved.
+    pub fn saved() -> AskMarks {
+        AskMarks { seen: crate::unread::saved_asks_seen(), met: crate::unread::saved_asks_met() }
+    }
+
+    /// Whether ask `id` shows its dot: not seen, and not filed before the read mark
+    /// (`read_past`) when it hasn't been met yet.
+    fn unseen(&self, id: i64, read_past: bool) -> bool {
+        let starts_seen = !self.met.contains(&id) && read_past;
+        !starts_seen && !self.seen.contains(&id)
+    }
+
+    /// Meets each `(id, read_past)` ask on arrival, one filed before the read mark starting seen;
+    /// true when any did.
+    fn meet(&mut self, fresh: Vec<(i64, bool)>) -> bool {
+        let mut seen = false;
+        for (id, read_past) in fresh {
+            self.met.insert(id);
+            seen |= read_past && self.seen.insert(id);
+        }
+        seen
+    }
+
+    /// Sees ask `id` and forgets asks no longer `asked`; false when it was seen already.
+    fn see(&mut self, id: i64, asked: impl Fn(&i64) -> bool) -> bool {
+        if !self.seen.insert(id) {
+            return false;
+        }
+        self.seen.retain(&asked);
+        self.met.retain(&asked);
+        true
+    }
+
+    fn save_seen(&self) {
+        crate::unread::save_asks_seen(&self.seen);
+    }
+
+    fn save_met(&self) {
+        crate::unread::save_asks_met(&self.met);
+    }
 }
 
 impl State {
@@ -30,8 +83,7 @@ impl State {
     }
 
     pub fn ask_unseen(&self, q: &Question) -> bool {
-        let starts_seen = !self.asks_met.contains(&q.question_id) && self.read_past(q);
-        !starts_seen && !self.asks_seen.contains(&q.question_id)
+        self.ask_marks.unseen(q.question_id, self.read_past(q))
     }
 
     /// An ask filed before the window's read mark starts seen; the mark judges it only on arrival,
@@ -40,21 +92,17 @@ impl State {
         let fresh: Vec<(i64, bool)> = self
             .model
             .questions()
-            .filter(|q| q.is_ask() && !self.asks_met.contains(&q.question_id))
+            .filter(|q| q.is_ask() && !self.ask_marks.met.contains(&q.question_id))
             .map(|q| (q.question_id, self.read_past(q)))
             .collect();
         if fresh.is_empty() {
             return;
         }
-        let mut seen = false;
-        for (id, read_past) in fresh {
-            self.asks_met.insert(id);
-            seen |= read_past && self.asks_seen.insert(id);
-        }
+        let seen = self.ask_marks.meet(fresh);
         if self.data_dir.is_some() {
-            crate::unread::save_asks_met(&self.asks_met);
+            self.ask_marks.save_met();
             if seen {
-                crate::unread::save_asks_seen(&self.asks_seen);
+                self.ask_marks.save_seen();
             }
         }
     }
@@ -70,16 +118,13 @@ impl State {
     }
 
     pub fn see_ask(&mut self, id: i64) {
-        if !self.asks_seen.insert(id) {
+        let model = &self.model;
+        if !self.ask_marks.see(id, |id: &i64| model.question(*id).is_some_and(Question::is_ask)) {
             return;
         }
-        let model = &self.model;
-        let asked = |id: &i64| model.question(*id).is_some_and(Question::is_ask);
-        self.asks_seen.retain(asked);
-        self.asks_met.retain(asked);
         if self.data_dir.is_some() {
-            crate::unread::save_asks_seen(&self.asks_seen);
-            crate::unread::save_asks_met(&self.asks_met);
+            self.ask_marks.save_seen();
+            self.ask_marks.save_met();
         }
     }
 
@@ -291,7 +336,7 @@ mod tests {
         for _ in 0..6 {
             rt.frame(0.25);
         }
-        assert!(rt.state.asks_seen.contains(&61));
+        assert!(rt.state.ask_marks.seen.contains(&61));
         rt.state.select(None);
         rt.frame(1.0 / 60.0);
         assert!(rt.find("row-question-61/new").is_none(), "seen");

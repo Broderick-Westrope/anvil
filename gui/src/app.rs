@@ -108,9 +108,7 @@ pub struct State {
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
     pub unread: crate::unread::Unread,
-    pub asks_seen: BTreeSet<i64>,
-    /// Asks this window has met, so the read mark only judges an ask when it first arrives.
-    pub asks_met: BTreeSet<i64>,
+    pub ask_marks: crate::asks::AskMarks,
     pub linking: crate::links::Shared,
     /// What `~/` expands to in links: `HOME`, or a fixture's folder.
     pub home_dir: PathBuf,
@@ -198,8 +196,7 @@ impl State {
             receipts: Vec::new(),
             chief_open: false,
             unread: crate::unread::Unread::default(),
-            asks_seen: BTreeSet::new(),
-            asks_met: BTreeSet::new(),
+            ask_marks: crate::asks::AskMarks::default(),
             linking: crate::links::Shared::default(),
             home_dir: crate::paths::home(),
             files_epoch: 0,
@@ -230,7 +227,7 @@ impl State {
     pub fn launch() -> State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
-        (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
+        s.ask_marks = crate::asks::AskMarks::saved();
         s.sizes = crate::sizing::Sizes::saved();
         s
     }
