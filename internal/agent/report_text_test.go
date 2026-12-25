@@ -12,13 +12,13 @@ func TestReportTextIsTheSubagentsOwnReport(t *testing.T) {
 	t.Parallel()
 	const report = "Opened https://github.com/tally/ferry/pull/7.\n\nTests pass."
 	tests := map[string]struct {
-		tc        taskCall
+		call      taskCall
 		err       error
 		handedOff string
 		want      string
 	}{
 		"every section appended": {
-			tc: taskCall{
+			call: taskCall{
 				handle: "lead-ferry", output: report, recoveries: []string{"503 overloaded"},
 				unreadFollowUps: []string{"also see https://github.com/tally/ferry/pull/9"},
 				lease: &subagentLease{delivered: []message.InjectionContent{
@@ -30,16 +30,16 @@ func TestReportTextIsTheSubagentsOwnReport(t *testing.T) {
 			want:      report,
 		},
 		"the handle only": {
-			tc:   taskCall{handle: "lead-ferry", output: report, lease: &subagentLease{}},
+			call: taskCall{handle: "lead-ferry", output: report, lease: &subagentLease{}},
 			want: report,
 		},
 		"jobs killed with a close": {
-			tc:        taskCall{handle: "lead-ferry", output: report, lease: &subagentLease{}},
+			call:      taskCall{handle: "lead-ferry", output: report, lease: &subagentLease{}},
 			handedOff: killedWithClose + "job-1 (exited).",
 			want:      report,
 		},
 		"a failed run": {
-			tc:   taskCall{handle: "lead-ferry", lease: &subagentLease{}},
+			call: taskCall{handle: "lead-ferry", lease: &subagentLease{}},
 			err:  errSubAgentRun{msg: "provider error"},
 			want: "provider error",
 		},
@@ -47,11 +47,11 @@ func TestReportTextIsTheSubagentsOwnReport(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			resp, err := tc.tc.response(tc.err, tc.handedOff)
+			resp, err := tc.call.response(tc.err, tc.handedOff)
 			require.NoError(t, err)
 			require.NotEqual(t, tc.want, resp.Content, "the response carries more than the report")
-			stored := childNotice(tc.tc.handle, "lead", "Fix ferry", session.SubagentCallCompleted, resp.Content) +
-				"\n\n  " + closeOutcome(tc.tc.handle, session.SubagentCallCompleted, true, nil)
+			stored := childNotice(tc.call.handle, "lead", "Fix ferry", session.SubagentCallCompleted, resp.Content) +
+				"\n\n  " + closeOutcome(tc.call.handle, session.SubagentCallCompleted, true, nil)
 
 			require.Equal(t, tc.want, ReportText(stored))
 		})
