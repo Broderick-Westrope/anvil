@@ -79,7 +79,7 @@ impl State {
     /// panel is open to show it.
     fn zoom_changed(&mut self) {
         self.save_sizes();
-        if self.settings_open {
+        if self.overlays.settings_open {
             return;
         }
         let (chosen, shown) = (percent(self.zoom), percent(self.shown_zoom()));
@@ -91,7 +91,7 @@ impl State {
     pub fn set_column(&mut self, column: Column) {
         self.column = column;
         self.save_sizes();
-        if self.settings_open {
+        if self.overlays.settings_open {
             return;
         }
         let words = match column {
@@ -618,7 +618,7 @@ mod tests {
                             s.toggle_settings();
                         } else {
                             s.toggle_palette();
-                            s.palette.query = rune::TextEdit::new(">");
+                            s.overlays.palette.query = rune::TextEdit::new(">");
                         }
                     });
                     rt.frame(0.0);

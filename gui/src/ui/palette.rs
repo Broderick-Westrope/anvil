@@ -67,16 +67,16 @@ fn entry(index: usize, e: &Entry, on: bool, p: &Palette) -> El {
 
 /// The palette over a scrim, its top at 12% of the window as the mock's `#overlay`.
 pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.palette.open {
+    if !s.overlays.palette.open {
         return None;
     }
     let w = 640.0f32.min(width * 0.92);
     let (entries, sel) = s.palette_now();
-    let lead = match mode_word(&s.palette.query.text) {
+    let lead = match mode_word(&s.overlays.palette.query.text) {
         Some(word) => row().key("palette-mode/word").child(text(word).font(sans(13.0, 500.0)).color(p.ink3)),
         None => row().key("palette-mode/search").child(icon(&theme::SEARCH, 16.0).color(p.ink3)),
     };
-    let field = text_input(&s.palette.query, serif(18.0, 400.0).lh(24.0))
+    let field = text_input(&s.overlays.palette.query, serif(18.0, 400.0).lh(24.0))
         .key("palette-field")
         .label("Command palette")
         .placeholder("Search leads and commands…".to_string(), p.ink3)
@@ -85,7 +85,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
         .caret_color(p.ink)
         .grow(1.0)
         .min_w(0.0)
-        .on_edit(|s: &mut State| &mut s.palette.query)
+        .on_edit(|s: &mut State| &mut s.overlays.palette.query)
         .on_input_key(|s: &mut State, ev, tx: &mut Tx| s.palette_key(ev, tx));
     let input = row().key("palette-in").w_full().h(56.0).px(20.0).gap(12.0).items_center().child(lead).child(field);
     let mut list =
@@ -120,7 +120,7 @@ pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2
         .child(el().grow(1.0))
         .child(hint("palette-foot/run", "↵", " run"));
     let card = modal("palette", "Command palette", w, (width - w) / 2.0, height, p)
-        .on_press(|s: &mut State| s.palette.query.focused = true)
+        .on_press(|s: &mut State| s.overlays.palette.query.focused = true)
         .instant_changes()
         .child(input)
         .child(list.instant_changes())
@@ -165,7 +165,7 @@ fn key_group(title: &str, keys: &[(&str, &str)], p: &Palette) -> El {
 
 /// The keys overlay (`?`): every key the window acts on, in the mock's two columns.
 pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.keys_open {
+    if !s.overlays.keys_open {
         return None;
     }
     let w = 680.0f32.min(width * 0.94);
@@ -191,5 +191,5 @@ pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> 
         .pb(32.0)
         .child(head)
         .child(col().key("keys-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(body));
-    Some([scrim("keys-scrim", p, |s: &mut State| s.keys_open = false), card])
+    Some([scrim("keys-scrim", p, |s: &mut State| s.overlays.keys_open = false), card])
 }

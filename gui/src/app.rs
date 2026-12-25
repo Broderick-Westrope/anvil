@@ -21,7 +21,7 @@ use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::notify::{self, Alerts, Notifier};
-use crate::palette::Pal;
+use crate::palette::Overlays;
 use crate::theme;
 use crate::transcript::{Receipt, Transcript};
 use crate::ui;
@@ -72,8 +72,6 @@ pub struct State {
     pub last_groups: Vec<Group>,
     /// The window title last set: `(N) anvil` while N items need Brodie.
     pub title: String,
-    /// The cost popover is open.
-    pub cost_open: bool,
     /// When `usage.summary` was last asked for, on the window clock; none to ask now.
     pub usage_asked: Option<f64>,
     /// The selected lead's session, while its sheet shows its specialists and trace.
@@ -149,10 +147,7 @@ pub struct State {
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
     pub compactions_open: BTreeSet<String>,
-    /// The ⌘K palette, and whether the keys overlay and the Settings panel are open.
-    pub palette: Pal,
-    pub keys_open: bool,
-    pub settings_open: bool,
+    pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
     pub alerts: Alerts,
@@ -201,7 +196,6 @@ impl State {
             clock: 0.0,
             last_groups: Vec::new(),
             title: TITLE.to_string(),
-            cost_open: false,
             usage_asked: None,
             transcript: None,
             follower: None,
@@ -243,9 +237,7 @@ impl State {
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             compactions_open: BTreeSet::new(),
-            palette: Pal::default(),
-            keys_open: false,
-            settings_open: false,
+            overlays: Overlays::default(),
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
@@ -553,8 +545,8 @@ impl State {
 
     /// Opens or closes the cost popover; opening reads the cost again.
     pub fn toggle_cost(&mut self) {
-        self.cost_open = !self.cost_open;
-        if self.cost_open {
+        self.overlays.cost_open = !self.overlays.cost_open;
+        if self.overlays.cost_open {
             self.usage_asked = None;
         }
     }
@@ -624,8 +616,8 @@ fn answer_held(s: &mut State) {
 fn palette(s: &mut State, selected: Option<Target>, query: &str) {
     scene(s, selected);
     s.toggle_palette();
-    s.palette.query = TextEdit::new(query);
-    s.palette.query.focused = true;
+    s.overlays.palette.query = TextEdit::new(query);
+    s.overlays.palette.query.focused = true;
 }
 
 /// The app's spec, without the live launch: tests run it headless on the fixture.
@@ -703,7 +695,7 @@ pub fn spec() -> AppSpec<State> {
             ("answer-held", answer_held),
             ("cost", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.cost_open = true;
+                s.overlays.cost_open = true;
             }),
             ("palette", |s| palette(s, Some(Target::Lead("lead-lint".into())), "re")),
             ("palette-steer", |s| {
@@ -965,7 +957,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
+        assert!(rt.state.overlays.cost_open && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
         for want in [
             "Cost today",
@@ -982,12 +974,12 @@ mod tests {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.cost_open && rt.find("cost-popover").is_none());
+        assert!(!rt.state.overlays.cost_open && rt.find("cost-popover").is_none());
         rt.click("cost");
         rt.frame(1.0 / 60.0);
         rt.click("row-lead-lead-docs");
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.cost_open, "a click outside closes it");
+        assert!(!rt.state.overlays.cost_open, "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
     }
 

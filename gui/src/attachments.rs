@@ -226,7 +226,7 @@ impl State {
             self.actions.say("Open the chief (\\) to attach files", tx.clock());
             return;
         }
-        if self.overlay_open() {
+        if self.overlays.any_open() {
             return;
         }
         self.attach_paths(paths, tx);
@@ -234,7 +234,7 @@ impl State {
     }
 
     fn composer_shown(&self) -> bool {
-        self.chief_shown() && !self.overlay_open()
+        self.chief_shown() && !self.overlays.any_open()
     }
 
     fn attach_paths(&mut self, paths: &[PathBuf], tx: &mut Tx) {

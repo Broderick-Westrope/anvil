@@ -214,7 +214,7 @@ impl State {
         self.alerts.opened_at = Some(self.clock);
         self.swallow_until = None;
         self.swallowed = false;
-        self.close_overlays();
+        self.overlays.close_all();
         self.open_row(target);
         true
     }

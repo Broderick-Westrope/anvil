@@ -13,7 +13,7 @@ use crate::theme::{Palette, sans};
 
 /// The panel over a scrim, its top at 12% of the window as the keys overlay's.
 pub fn panel(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.settings_open {
+    if !s.overlays.settings_open {
         return None;
     }
     let w = 520.0f32.min(width * 0.94);

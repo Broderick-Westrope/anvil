@@ -62,7 +62,7 @@ impl State {
     /// reply's quote is headed `You wrote:` once the message is about an item (a `c` quote or a
     /// sheet's quote), so the chief's words aren't read as that item's.
     pub fn quote_selection(&mut self, tx: &mut Tx) {
-        if self.overlay_open() {
+        if self.overlays.any_open() {
             return;
         }
         let Some(offer) = self.quote_offer.take() else { return };
@@ -695,7 +695,7 @@ mod tests {
             for _ in 0..30 {
                 tick(rt);
             }
-            assert!(rt.state.overlay_open());
+            assert!(rt.state.overlays.any_open());
             assert!(quote_button(rt).is_none(), "no Quote over an overlay");
             assert!(rt.state.quote_offer.is_some(), "the offer waits");
             rt.update(|s: &mut State, tx: &mut rune::Tx| s.quote_selection(tx));
@@ -707,7 +707,7 @@ mod tests {
             for _ in 0..3 {
                 tick(rt);
             }
-            assert!(!rt.state.overlay_open());
+            assert!(!rt.state.overlays.any_open());
         }
 
         #[test]
@@ -716,7 +716,7 @@ mod tests {
             say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
             select(&mut rt, "chief-line-c1/", "Cap", "Cap");
             assert!(quote_button(&rt).is_some());
-            let opens: [fn(&mut State); 2] = [|s| s.keys_open = true, |s| s.cost_open = true];
+            let opens: [fn(&mut State); 2] = [|s| s.overlays.keys_open = true, |s| s.overlays.cost_open = true];
             for open in opens {
                 covered(&mut rt, open);
                 escape(&mut rt);

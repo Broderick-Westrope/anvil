@@ -667,9 +667,9 @@ mod tests {
         assert_eq!(rt.state.composer.text, "see **docs**");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
         assert_eq!(rt.state.composer.text, "see **[docs]()**");
-        assert!(!rt.state.palette.open, "a selection takes ⌘K");
+        assert!(!rt.state.overlays.palette.open, "a selection takes ⌘K");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
-        assert!(rt.state.palette.open, "with nothing selected ⌘K is the palette");
+        assert!(rt.state.overlays.palette.open, "with nothing selected ⌘K is the palette");
     }
 
     fn screenshot() -> ClipboardContent {

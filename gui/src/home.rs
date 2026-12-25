@@ -287,11 +287,6 @@ impl State {
         self.presence.input(now);
     }
 
-    /// Something covers the sheet, so nothing on it counts as seen.
-    pub fn overlay_open(&self) -> bool {
-        self.cost_open || self.palette.open || self.keys_open || self.settings_open
-    }
-
     /// The selected row's sheet doesn't skip its dot unless Brodie is looking at it.
     pub fn shows_dot(&self, target: &Target, unseen: bool) -> bool {
         unseen && !(self.selected.as_ref() == Some(target) && self.present())
@@ -453,7 +448,7 @@ impl State {
     pub fn mark_viewed(&mut self) {
         let (model, home) = (&self.model, &self.home);
         self.seen.prune(|id| model.lead(id).is_some() || home.lead(id).is_some() || crate::asks::seen_ask(id).is_some());
-        let looking = (self.present() && !self.overlay_open()).then(|| self.on_screen());
+        let looking = (self.present() && !self.overlays.any_open()).then(|| self.on_screen());
         for activity in self.seen.tick(looking, self.clock) {
             match crate::asks::seen_ask(&activity.0) {
                 Some(ask) => self.see_ask(ask),
@@ -908,7 +903,7 @@ mod headless {
         step(&mut rt, 1.0);
         assert_eq!(marks(&rt).last().map(String::as_str), Some("lead-prune"));
 
-        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.cost_open, |s| &mut s.settings_open];
+        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.overlays.cost_open, |s| &mut s.overlays.settings_open];
         for overlay in overlays {
             let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
             *overlay(&mut rt.state) = true;

@@ -237,7 +237,7 @@ mod tests {
         rt.state.dock.steer.set_selection(17, 20);
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
         assert_eq!(rt.state.dock.steer.text, "Two things\n- use [the]() root file\n- ");
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
         hold_ends(&mut rt);
         assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty(), "Enter never steers");
         press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });

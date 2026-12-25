@@ -411,7 +411,7 @@ const QUOTE_GAP: f32 = 6.0;
 /// reading them re-runs on every drag move. It hides while an overlay is open, keeping the offer
 /// for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
-    let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
+    let offer = s.quote_offer.as_ref().filter(|_| !s.overlays.any_open())?;
     let (view, within, right) = match &offer.source {
         Source::Reply(line) => (cx.layout("chief-msgs")?, Some(cx.window_layout(&format!("chief-line-{line}"))?), width),
         Source::Sheet(target) => {
