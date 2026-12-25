@@ -429,6 +429,32 @@ mod tests {
     }
 
     #[test]
+    fn the_files_and_more_take_the_keyboard() {
+        use rune::{Key, KeyEvent, Mods};
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<String> = (0..9).map(|at| dir.path().join(format!("f{at}.md")).display().to_string()).collect();
+        for path in &paths {
+            std::fs::write(path, "# Notes").unwrap();
+        }
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
+        let press = |rt: &mut rune::Runtime<State>, at: &'static str, key: Key| {
+            rt.update(move |_: &mut State, tx: &mut rune::Tx| tx.focus(at, true));
+            rt.frame(1.0 / 60.0);
+            rt.key(KeyEvent { key, mods: Mods::default() });
+            rt.frame(1.0 / 60.0);
+        };
+        press(&mut rt, "touched-file-0", Key::Enter);
+        let real = std::fs::canonicalize(&paths[0]).unwrap();
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", real.display())], "Return opens a file");
+        press(&mut rt, "touched-more", Key::Enter);
+        assert!(rt.find("touched-file-8").is_some(), "Return opens the rest");
+        press(&mut rt, "touched-more", Key::Text(" ".into()));
+        assert!(rt.find("touched-file-8").is_none(), "Space shuts them");
+    }
+
+    #[test]
     fn more_than_eight_files_open_past_the_eighth_on_more() {
         let mut rt = runtime(muninn());
         dwell(&mut rt);

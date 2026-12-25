@@ -333,6 +333,8 @@ fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path
             .gap(16.0)
             .items_center()
             .hover_group()
+            .focusable(true)
+            .press_on_return()
             .child(clipped(text(tilde(&path, home)).key(format!("{key}/path")).font(mono(12.5).lh(18.75)).color(p.ink2).group_color(p.ink)))
             .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3))
             .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
@@ -348,6 +350,8 @@ fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path
                 .min_h(28.0)
                 .items_center()
                 .hover_group()
+                .focusable(true)
+                .press_on_return()
                 .child(text(words).key("touched-more/words").font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
                 .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_touched_files())),
         );
