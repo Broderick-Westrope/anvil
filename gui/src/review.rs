@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rune::Tx;
 
-use crate::api::{Lead, LeadChange, PullRequest};
+use crate::api::{DisplayState, Lead, LeadChange, PullRequest};
 use crate::app::State;
 use crate::model::ChangeLook;
 
@@ -328,7 +328,7 @@ fn in_a_word(text: &str, range: std::ops::Range<usize>) -> bool {
 
 impl State {
     pub(crate) fn done_lead(&self) -> Option<&Lead> {
-        self.selected_lead().filter(|lead| lead.display_state == "done" && !lead.changes.is_empty())
+        self.selected_lead().filter(|lead| lead.display_state == DisplayState::Done && !lead.changes.is_empty())
     }
 
     /// The index of `lead`'s selected change: the one Brodie last clicked, else the one whose PR
@@ -372,7 +372,9 @@ impl State {
 
     /// A click on the Recorded line: opens or shuts its files.
     pub fn toggle_recorded(&mut self) {
-        let Some(lead) = self.selected_lead().filter(|lead| lead.display_state == "done" && !lead.recorded.is_empty()) else { return };
+        let Some(lead) = self.selected_lead().filter(|lead| lead.display_state == DisplayState::Done && !lead.recorded.is_empty()) else {
+            return;
+        };
         let review = self.reviews.entry(lead.session_id.clone()).or_default();
         review.recorded_open = !review.recorded_open;
     }

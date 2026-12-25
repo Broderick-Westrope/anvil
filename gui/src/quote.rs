@@ -92,7 +92,7 @@ const CHIEF_WROTE: &str = "You wrote:";
 /// Today is the chief's own todo list, so its quote is headed as the chief's, by the name
 /// Brodie sees it under: `About @chief (Today):`.
 fn today_heading() -> String {
-    chat::sheet_heading(&format!("@{}", crate::model::CHIEF_HANDLE), "Today")
+    chat::sheet_heading(&crate::model::at_handle(crate::model::CHIEF_HANDLE), "Today")
 }
 
 fn about_an_item(text: &str) -> bool {

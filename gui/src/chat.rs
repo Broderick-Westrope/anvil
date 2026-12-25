@@ -89,7 +89,7 @@ pub fn split_quote(text: &str) -> (Option<String>, String) {
         && !handle.is_empty()
         && !handle.contains(char::is_whitespace)
     {
-        return (Some(format!("@{}", handle.trim_start_matches('@'))), body.to_string());
+        return (Some(crate::model::at_handle(handle)), body.to_string());
     }
     (None, text.to_string())
 }

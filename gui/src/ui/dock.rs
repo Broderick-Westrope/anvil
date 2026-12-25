@@ -1,56 +1,17 @@
 //! The decision dock at the foot of the focus sheet (the mock's `#fbar`), the proposal card it
 //! edits, and the toast above it.
 
-use rune::{Color, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
+use rune::{El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::fit::{flowing, prose};
 use super::sheet::{self, rendered};
+use super::shell::{self, ButtonLook, button, raised};
 use crate::actions::{self, Ink, Toast};
-use crate::api::{Lead, Question};
+use crate::api::{DisplayState, Lead, Question};
 use crate::app::{Mode, State};
 use crate::leads;
 use crate::model::Target;
 use crate::theme::{self, Palette, sans, serif};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Plain,
-    /// Opens another app: its text lights on hover, never a fill, since the click hands focus
-    /// away and the hover outlives the pointer.
-    Launch,
-    Danger,
-    Primary,
-}
-
-/// A dock button; its key shows on hover, above it, as the mock's `.k` tooltip does.
-fn button(key: &str, label: &str, hint: &str, look: Look, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let (fill, ink, hover) = match look {
-        Look::Primary => (p.ink, p.page, p.ink2),
-        Look::Plain => (Color::TRANSPARENT, p.ink, p.hover),
-        Look::Launch => (Color::TRANSPARENT, p.ink2, Color::TRANSPARENT),
-        Look::Danger => (Color::TRANSPARENT, p.ink2, p.bad.alpha(0.11)),
-    };
-    row()
-        .key(key.to_string())
-        .label(label.to_string())
-        .h(36.0)
-        .px(if look == Look::Primary { 18.0 } else { 14.0 })
-        .ml(if look == Look::Primary { 4.0 } else { 0.0 })
-        .items_center()
-        .radius(8.0)
-        .fill(fill)
-        .hover_fill(hover)
-        .hover_group()
-        .child(text(label.to_string()).font(sans(13.5, 550.0)).color(ink).group_color(match look {
-            Look::Danger => p.bad,
-            Look::Launch => p.ink,
-            _ => ink,
-        }))
-        .help("Key")
-        .help_keys([hint.to_string()])
-        .help_above()
-        .on_press(super::guard(on))
-}
 
 /// The bar for the selected row: a question waiting for an answer or a pending permission.
 pub fn bar(s: &State, p: &Palette) -> Option<El> {
@@ -83,25 +44,25 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
             .flex_wrap()
             .justify_end()
             .child(flowing(text("Your answer goes to the chief").key("dock-cue").font(sans(13.0, 400.0)).color(p.ink3)).grow(1.0).pr(16.0))
-            .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
-            .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
-            .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
+            .child(button("dock-dismiss", "Dismiss", "x", ButtonLook::Danger, p, |s, tx| s.dismiss_ask(tx)))
+            .child(button("dock-own", "Write my own", "a", ButtonLook::Plain, p, |s, _| s.write_own()))
+            .child(button("dock-accept", "Accept", "y", ButtonLook::Primary, p, |s, tx| s.send_answer(tx)));
     }
     let mut out = row().flex_wrap().justify_end();
     if mode == Mode::Proposal {
         return out
-            .child(button("dock-edit", "Edit", "e", Look::Plain, p, |s, _| s.edit()))
-            .child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()))
-            .child(button("dock-accept", "Accept", "y", Look::Primary, p, |s, tx| s.send_answer(tx)));
+            .child(button("dock-edit", "Edit", "e", ButtonLook::Plain, p, |s, _| s.edit()))
+            .child(button("dock-own", "Write my own", "a", ButtonLook::Plain, p, |s, _| s.write_own()))
+            .child(button("dock-accept", "Accept", "y", ButtonLook::Primary, p, |s, tx| s.send_answer(tx)));
     }
     if !q.proposal.is_empty() {
-        out = out.child(button("dock-back", "Back to proposal", "esc", Look::Plain, p, |s, tx| s.back(tx)));
+        out = out.child(button("dock-back", "Back to proposal", "esc", ButtonLook::Plain, p, |s, tx| s.back(tx)));
     }
     if mode == Mode::Edit {
-        out = out.child(button("dock-own", "Write my own", "a", Look::Plain, p, |s, _| s.write_own()));
+        out = out.child(button("dock-own", "Write my own", "a", ButtonLook::Plain, p, |s, _| s.write_own()));
     }
     let send = if mode == Mode::Edit { "Send edited answer" } else { "Send answer" };
-    out.child(button("dock-send", send, "⌘↵", Look::Primary, p, |s, tx| s.send_answer(tx)))
+    out.child(button("dock-send", send, "⌘↵", ButtonLook::Primary, p, |s, tx| s.send_answer(tx)))
 }
 
 fn reply_bar(s: &State, p: &Palette) -> El {
@@ -142,37 +103,39 @@ fn reply_bar(s: &State, p: &Palette) -> El {
         .items_end()
         .gap(6.0)
         .child(field)
-        .child(button("dock-dismiss", "Dismiss", "x", Look::Danger, p, |s, tx| s.dismiss_ask(tx)))
-        .child(button("dock-send", "Send", "⌘↵", Look::Primary, p, |s, tx| s.send_answer(tx)))
+        .child(button("dock-dismiss", "Dismiss", "x", ButtonLook::Danger, p, |s, tx| s.dismiss_ask(tx)))
+        .child(button("dock-send", "Send", "⌘↵", ButtonLook::Primary, p, |s, tx| s.send_answer(tx)))
 }
 
 /// A lead's bar, as the mock's `barError`, `viewRunning` and `barDone` set it.
 fn lead_bar(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let out = row().flex_wrap().justify_end();
-    Some(match lead.display_state.as_str() {
-        "error" => out
+    Some(match lead.display_state {
+        DisplayState::Error => out
             .child(if leads::CLOSE_FAILED {
-                button("dock-close", "Close", "x", Look::Danger, p, |s, tx| s.close_lead(tx))
+                button("dock-close", "Close", "x", ButtonLook::Danger, p, |s, tx| s.close_lead(tx))
             } else {
-                button("dock-stop", "Stop", "x", Look::Danger, p, |s, tx| s.stop(tx))
+                button("dock-stop", "Stop", "x", ButtonLook::Danger, p, |s, tx| s.stop(tx))
             })
-            .child(button("dock-steer", "Steer", "a", Look::Plain, p, |s, _| s.open_steer()))
-            .child(button("dock-retry", "Retry", "y", Look::Primary, p, |s, tx| s.retry(tx))),
-        "working" => out.child(button("dock-stop", "Stop the lead", "x", Look::Danger, p, |s, tx| s.stop(tx))),
-        "interrupted" => out.child(button("dock-resume", "Resume", "r", Look::Primary, p, |s, tx| s.resume(tx))),
-        "waiting" => out.child(button("dock-close", "Close and stop its jobs", "y", Look::Danger, p, |s, tx| s.close_lead(tx))),
-        "done" if s.dock.mode == Mode::Feedback => out
-            .child(button("dock-cancel", "Cancel", "esc", Look::Plain, p, |s, tx| s.back(tx)))
-            .child(button("dock-feedback", "Send feedback", "⌘↵", Look::Primary, p, |s, tx| s.send_feedback(tx))),
-        "done" => {
-            let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
-            let mut out = out.child(button("dock-request", "Request changes", "r", Look::Plain, p, |s, _| s.request_changes()));
-            if lead.changes.iter().any(|change| !change.worktree.is_empty()) {
-                out = out.child(button("dock-revu", "Review in Revu", "D", Look::Launch, p, |s, tx| s.open_revu(None, tx)));
-            }
-            out.child(button("dock-close", accept, "y", Look::Primary, p, |s, tx| s.close_lead(tx)))
+            .child(button("dock-steer", "Steer", "a", ButtonLook::Plain, p, |s, _| s.open_steer()))
+            .child(button("dock-retry", "Retry", "y", ButtonLook::Primary, p, |s, tx| s.retry(tx))),
+        DisplayState::Working => out.child(button("dock-stop", "Stop the lead", "x", ButtonLook::Danger, p, |s, tx| s.stop(tx))),
+        DisplayState::Interrupted => out.child(button("dock-resume", "Resume", "r", ButtonLook::Primary, p, |s, tx| s.resume(tx))),
+        DisplayState::Waiting => {
+            out.child(button("dock-close", "Close and stop its jobs", "y", ButtonLook::Danger, p, |s, tx| s.close_lead(tx)))
         }
-        _ => return None,
+        DisplayState::Done if s.dock.mode == Mode::Feedback => out
+            .child(button("dock-cancel", "Cancel", "esc", ButtonLook::Plain, p, |s, tx| s.back(tx)))
+            .child(button("dock-feedback", "Send feedback", "⌘↵", ButtonLook::Primary, p, |s, tx| s.send_feedback(tx))),
+        DisplayState::Done => {
+            let accept = if leads::all_merged(lead) { "Close" } else { "Accept and record" };
+            let mut out = out.child(button("dock-request", "Request changes", "r", ButtonLook::Plain, p, |s, _| s.request_changes()));
+            if lead.changes.iter().any(|change| !change.worktree.is_empty()) {
+                out = out.child(button("dock-revu", "Review in Revu", "D", ButtonLook::Launch, p, |s, tx| s.open_revu(None, tx)));
+            }
+            out.child(button("dock-close", accept, "y", ButtonLook::Primary, p, |s, tx| s.close_lead(tx)))
+        }
+        DisplayState::Idle | DisplayState::Closed | DisplayState::Unknown => return None,
     })
 }
 
@@ -251,8 +214,8 @@ fn permission_bar(s: &State, p: &Palette) -> El {
         .flex_wrap()
         .justify_end()
         .child(followup)
-        .child(button("dock-deny", "Deny", "x", Look::Danger, p, |s, tx| s.deny(tx)))
-        .child(button("dock-allow", "Allow once", "y", Look::Primary, p, |s, tx| s.allow(tx)))
+        .child(button("dock-deny", "Deny", "x", ButtonLook::Danger, p, |s, tx| s.deny(tx)))
+        .child(button("dock-allow", "Allow once", "y", ButtonLook::Primary, p, |s, tx| s.allow(tx)))
 }
 
 /// The chief's proposal, or the field that replaces it in the dock's edit modes. `live` is false
@@ -262,15 +225,7 @@ fn permission_bar(s: &State, p: &Palette) -> El {
 pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     let proposed = !q.proposal.is_empty();
     let heading = if proposed { "The chief proposes" } else { "The chief has no proposal" };
-    let mut card = col()
-        .key("proposal")
-        .w_full()
-        .mt(40.0)
-        .pt(24.0)
-        .px(28.0)
-        .pb(20.0)
-        .fill(p.wash)
-        .radius(12.0)
+    let mut card = shell::card(col().key("proposal").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0), p)
         .child(text(heading).font(sans(13.0, 600.0).lh(18.0)).color(p.ink2).pb(12.0));
     if let Some(reason) = q.chief.as_ref().map(|chief| chief.reason.trim()).filter(|reason| proposed && !reason.is_empty()) {
         let source = format!("**Unsure:** {reason}");
@@ -364,9 +319,8 @@ fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {
         .gap(12.0)
         .items_center()
         .radius(12.0)
-        .fill(p.ink)
-        .border(1.0, theme::rgb(0xffffff).alpha(0.07))
-        .shadow(16.0, 40.0, theme::rgb(0x000000).alpha(0.55));
+        .fill(p.ink);
+    body = raised(body);
     if held {
         let left = ((toast.until - clock) / actions::HOLD).clamp(0.0, 1.0) as f32;
         body = body

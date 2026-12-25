@@ -7,6 +7,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::actions::{self, Call, Hold, Ink, SendKind};
+use crate::api::DisplayState;
 use crate::app::{Mode, State};
 use crate::model::{self, Target};
 
@@ -106,8 +107,8 @@ impl State {
             .find(|item| &item.target == target)
             .map(|item| item.handle.clone())
             .or_else(|| match target {
-                Target::Lead(id) => self.model.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
-                Target::Closed(id) => self.home.lead(id).map(|lead| format!("@{}", lead.handle.trim_start_matches('@'))),
+                Target::Lead(id) => self.model.lead(id).map(|lead| model::at_handle(&lead.handle)),
+                Target::Closed(id) => self.home.lead(id).map(|lead| model::at_handle(&lead.handle)),
                 Target::Question(id) => self.model.question(*id).map(|q| model::question_handle(&self.model, q)),
                 _ => None,
             })
@@ -139,10 +140,10 @@ impl State {
             }
         } else if self.selected_permission().is_some() {
             self.allow(tx);
-        } else if let Some(state) = self.selected_lead().map(|lead| lead.display_state.clone()) {
-            match state.as_str() {
-                "error" => self.retry(tx),
-                "done" | "waiting" => self.close_lead(tx),
+        } else if let Some(state) = self.selected_lead().map(|lead| lead.display_state) {
+            match state {
+                DisplayState::Error => self.retry(tx),
+                DisplayState::Done | DisplayState::Waiting => self.close_lead(tx),
                 _ => {}
             }
         }
@@ -289,7 +290,7 @@ impl State {
         parts: Vec<(String, Ink)>,
         hides: bool,
         kind: SendKind,
-        expect: &'static [&'static str],
+        expect: &'static [DisplayState],
         tx: &mut Tx,
     ) {
         let Some(socket) = self.model.socket_for(&target) else {
@@ -306,7 +307,7 @@ impl State {
         let call = Call { socket, method: method.into(), params };
         let handle = self.handle_of(&target);
         let state = match &target {
-            Target::Lead(id) => self.model.lead(id).map(|lead| lead.display_state.clone()),
+            Target::Lead(id) => self.model.lead(id).map(|lead| lead.display_state),
             _ => None,
         };
         let ask = self.model.is_ask(&target);
@@ -402,9 +403,9 @@ impl State {
             "x" if self.selected_lead().is_some() => self.stop(tx),
             "x" if self.selected_ask().is_some() => self.dismiss_ask(tx),
             "x" => self.deny(tx),
-            "r" => match self.selected_lead().map(|lead| lead.display_state.clone()).as_deref() {
-                Some("interrupted") => self.resume(tx),
-                Some("done") => self.request_changes(),
+            "r" => match self.selected_lead().map(|lead| lead.display_state) {
+                Some(DisplayState::Interrupted) => self.resume(tx),
+                Some(DisplayState::Done) => self.request_changes(),
                 _ => return false,
             },
             "f" => self.focus_followup(),

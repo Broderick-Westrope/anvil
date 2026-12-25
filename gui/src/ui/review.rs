@@ -27,7 +27,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         out = out.child(recorded(s, lead, p));
     }
     if s.dock.mode == Mode::Feedback {
-        let who = format!("@{}", lead.handle.trim_start_matches('@'));
+        let who = model::at_handle(&lead.handle);
         let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
             .key("feedback-field")
             .label(format!("Feedback for {who}"))
@@ -43,7 +43,7 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
         let field = super::field::markdown_field(field, &s.dock.steer, |s| &mut s.dock.steer, 13.0, (3, 9), p);
         out = out
             .child(super::sheet::section(&format!("Feedback for {who}"), p))
-            .child(col().key("feedback").w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(16.0).fill(p.wash).radius(12.0).child(field));
+            .child(super::shell::card(col().key("feedback").w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(16.0), p).child(field));
     }
     out
 }

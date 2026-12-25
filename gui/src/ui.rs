@@ -13,6 +13,7 @@ mod palette;
 mod review;
 mod settings;
 mod sheet;
+mod shell;
 mod today;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
@@ -64,6 +65,12 @@ pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
 
 fn normal_width(measure: f32, pad: f32) -> f32 {
     measure + 2.0 * pad
+}
+
+/// A Unix ms time as local `HH:MM`.
+pub(crate) fn clock(ms: i64) -> String {
+    let at = rune::time::LocalTime::at(ms);
+    format!("{:02}:{:02}", at.hour, at.minute)
 }
 
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
@@ -271,7 +278,7 @@ fn review_help(s: &State, target: &Target) -> Option<String> {
 fn row_copies(s: &State, item: &Item) -> Vec<CopyItem> {
     let mut copies = Vec::new();
     if !item.handle.is_empty() {
-        copies.push(CopyItem::new("handle", copy::at_handle(&item.handle)));
+        copies.push(CopyItem::new("handle", model::at_handle(&item.handle)));
     }
     match &item.target {
         Target::Question(id) | Target::Handled(id) => copies.push(CopyItem::new("question ID", format!("q{id}"))),

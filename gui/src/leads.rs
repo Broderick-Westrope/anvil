@@ -7,7 +7,7 @@ use rune::Tx;
 use serde_json::json;
 
 use crate::actions::{Ink, SendKind};
-use crate::api::Lead;
+use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model::Target;
 
@@ -19,7 +19,7 @@ const HELD: &str = " · held 5s before the lead reads it";
 pub const CLOSE_FAILED: bool = true;
 
 /// The lead states a steer reaches: failed, working, waiting or idle.
-pub const STEERABLE: &[&str] = &["error", "working", "waiting", "idle"];
+pub const STEERABLE: &[DisplayState] = &[DisplayState::Error, DisplayState::Working, DisplayState::Waiting, DisplayState::Idle];
 
 impl State {
     pub fn selected_lead(&self) -> Option<&Lead> {
@@ -29,8 +29,8 @@ impl State {
         }
     }
 
-    fn lead_in(&self, states: &[&str]) -> Option<(String, String)> {
-        let lead = self.selected_lead().filter(|lead| states.contains(&lead.display_state.as_str()))?;
+    fn lead_in(&self, states: &[DisplayState]) -> Option<(String, String)> {
+        let lead = self.selected_lead().filter(|lead| states.contains(&lead.display_state))?;
         let who = self.handle_of(&Target::Lead(lead.session_id.clone()));
         Some((lead.session_id.clone(), who))
     }
@@ -43,7 +43,7 @@ impl State {
         parts: Vec<(String, Ink)>,
         hides: bool,
         steer: bool,
-        expect: &'static [&'static str],
+        expect: &'static [DisplayState],
         tx: &mut Tx,
     ) {
         let params = json!({"session_id": id, "text": text, "interrupt": false});
@@ -53,38 +53,47 @@ impl State {
 
     /// `y` on a failed lead: ask it to retry.
     pub fn retry(&mut self, tx: &mut Tx) {
-        let Some((id, who)) = self.lead_in(&["error"]) else { return };
+        let Some((id, who)) = self.lead_in(&[DisplayState::Error]) else { return };
         let parts = vec![("Retry sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
-        self.message_lead(id, "Retry".into(), parts, true, false, &["error"], tx);
+        self.message_lead(id, "Retry".into(), parts, true, false, &[DisplayState::Error], tx);
     }
 
     /// `r` on a stopped lead: ask it to resume.
     pub fn resume(&mut self, tx: &mut Tx) {
-        let Some((id, who)) = self.lead_in(&["interrupted"]) else { return };
+        let Some((id, who)) = self.lead_in(&[DisplayState::Interrupted]) else { return };
         let parts = vec![("Sent to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
-        self.message_lead(id, "Resume".into(), parts, false, false, &["interrupted"], tx);
+        self.message_lead(id, "Resume".into(), parts, false, false, &[DisplayState::Interrupted], tx);
     }
 
     /// `x` on a working lead (or a failed one, unless [`CLOSE_FAILED`]): cancel its call.
     pub fn stop(&mut self, tx: &mut Tx) {
-        if CLOSE_FAILED && self.lead_in(&["error"]).is_some() {
+        if CLOSE_FAILED && self.lead_in(&[DisplayState::Error]).is_some() {
             return self.close_lead(tx);
         }
-        let Some((id, who)) = self.lead_in(&["error", "working"]) else { return };
+        let Some((id, who)) = self.lead_in(&[DisplayState::Error, DisplayState::Working]) else { return };
         let parts = vec![("Stopped ".into(), Ink::Plain), (who, Ink::Strong), (". Work so far is kept.".into(), Ink::Quiet)];
         let params = json!({"child_session_id": id});
-        self.hold_send(Target::Lead(id.clone()), "subagent.cancel", params, parts, false, SendKind::Cancel, &["error", "working"], tx);
+        self.hold_send(
+            Target::Lead(id.clone()),
+            "subagent.cancel",
+            params,
+            parts,
+            false,
+            SendKind::Cancel,
+            &[DisplayState::Error, DisplayState::Working],
+            tx,
+        );
     }
 
     /// `a` on a lead: open a failed lead's steer box, or go to a running lead's.
     pub fn open_steer(&mut self) {
         let Some(lead) = self.selected_lead() else { return };
-        match lead.display_state.as_str() {
-            "error" => {
+        match lead.display_state {
+            DisplayState::Error => {
                 self.dock.mode = Mode::Steer;
                 self.dock.steer.focused = true;
             }
-            "working" | "waiting" | "idle" => self.dock.steer.focused = true,
+            DisplayState::Working | DisplayState::Waiting | DisplayState::Idle => self.dock.steer.focused = true,
             _ => {}
         }
     }
@@ -110,7 +119,7 @@ impl State {
 
     /// `r` on a done lead: open the feedback box.
     pub fn request_changes(&mut self) {
-        if self.lead_in(&["done"]).is_some() {
+        if self.lead_in(&[DisplayState::Done]).is_some() {
             self.dock.mode = Mode::Feedback;
             self.dock.steer.focused = true;
         }
@@ -118,7 +127,7 @@ impl State {
 
     /// `⌘↵` in the feedback box: the lead gets it and works on.
     pub fn send_feedback(&mut self, tx: &mut Tx) {
-        let Some((id, who)) = self.lead_in(&["done"]) else { return };
+        let Some((id, who)) = self.lead_in(&[DisplayState::Done]) else { return };
         let text = crate::compose::sendable(&self.dock.steer.text);
         if text.is_empty() {
             self.actions.say("Write some feedback first", tx.clock());
@@ -126,20 +135,24 @@ impl State {
             return;
         }
         let parts = vec![("Sent feedback to ".into(), Ink::Plain), (who, Ink::Strong), (HELD.into(), Ink::Quiet)];
-        self.message_lead(id, text, parts, true, false, &["done"], tx);
+        self.message_lead(id, text, parts, true, false, &[DisplayState::Done], tx);
     }
 
     /// `y` on a done or waiting lead (or `x` on a failed one, with [`CLOSE_FAILED`]): close it,
     /// which starts the chief's close pass and kills the jobs a waiting lead waits on.
     pub fn close_lead(&mut self, tx: &mut Tx) {
-        let states: &[&str] = if CLOSE_FAILED { &["done", "waiting", "error"] } else { &["done", "waiting"] };
-        let Some((id, who)) = self.lead_in(states) else { return };
-        let expect: &'static [&'static str] = match self.selected_lead().map(|lead| lead.display_state.as_str()) {
-            Some("error") => &["error"],
-            Some("waiting") => &["waiting"],
-            _ => &["done"],
+        let states: &[DisplayState] = if CLOSE_FAILED {
+            &[DisplayState::Done, DisplayState::Waiting, DisplayState::Error]
+        } else {
+            &[DisplayState::Done, DisplayState::Waiting]
         };
-        let tail = if expect == ["waiting"] { " and stopping its jobs" } else { "" };
+        let Some((id, who)) = self.lead_in(states) else { return };
+        let expect: &'static [DisplayState] = match self.selected_lead().map(|lead| lead.display_state) {
+            Some(DisplayState::Error) => &[DisplayState::Error],
+            Some(DisplayState::Waiting) => &[DisplayState::Waiting],
+            _ => &[DisplayState::Done],
+        };
+        let tail = if expect == [DisplayState::Waiting] { " and stopping its jobs" } else { "" };
         let parts = vec![("Closing ".into(), Ink::Plain), (who, Ink::Strong), (tail.into(), Ink::Plain)];
         self.hold_send(Target::Lead(id.clone()), "lead.close", json!({"session_id": id}), parts, true, SendKind::Close, expect, tx);
     }

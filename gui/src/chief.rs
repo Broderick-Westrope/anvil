@@ -6,7 +6,7 @@ use rune::{TextEdit, Tx};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{Question, TurnTicket};
+use crate::api::{DisplayState, Question, TurnTicket};
 use crate::app::{Attach, State};
 use crate::attachments::{self, Attachment};
 use crate::chat::{self, ABOUT, Chat, ChiefNews, Line};
@@ -269,7 +269,7 @@ impl State {
     pub fn quote_heading(&self, target: &Target) -> Option<String> {
         let attach = self.attachment_for(target)?;
         let kind = match target {
-            Target::Lead(_) if attach.kind == "done" => "report".to_string(),
+            Target::Lead(_) if attach.kind == DisplayState::Done.as_str() => "report".to_string(),
             Target::Closed(_) => "report".to_string(),
             Target::Question(id) if self.ask(target).is_none() => {
                 format!("{}question q{id}", if self.model.awaits_answer(target) { "" } else { "closed " })
@@ -284,28 +284,28 @@ impl State {
         let handle = self.handle_of(target);
         if let Some(q) = self.ask(target) {
             let snippet = crate::model::question_title(&q.body).0;
-            return Some(Attach { handle: format!("@{}", model::CHIEF_HANDLE), kind: format!("ask q{}", q.question_id), snippet });
+            return Some(Attach { handle: model::at_handle(model::CHIEF_HANDLE), kind: format!("ask q{}", q.question_id), snippet });
         }
         let (kind, snippet) = match target {
             Target::Question(id) => ("question".to_string(), crate::model::question_title(&self.model.question(*id)?.body).0),
             Target::Permission(id) => {
                 let p = self.model.permission(id)?;
                 let chiefs = self.model.chief().is_some_and(|chief| p.session_id == chief);
-                let handle = if chiefs && !handle.starts_with('@') { format!("@{}", model::CHIEF_HANDLE) } else { handle };
+                let handle = if chiefs && !handle.starts_with('@') { model::at_handle(model::CHIEF_HANDLE) } else { handle };
                 let snippet = if p.input.is_empty() { first_line(&p.description) } else { first_line(&p.input) };
                 return Some(Attach { handle, kind: "permission".into(), snippet });
             }
             Target::Lead(id) => {
                 let lead = self.model.lead(id)?;
-                match lead.display_state.as_str() {
-                    "error" => ("error".to_string(), model::headline(lead)),
-                    state => (state.to_string(), model::label(lead)),
+                match lead.display_state {
+                    DisplayState::Error => ("error".to_string(), model::headline(lead)),
+                    state => (state.as_str().to_string(), model::label(lead)),
                 }
             }
             Target::Closed(id) => ("closed".to_string(), model::label(self.home.lead(id)?)),
             Target::Handled(id) => {
                 let q = self.handled.iter().find(|q| q.question_id == *id)?;
-                let handle = format!("@{}", q.handle.trim_start_matches('@'));
+                let handle = model::at_handle(&q.handle);
                 return Some(Attach {
                     handle,
                     kind: "chief handled".into(),
@@ -383,7 +383,7 @@ impl State {
                     let mut item = Item::new(
                         Target::Handled(q.question_id),
                         Kind::Handled,
-                        format!("@{}", q.handle.trim_start_matches('@')),
+                        model::at_handle(&q.handle),
                         crate::model::question_title(&q.body).0,
                         q.resolved_at,
                     );

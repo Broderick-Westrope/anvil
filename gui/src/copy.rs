@@ -22,7 +22,7 @@ pub fn of_link(url: &str, linking: &Linking) -> CopyItem {
     match follow(url, &linking.home_dir) {
         Destination::Copy(id) => CopyItem::new("ticket key", id),
         Destination::Lead(id) => match linking.by_handle.iter().find(|(_, lead)| **lead == id) {
-            Some((handle, _)) => CopyItem::new("handle", at_handle(handle)),
+            Some((handle, _)) => CopyItem::new("handle", crate::model::at_handle(handle)),
             None => CopyItem::new("lead ID", id),
         },
         Destination::Question(id) => CopyItem::new("question ID", format!("q{id}")),
@@ -33,10 +33,6 @@ pub fn of_link(url: &str, linking: &Linking) -> CopyItem {
         },
         Destination::Web(_) => CopyItem::new("link", url),
     }
-}
-
-pub fn at_handle(handle: &str) -> String {
-    format!("@{}", handle.trim_start_matches('@'))
 }
 
 impl State {

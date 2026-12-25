@@ -122,9 +122,7 @@ pub struct Lead {
     pub handle: String,
     pub title: String,
     pub label: String,
-    /// working, error, done, waiting, interrupted, idle or closed. Waiting: its latest call
-    /// completed with its own background jobs still running, which wake it when they end.
-    pub display_state: String,
+    pub display_state: DisplayState,
     /// On a waiting lead, the jobs it waits on, such as `job: gh pr checks --watch`.
     pub waiting_on: String,
     pub state_since: i64,
@@ -153,6 +151,41 @@ pub struct Lead {
     /// What Brodie asked that led the chief to start it; none when the host can't say for
     /// sure, and from hosts older than it.
     pub asked: Option<Box<LeadAsked>>,
+}
+
+/// A lead's `display_state` (Go's `session.LeadState`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayState {
+    Working,
+    Error,
+    Done,
+    /// Its latest call completed with its own background jobs still running, which wake it
+    /// when they end.
+    Waiting,
+    Interrupted,
+    Idle,
+    Closed,
+    /// Missing, or a state this client doesn't know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl DisplayState {
+    /// The wire word; empty for [`DisplayState::Unknown`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DisplayState::Working => "working",
+            DisplayState::Error => "error",
+            DisplayState::Done => "done",
+            DisplayState::Waiting => "waiting",
+            DisplayState::Interrupted => "interrupted",
+            DisplayState::Idle => "idle",
+            DisplayState::Closed => "closed",
+            DisplayState::Unknown => "",
+        }
+    }
 }
 
 /// What Brodie asked that led the chief to start a lead.
@@ -557,4 +590,67 @@ pub struct Todo {
     pub content: String,
     pub status: String,
     pub active_form: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KNOWN: [DisplayState; 7] = [
+        DisplayState::Working,
+        DisplayState::Error,
+        DisplayState::Done,
+        DisplayState::Waiting,
+        DisplayState::Interrupted,
+        DisplayState::Idle,
+        DisplayState::Closed,
+    ];
+
+    fn state(json: Value) -> DisplayState {
+        serde_json::from_value::<Lead>(json).unwrap().display_state
+    }
+
+    #[test]
+    fn a_display_state_reads_its_wire_word_and_an_unknown_one_still_decodes() {
+        for known in KNOWN {
+            let word = known.as_str();
+            assert_eq!(state(serde_json::json!({"display_state": word})), known, "{word}");
+        }
+        assert_eq!(state(serde_json::json!({"display_state": "paused"})), DisplayState::Unknown);
+        assert_eq!(state(serde_json::json!({"display_state": ""})), DisplayState::Unknown);
+        assert_eq!(state(serde_json::json!({})), DisplayState::Unknown);
+    }
+
+    fn lead_states(go: &str) -> Vec<&str> {
+        go.lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                let line = line.strip_prefix("const ").unwrap_or(line);
+                let mut parts = line.split_whitespace();
+                let (_name, ty, eq, word) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+                let word = word.strip_prefix('"')?.strip_suffix('"')?;
+                (ty == "LeadState" && eq == "=" && parts.next().is_none_or(|rest| rest.starts_with("//"))).then_some(word)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_lead_state_scanner_reads_constants_inside_and_outside_blocks() {
+        let go = "type LeadState string\n\nconst (\n\tLeadWorking LeadState = \"working\"\n\tLeadDone    LeadState = \"done\" // finished\n)\n\nconst LeadPaused LeadState = \"paused\"\n\nfunc (s LeadState) String() string { return string(s) }\n";
+        assert_eq!(lead_states(go), ["working", "done", "paused"]);
+    }
+
+    #[test]
+    fn the_display_states_match_gos_lead_states() {
+        let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/session/chief_leads.go")).unwrap();
+        let mut words = lead_states(&go);
+        let mut ours: Vec<&str> = KNOWN.iter().map(|s| s.as_str()).collect();
+        words.sort();
+        ours.sort();
+        assert_eq!(words, ours);
+        for word in words {
+            let read = state(serde_json::json!({"display_state": word}));
+            assert!(KNOWN.contains(&read), "{word}");
+        }
+    }
 }

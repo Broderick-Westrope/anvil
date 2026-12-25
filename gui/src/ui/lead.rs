@@ -2,27 +2,28 @@
 //! running or stopped lead's specialists, trace and steer box with its receipts. A done lead's
 //! is `ui::review`.
 
-use rune::time::LocalTime;
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
+use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
-use crate::api::Lead;
+use super::shell::{ButtonLook, card, small_button};
+use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
-fn clock(ms: i64) -> String {
-    let at = LocalTime::at(ms);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
-
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
-    match lead.display_state.as_str() {
-        "error" => failed(s, lead, p),
-        "done" => super::review::done(s, lead, p),
-        _ => running(s, lead, p),
+    match lead.display_state {
+        DisplayState::Error => failed(s, lead, p),
+        DisplayState::Done => super::review::done(s, lead, p),
+        DisplayState::Working
+        | DisplayState::Waiting
+        | DisplayState::Interrupted
+        | DisplayState::Idle
+        | DisplayState::Closed
+        | DisplayState::Unknown => running(s, lead, p),
     }
 }
 
@@ -46,28 +47,31 @@ fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
 fn failure(result: &str, p: &Palette) -> El {
     let body = result.trim();
     let first = body.lines().next().unwrap_or_default().len();
-    prose(
-        rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
-            .key("failure")
-            .selectable(true)
-            .font(mono(12.5).lh(21.25))
-            .color(p.ink2),
+    card(
+        prose(
+            rich(body.to_string(), vec![Span::new(0, first).weight(500.0).color(p.bad)])
+                .key("failure")
+                .selectable(true)
+                .font(mono(12.5).lh(21.25))
+                .color(p.ink2),
+        )
+        .w_full()
+        .py(16.0)
+        .px(20.0),
+        p,
     )
-    .w_full()
-    .py(16.0)
-    .px(20.0)
-    .fill(p.wash)
-    .radius(12.0)
 }
 
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
-    let (glyph, word): (&'static Icon, &str) = match lead.display_state.as_str() {
-        "idle" => (&theme::DASH, "Idle"),
-        "waiting" => (&theme::CLOCK, "Waiting"),
-        "interrupted" => (&theme::STOP, "Stopped"),
-        _ => (&theme::DOT, "Working"),
+    let (glyph, word): (&'static Icon, &str) = match lead.display_state {
+        DisplayState::Idle => (&theme::DASH, "Idle"),
+        DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
+        DisplayState::Interrupted => (&theme::STOP, "Stopped"),
+        DisplayState::Working | DisplayState::Unknown => (&theme::DOT, "Working"),
+        // `view` draws these elsewhere, and a closed lead leaves the model.
+        DisplayState::Error | DisplayState::Done | DisplayState::Closed => (&theme::DOT, "Working"),
     };
-    let stopped = lead.display_state == "interrupted";
+    let stopped = lead.display_state == DisplayState::Interrupted;
     let mut out = col()
         .key("focus-lead")
         .w_full()
@@ -79,7 +83,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
     if stopped {
         out = out.child(banner("stopped-banner", &theme::STOP, "Stopped. Nothing runs until you resume.".into(), p));
     }
-    let waiting = lead.display_state == "waiting";
+    let waiting = lead.display_state == DisplayState::Waiting;
     if waiting {
         let what = if lead.waiting_on.is_empty() { "its background jobs" } else { lead.waiting_on.as_str() };
         let line = format!("Waiting on {what}. Anvil wakes the lead when it ends.");
@@ -90,13 +94,13 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
             out = out.child(section("Specialists", p)).child(specialists(s, &t.specialists, p));
         }
         if !t.steps.is_empty() {
-            let latest = if lead.display_state == "working" { TRACE_LEN } else { HISTORY_LEN };
+            let latest = if lead.display_state == DisplayState::Working { TRACE_LEN } else { HISTORY_LEN };
             out = out.child(trace_head(s, t.steps.len(), latest, p)).child(trace(s, &t.steps, latest, p));
         }
     }
-    let idle = lead.display_state == "idle" || waiting;
+    let idle = lead.display_state == DisplayState::Idle || waiting;
     if !stopped {
-        let who = format!("@{}", lead.handle.trim_start_matches('@'));
+        let who = model::at_handle(&lead.handle);
         let hint = if idle { format!("Sent to the chief, who resumes {who}") } else { NEXT_BOUNDARY.to_string() };
         out = out.child(section("Steer", p)).child(steer_box(s, &format!("Tell {who} something…"), &hint, false, p));
     }
@@ -113,16 +117,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
 
 /// The banner under a sheet's title that says why the lead isn't working.
 fn banner(key: &str, glyph: &'static Icon, line: String, p: &Palette) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .mt(20.0)
-        .py(12.0)
-        .px(16.0)
-        .gap(12.0)
-        .items_center()
-        .fill(p.wash)
-        .radius(12.0)
+    card(row().key(key).w_full().mt(20.0).py(12.0).px(16.0).gap(12.0).items_center(), p)
         .child(icon(glyph, 16.0).color(p.ink2))
         .child(prose(text(line).font(sans(14.0, 400.0)).color(p.ink2)).grow(1.0))
 }
@@ -340,35 +335,11 @@ fn steer_box(s: &State, placeholder: &str, hint: &str, cancel: bool, p: &Palette
         .child(text(hint.to_string()).key("steer-hint").font(sans(12.5, 400.0)).color(p.ink3).truncate())
         .child(el().grow(1.0));
     if cancel {
-        foot = foot.child(small("steer-cancel", "Cancel", "esc", false, p, |s, tx| s.back(tx)));
+        foot = foot.child(small_button("steer-cancel", "Cancel", "esc", ButtonLook::Plain, p, |s, tx| s.back(tx)));
     } else {
-        foot = foot.child(small("steer-now", "Steer now", "⌘↵", true, p, |s, tx| s.send_steer(tx)));
+        foot = foot.child(small_button("steer-now", "Steer now", "⌘↵", ButtonLook::Primary, p, |s, tx| s.send_steer(tx)));
     }
-    col()
-        .key("steerbox")
-        .w_full()
-        .fill(p.wash)
-        .radius(12.0)
-        .child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field))
-        .child(foot)
-}
-
-/// The mock's small button, `.btn.sm`, with its key on hover.
-fn small(key: &str, label: &str, hint: &str, primary: bool, p: &Palette, on: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    let (fill, ink, hover) = if primary { (p.ink, p.page, p.ink2) } else { (Color::TRANSPARENT, p.ink, p.hover) };
-    row()
-        .key(key.to_string())
-        .label(label.to_string())
-        .h(30.0)
-        .px(if primary { 14.0 } else { 12.0 })
-        .items_center()
-        .radius(8.0)
-        .fill(fill)
-        .child(text(label.to_string()).font(sans(13.0, 550.0)).color(ink))
-        .help("Key")
-        .help_keys([hint.to_string()])
-        .hover_fill(hover)
-        .on_press(super::guard(on))
+    card(col().key("steerbox").w_full(), p).child(col().w_full().pt(16.0).px(20.0 - super::field::OUTSET).pb(8.0).child(field)).child(foot)
 }
 
 /// The mock's `.rcpt`: the steer's first line, then its steps.

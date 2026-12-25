@@ -57,7 +57,7 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
     let target = Target::Closed(lead.session_id.clone());
     let id = lead.session_id.clone();
-    let handle = copy::at_handle(&lead.handle);
+    let handle = model::at_handle(&lead.handle);
     let copies = if lead.handle.is_empty() { Vec::new() } else { vec![CopyItem::new("handle", handle.clone())] };
     let line = row()
         .key(key.clone())

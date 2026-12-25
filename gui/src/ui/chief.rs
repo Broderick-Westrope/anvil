@@ -11,6 +11,7 @@ use rune::{
     memo, rich, row, text, text_input,
 };
 
+use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{Look, body, kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
@@ -18,14 +19,9 @@ use crate::app::State;
 use crate::attachments;
 use crate::chat::{self, Entry, Line};
 use crate::chief::handled_answer;
-use crate::model::{Item, Target};
+use crate::model::{self, Item, Target};
 use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
-
-fn clock(ms: i64) -> String {
-    let at = LocalTime::at(ms);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
 
 pub fn rail(s: &State, p: &Palette) -> El {
     let word =
@@ -706,23 +702,14 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
 
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).
 pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
-    let handle = format!("@{}", q.handle.trim_start_matches('@'));
+    let handle = model::at_handle(&q.handle);
     let label = s.model.lead(&q.lead_id).map(crate::model::label).filter(|l| !l.is_empty()).unwrap_or_else(|| q.lead_title.clone());
     let about = if label.is_empty() { handle } else { format!("{handle} · {label}") };
     let dismissed = handled_answer(q) == "dismissed";
     let reason = q.chief.as_ref().map(|c| c.reason.trim().to_string()).unwrap_or_default();
     let (head, rest) = crate::model::question_title(&q.body);
     let word = if dismissed { "The chief dismissed it" } else { "The chief answered" };
-    let mut card = col()
-        .key("handled-answer")
-        .w_full()
-        .mt(40.0)
-        .pt(24.0)
-        .px(28.0)
-        .pb(20.0)
-        .gap(12.0)
-        .fill(p.wash)
-        .radius(12.0)
+    let mut card = super::shell::card(col().key("handled-answer").w_full().mt(40.0).pt(24.0).px(28.0).pb(20.0).gap(12.0), p)
         .child(text(word).key("handled-answer/word").font(sans(13.0, 600.0).lh(18.0)).color(p.ink2));
     if !dismissed {
         let answer = memo("handled-answer-md", (q.answer.clone(), s.linking().version), || body(s, &q.answer, false, p));

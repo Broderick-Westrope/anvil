@@ -12,7 +12,7 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{Lead, Message, Messages, Question, TurnTicket, UsageSummary};
+use crate::api::{DisplayState, Lead, Message, Messages, Question, TurnTicket, UsageSummary};
 use crate::app::Dock;
 use crate::chat;
 use crate::model::{Model, Target, Update};
@@ -36,7 +36,7 @@ fn sent_for(target: &Target) -> f64 {
 }
 
 pub fn queued_answers(prompts: &[String]) -> BTreeSet<Target> {
-    let ask = format!("@{} (answer to ask q", crate::model::CHIEF_HANDLE);
+    let ask = format!("{} (answer to ask q", crate::model::at_handle(crate::model::CHIEF_HANDLE));
     prompts
         .iter()
         .filter_map(|prompt| {
@@ -198,8 +198,8 @@ pub struct Hold {
     pub dock: Dock,
     pub hides: bool,
     pub kind: SendKind,
-    pub expect: &'static [&'static str],
-    pub state: Option<String>,
+    pub expect: &'static [DisplayState],
+    pub state: Option<DisplayState>,
     pub ask: bool,
 }
 
@@ -213,8 +213,8 @@ pub struct Action {
     pub dock: Dock,
     pub hides: bool,
     pub kind: SendKind,
-    expect: &'static [&'static str],
-    state: Option<String>,
+    expect: &'static [DisplayState],
+    state: Option<DisplayState>,
     parts: Vec<(String, Ink)>,
     ask: bool,
 }
@@ -279,7 +279,7 @@ struct Sent {
     target: Target,
     at: f64,
     /// A lead's state when it was sent: its row comes back once that changes.
-    state: Option<String>,
+    state: Option<DisplayState>,
 }
 
 pub struct Actions {
@@ -521,7 +521,7 @@ impl Actions {
             let id = action.id;
             let moved_on = match &action.target {
                 Target::Lead(lead) if !action.expect.is_empty() => {
-                    model.lead(lead).is_some_and(|lead| !action.expect.contains(&lead.display_state.as_str()))
+                    model.lead(lead).is_some_and(|lead| !action.expect.contains(&lead.display_state))
                 }
                 _ => false,
             };
@@ -573,7 +573,7 @@ impl Actions {
         let before = self.sent.len();
         self.sent.retain(|sent| {
             let current = match &sent.target {
-                Target::Lead(id) => model.lead(id).is_some_and(|lead| Some(&lead.display_state) == sent.state.as_ref()),
+                Target::Lead(id) => model.lead(id).is_some_and(|lead| Some(lead.display_state) == sent.state),
                 target => model.awaits_answer(target),
             };
             current && clock - sent.at < sent_for(&sent.target)
@@ -599,7 +599,7 @@ impl Actions {
         match result {
             Ok(reply) => {
                 if action.hides {
-                    self.sent.push(Sent { target: action.target.clone(), at: clock, state: action.state.clone() });
+                    self.sent.push(Sent { target: action.target.clone(), at: clock, state: action.state });
                 }
                 return Some((action, reply));
             }
