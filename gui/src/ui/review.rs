@@ -8,7 +8,7 @@ use super::change_glyph;
 use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
 use super::sheet::{asked, body, kind_line, kvline, shows_cost, title};
-use crate::api::{Lead, LeadChange};
+use crate::api::{Lead, LeadChange, PullRequest};
 use crate::app::{Mode, State};
 use crate::copy::{self, CopyItem};
 use crate::model::{self, ChangeLook};
@@ -19,14 +19,14 @@ use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
-    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, p));
+    let prs = reading::change_prs(&lead.changes);
+    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, &prs, p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
     if !lead.recorded.is_empty() {
         out = out.child(recorded(s, lead, p));
     }
-    out = out.children(touched(s, lead, false, p));
     if s.dock.mode == Mode::Feedback {
         let who = model::at_handle(&lead.handle);
         let field = text_input(&s.dock.steer, serif(16.5, 400.0).lh(25.6))
@@ -50,17 +50,20 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 /// The top of a finished lead's sheet: the kind line (`named` when the report names something
-/// to review, else `unnamed`), the title, the cost, what to review as chips, then the report.
-/// Memoised on what it shows, so a report's paths are checked once rather than every frame.
-pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, unnamed: &'static str, p: &Palette) -> El {
+/// to review, else `unnamed`), the title, the cost, what to review as chips (a PR's state from
+/// `prs`), then the report. Memoised on what it shows, so a report's paths are checked once
+/// rather than every frame.
+pub(super) fn reported(
+    s: &State,
+    lead: &Lead,
+    key: &str,
+    named: &'static str,
+    unnamed: &'static str,
+    prs: &[PullRequest],
+    p: &Palette,
+) -> El {
     let (label, handle) = (model::label(lead), model::lead_handle(lead));
     let asked_or_brief = s.asked_or_brief_line(lead);
-    let prs: Vec<_> = lead
-        .changes
-        .iter()
-        .filter_map(|c| c.pr.as_ref())
-        .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
-        .collect();
     let deps = (
         lead.result.clone(),
         s.linking().version,
@@ -82,7 +85,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }
         if !reading.items.is_empty() {
-            out = out.child(read_chips("read", &reading.items, &lead.changes, home, p).pt(20.0));
+            out = out.child(read_chips("read", &reading.items, prs, home, p).pt(20.0));
         }
         if !reading.report.is_empty() {
             out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
@@ -120,7 +123,7 @@ enum Press {
     Web(String),
 }
 
-fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> Chip {
+fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> Chip {
     match item {
         ReadItem::File(path) => Chip {
             glyph: &theme::DOC,
@@ -132,7 +135,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
             copy: CopyItem::new("path", path.display().to_string()),
         },
         ReadItem::Pr(link) => {
-            let pr = reading::pr_of(changes, link);
+            let pr = reading::pr_of(prs, link);
             let (glyph, tint) = pr.map_or((&theme::PR, p.ink2), |pr| change_glyph(ChangeLook::of_pr(pr), p));
             let mut under = vec![link.repo.as_str()];
             under.extend(pr.map(reading::pr_words).unwrap_or_default());
@@ -149,12 +152,12 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
     }
 }
 
-fn read_chips(name: &str, items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> El {
+fn read_chips(name: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
     let mut chips = row().key(name).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
         let key = format!("{name}-{at}");
         let part = |name: &str| format!("{key}/{name}");
-        let Chip { glyph, tint, name, under, label, press, copy } = chip(item, changes, home, p);
+        let Chip { glyph, tint, name, under, label, press, copy } = chip(item, prs, home, p);
         let words = col()
             .key(part("words"))
             .grow(1.0)
@@ -264,41 +267,46 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
     out.child(list)
 }
 
-/// What the lead touched across every run, from `lead.artifacts`: on a closed sheet its PRs as
-/// chips, then its own commits, then the files; on a done sheet, whose review card already shows
-/// the changes, only the files. None until a reply comes, or when it holds nothing to show.
-pub(super) fn touched(s: &State, lead: &Lead, closed: bool, p: &Palette) -> Option<El> {
+/// What a closed lead touched across every run, from `lead.artifacts`: the PRs in `prs` the
+/// report's chips don't already show, then its own commits, then the files. None until a reply
+/// comes, and empty when it holds nothing to show. Memoised like `reported`, whose chips it reads.
+pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) -> Option<El> {
     let artifacts = s.artifacts(lead)?;
-    let home = &s.linking().home_dir;
-    let mut parts = Vec::new();
-    if closed {
-        let prs: Vec<ReadItem> = artifacts
-            .changes
+    let open = s.touched_files_open(lead);
+    let deps = (lead.result.clone(), s.linking().version, format!("{artifacts:?}"), open);
+    Some(memo(format!("touched-{}", lead.session_id), deps, || {
+        let home = &s.linking().home_dir;
+        let reading = Reading::of(lead.result.trim(), home);
+        let in_report = |pr: &PullRequest| {
+            let url = pr.url.trim_end_matches('/');
+            reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
+        };
+        let items: Vec<ReadItem> = prs
             .iter()
-            .filter_map(|change| {
-                let pr = change.pr.as_ref().filter(|pr| !pr.url.is_empty())?;
+            .filter(|pr| !in_report(pr))
+            .map(|pr| {
                 let link = reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| link);
-                Some(ReadItem::Pr(link.unwrap_or_else(|| reading::PrLink {
-                    url: pr.url.clone(),
-                    repo: review::repo_name(change).to_string(),
-                    number: pr.number,
-                })))
+                ReadItem::Pr(link.unwrap_or_else(|| {
+                    let change = artifacts.changes.iter().find(|change| change.pr.as_ref().is_some_and(|own| own.url == pr.url));
+                    reading::PrLink { url: pr.url.clone(), repo: change.map_or("", review::repo_name).to_string(), number: pr.number }
+                }))
             })
             .collect();
-        if !prs.is_empty() {
-            parts.push(read_chips("touched-pr", &prs, &artifacts.changes, home, p));
+        let mut parts = Vec::new();
+        if !items.is_empty() {
+            parts.push(read_chips("touched-pr", &items, prs, home, p));
         }
         for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
         }
-    }
-    if !artifacts.files.is_empty() {
-        parts.push(touched_files(&artifacts.files, s.touched_files_open(lead), home, p));
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    Some(col().key("touched").w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts))
+        if !artifacts.files.is_empty() {
+            parts.push(touched_files(&artifacts.files, open, home, p));
+        }
+        if parts.is_empty() {
+            return col().key("touched-none");
+        }
+        col().key("touched").w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts)
+    }))
 }
 
 /// The files the lead wrote or edited, newest first, each opening by the `paths` rules: the

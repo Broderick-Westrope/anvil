@@ -227,7 +227,7 @@ pub enum Read {
     Messages(String),
     /// `message.list_user` for a lead's brief.
     Brief(String),
-    /// `lead.artifacts` for a done or closed lead's Touched section.
+    /// `lead.artifacts` for a closed lead's Touched section and PR chips.
     Artifacts(String),
     /// `lead.mark_viewed` for a lead at an activity time: the server's `lead.changed` clears the
     /// dot, and a failure comes back (the contract's reason, such as `forbidden`) so the mark is

@@ -368,13 +368,14 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
 }
 
 /// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
-/// closed lead): its brief, cost and what it reported. The server drops a closed lead's
-/// changes, so none show.
+/// closed lead): its brief, cost and what it reported, then Touched. The server drops a closed
+/// lead's changes, so its PR chips take their state from `lead.artifacts`.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
+    let prs = s.artifacts(lead).map(crate::touched::prs).unwrap_or_default();
     col()
         .key("focus-closed")
         .w_full()
-        .child(super::review::reported(s, lead, "closed-result", word, word, p))
-        .children(super::review::touched(s, lead, true, p))
+        .child(super::review::reported(s, lead, "closed-result", word, word, &prs, p))
+        .children(super::review::touched(s, lead, &prs, p))
 }

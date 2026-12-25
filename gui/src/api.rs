@@ -255,6 +255,9 @@ pub struct LeadCommit {
 pub struct LeadArtifacts {
     pub changes: Vec<LeadChange>,
     pub recorded: Vec<LeadChange>,
+    /// PRs the lead's reports name across every run, with their state when the host could look
+    /// it up, leaving out those on `changes[].pr`.
+    pub prs: Vec<PullRequest>,
     /// The files the lead and its specialists wrote or edited, newest `last_at` first.
     pub files: Vec<TouchedFile>,
 }

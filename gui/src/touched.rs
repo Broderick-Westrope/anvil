@@ -1,11 +1,11 @@
-//! What a done or closed lead touched across every run, for its sheet's Touched section:
-//! `lead.artifacts` read from its chief's host once the selection holds, kept on the lead's
-//! `review::Review`.
+//! What a closed lead touched across every run, for its sheet's Touched section and its report's
+//! PR chips: `lead.artifacts` read from its chief's host once the selection holds, kept on the
+//! lead's `review::Review`. A done lead's review card already shows its changes, so it isn't read.
 
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{DisplayState, Lead, LeadArtifacts};
+use crate::api::{Lead, LeadArtifacts, PullRequest};
 use crate::app::State;
 use crate::model::Target;
 
@@ -13,17 +13,16 @@ use crate::model::Target;
 pub const FILES_SHOWN: usize = 8;
 
 impl State {
-    /// The selected lead whose sheet has a Touched section: a done lead's or a closed one's.
+    /// The selected lead whose sheet has a Touched section: a closed one.
     fn touched_lead(&self) -> Option<&Lead> {
         match self.selected.as_ref()? {
-            Target::Lead(id) => self.model.lead(id).filter(|lead| lead.display_state == DisplayState::Done),
             Target::Closed(id) => self.home.lead(id),
             _ => None,
         }
     }
 
-    /// Reads what the selected done or closed lead touched once the selection has held: one
-    /// read in flight per lead, and again on a later selection.
+    /// Reads what the selected closed lead touched once the selection has held: one read in
+    /// flight per lead, and again on a later selection.
     pub fn read_artifacts(&mut self) {
         let Some((lead, chief)) = self.touched_lead().map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone())) else {
             return;
@@ -41,12 +40,14 @@ impl State {
         review.artifacts_reading = true;
     }
 
-    /// `lead.artifacts` came back: shown until a later reply; a failure leaves the section out
-    /// until a later selection reads it again.
+    /// `lead.artifacts` came back: shown until a later reply; a failure keeps the last one, and a
+    /// later selection reads again.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
-        review.artifacts = artifacts;
+        if artifacts.is_some() {
+            review.artifacts = artifacts;
+        }
         true
     }
 
@@ -66,6 +67,18 @@ impl State {
         let review = self.reviews.entry(lead).or_default();
         review.files_open = !review.files_open;
     }
+}
+
+/// Every PR the lead's artifacts know: those on its changes, then those its reports name.
+pub fn prs(artifacts: &LeadArtifacts) -> Vec<PullRequest> {
+    let mut out: Vec<PullRequest> = Vec::new();
+    for pr in artifacts.changes.iter().filter_map(|change| change.pr.as_ref()).chain(&artifacts.prs) {
+        let url = pr.url.trim_end_matches('/');
+        if !url.is_empty() && !out.iter().any(|seen| seen.url.trim_end_matches('/').eq_ignore_ascii_case(url)) {
+            out.push(pr.clone());
+        }
+    }
+    out
 }
 
 /// "1 edit", "3 edits".
@@ -125,21 +138,45 @@ mod tests {
         rt.frame(1.0 / 60.0);
     }
 
+    fn muninn() -> Target {
+        Target::Closed("lead-muninn".into())
+    }
+
+    fn chip_under(rt: &rune::Runtime<State>, key: &str) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("{key}/under"))).and_then(|e| e.text)
+    }
+
+    fn chip_names(rt: &rune::Runtime<State>, name: &str) -> Vec<String> {
+        let prefix = format!("{name}-");
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with(&prefix) && key.ends_with("/name")))
+            .filter_map(|e| e.text)
+            .collect()
+    }
+
     #[test]
-    fn a_done_lead_reads_what_it_touched_once_the_selection_holds() {
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
+    fn a_closed_lead_reads_what_it_touched_once_the_selection_holds() {
+        let mut rt = runtime(muninn());
         assert!(reads(&rt).is_empty(), "nothing read before the selection holds");
         dwell(&mut rt);
-        assert_eq!(reads(&rt), [("/tmp/anvil-fixture/chief.sock".to_string(), json!({"session_id": "lead-lint"}))]);
+        assert_eq!(reads(&rt), [("/tmp/anvil-fixture/chief.sock".to_string(), json!({"session_id": "lead-muninn"}))]);
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 1, "one read in flight");
     }
 
     #[test]
-    fn a_closed_lead_reads_what_it_touched_too() {
-        let mut rt = runtime(Target::Closed("lead-muninn".into()));
+    fn a_done_lead_reads_nothing_and_its_sheet_has_no_touched_section() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
         dwell(&mut rt);
-        assert_eq!(reads(&rt).iter().map(|(_, params)| params.clone()).collect::<Vec<_>>(), [json!({"session_id": "lead-muninn"})]);
+        rt.frame(1.0);
+        assert!(reads(&rt).is_empty(), "the review card already shows its changes");
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            s.reviews.entry("lead-lint".into()).or_default().artifacts =
+                Some(serde_json::from_value(files(&["/w/tally/lint.go"])).unwrap());
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("touched").is_none());
     }
 
     #[test]
@@ -150,56 +187,85 @@ mod tests {
     }
 
     #[test]
-    fn a_done_sheet_lists_the_files_with_their_edits() {
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
+    fn a_closed_sheet_lists_the_files_with_their_edits() {
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
         assert!(rt.find("touched").is_none(), "nothing before the reply");
-        feed(&mut rt, "lead-lint", Some(files(&["/w/tally/lint.go", "/w/tally/lint_test.go"])));
+        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"])));
         let all = texts(&rt);
-        assert!(all.iter().any(|t| t == "/w/tally/lint.go") && all.iter().any(|t| t == "/w/tally/lint_test.go"), "{all:?}");
+        assert!(all.iter().any(|t| t == "/w/muninn/sync.go") && all.iter().any(|t| t == "/w/muninn/sync_test.go"), "{all:?}");
         assert!(all.iter().any(|t| t == "3 edits"), "{all:?}");
     }
 
     #[test]
-    fn a_closed_sheet_lists_its_pr_commits_and_files() {
-        let mut rt = runtime(Target::Closed("lead-muninn".into()));
+    fn a_closed_sheet_lists_its_prs_then_commits_then_files() {
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
         let mut artifacts = files(&["/w/muninn/sync.go"]);
         artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn", "branch": "fix-sync",
             "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged"},
             "commits": [{"sha": "4be1c0d9e8f7", "subject": "Retry slow fetches", "pushed": true}]}]);
+        artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open", "checks": "success"}]);
         feed(&mut rt, "lead-muninn", Some(artifacts));
         let all = texts(&rt);
-        for want in ["PR #88", "example/muninn · Merged", "4be1c0d", "Retry slow fetches", "/w/muninn/sync.go"] {
+        for want in ["4be1c0d", "Retry slow fetches", "/w/muninn/sync.go"] {
             assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
         }
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/muninn · Merged"));
+        assert_eq!(chip_under(&rt, "touched-pr-1").as_deref(), Some("example/docs · Open · checks passing"));
     }
 
     #[test]
-    fn a_failed_read_leaves_the_section_out_and_reads_again_on_a_later_selection() {
-        let lint = Target::Lead("lead-lint".into());
-        let mut rt = runtime(lint.clone());
+    fn the_reports_pr_chip_takes_its_state_from_the_artifacts_and_touched_leaves_it_out() {
+        let mut rt = runtime(muninn());
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-muninn") {
+                lead.result =
+                    "Fixed it.\n\n- Follow-up: https://github.com/example/muninn/pull/90\n- Docs: https://github.com/example/docs/pull/7"
+                        .into();
+            }
+        });
         dwell(&mut rt);
-        feed(&mut rt, "lead-lint", None);
-        assert!(rt.find("touched").is_none());
-        rt.frame(1.0);
-        assert_eq!(reads(&rt).len(), 1, "not again while the selection holds");
-        reselect(&mut rt, lint);
-        assert_eq!(reads(&rt).len(), 1, "not before it holds");
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn"), "no state before the reply");
+        let mut artifacts = files(&["/w/muninn/sync.go"]);
+        artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn",
+            "pr": {"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "closed"}}]);
+        artifacts["prs"] = json!([
+            {"number": 90, "url": "https://github.com/example/muninn/pull/90", "state": "merged"},
+            {"number": 91, "url": "https://github.com/example/muninn/pull/91", "state": "open"}
+        ]);
+        feed(&mut rt, "lead-muninn", Some(artifacts));
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn · Merged"), "from prs");
+        assert_eq!(chip_under(&rt, "read-1").as_deref(), Some("example/docs · Closed"), "from changes");
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #91"], "the report's chips aren't repeated");
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_last_reply_and_reads_again_on_a_later_selection() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "again on the next selection");
+        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"), "the last reply shows while the read is out");
+        feed(&mut rt, "lead-muninn", None);
+        assert!(texts(&rt).iter().any(|t| t == "/w/muninn/sync.go"), "a failed read keeps the last reply");
+        rt.frame(1.0);
+        assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
+        reselect(&mut rt, muninn());
+        assert_eq!(reads(&rt).len(), 2, "not before it holds");
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 3, "again on a later selection");
     }
 
     #[test]
-    fn a_later_selection_reads_again_and_keeps_the_last_reply_meanwhile() {
-        let lint = Target::Lead("lead-lint".into());
-        let mut rt = runtime(lint.clone());
+    fn a_failed_first_read_leaves_the_section_out() {
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
-        feed(&mut rt, "lead-lint", Some(files(&["/w/tally/lint.go"])));
-        reselect(&mut rt, lint);
-        dwell(&mut rt);
-        assert_eq!(reads(&rt).len(), 2);
-        assert!(texts(&rt).iter().any(|t| t == "/w/tally/lint.go"), "the last reply shows while the read is out");
+        feed(&mut rt, "lead-muninn", None);
+        assert!(rt.find("touched").is_none());
     }
 
     #[test]
@@ -207,9 +273,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let doc = dir.path().join("notes.md");
         std::fs::write(&doc, "# Notes").unwrap();
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
-        feed(&mut rt, "lead-lint", Some(files(&[&doc.display().to_string()])));
+        feed(&mut rt, "lead-muninn", Some(files(&[&doc.display().to_string()])));
         rt.click("touched-file-0");
         let real = std::fs::canonicalize(&doc).unwrap();
         assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", real.display())]);
@@ -217,10 +283,10 @@ mod tests {
 
     #[test]
     fn more_than_eight_files_open_past_the_eighth_on_more() {
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
-        let paths: Vec<String> = (0..11).map(|at| format!("/w/tally/f{at}.go")).collect();
-        feed(&mut rt, "lead-lint", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
+        let paths: Vec<String> = (0..11).map(|at| format!("/w/muninn/f{at}.go")).collect();
+        feed(&mut rt, "lead-muninn", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
         assert!(rt.find("touched-file-7").is_some() && rt.find("touched-file-8").is_none());
         assert!(texts(&rt).iter().any(|t| t == "+3 more"));
         rt.click("touched-more");
@@ -233,7 +299,7 @@ mod tests {
 
     #[test]
     fn touched_state_of_leads_that_left_is_forgotten_and_closed_ones_kept() {
-        let mut rt = runtime(Target::Closed("lead-muninn".into()));
+        let mut rt = runtime(muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
         rt.state.reviews.insert("lead-gone".into(), crate::review::Review::default());

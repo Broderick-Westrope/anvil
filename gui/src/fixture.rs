@@ -652,7 +652,7 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
             "session_id": "lead-muninn", "chief_session_id": "chief-topics", "handle": "muninn-sync",
             "label": "Fix muninn sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
             "state_since": ago(18), "closed_at": ago(18), "last_activity_at": ago(18), "unseen": true, "cost": 2.01, "created_at": ago(98),
-            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- One PR, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered."
+            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- The fetch timeout landed first: https://github.com/example/muninn/pull/86\n- One PR for the sync, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered."
         },
         {
             "session_id": "lead-hero", "chief_session_id": "chief-topics", "handle": "dad-hero",
@@ -672,26 +672,11 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
     .expect("fixture closed leads")
 }
 
-/// What `lead.artifacts` returns for the done `lead-lint` (ten files, so two sit behind "+2
-/// more") and the closed `lead-muninn` (its merged PR, its commits and its files).
+/// What `lead.artifacts` returns for the closed `lead-muninn`: its sync PR, which only Touched
+/// shows, the merged timeout PR its report links, which its chip shows, its commits and files.
 pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
     let ago = |minutes: i64| NOW - minutes * MIN;
     let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 40), "last_at": ago(minutes), "edits": edits});
-    let lint: Vec<Value> = [
-        ("lint/rules/gate-owner.yaml", 14, 4),
-        ("lint/config.go", 16, 2),
-        ("lint/config_test.go", 17, 3),
-        ("lint/severity.go", 21, 1),
-        ("lint/severity_test.go", 22, 2),
-        ("lint/rules/rules.go", 25, 1),
-        ("docs/lint.md", 28, 1),
-        ("lint/rollout.go", 31, 2),
-        ("lint/rollout_test.go", 33, 1),
-        ("CHANGELOG.md", 36, 1),
-    ]
-    .iter()
-    .map(|(path, minutes, edits)| file(&format!("/Users/brodie/wt/tally-lint/{path}"), *minutes, *edits))
-    .collect();
     let muninn = json!({
         "changes": [{
             "repo": "/Users/brodie/dev/muninn", "worktree": "/Users/brodie/wt/muninn-sync", "branch": "fix/slow-fetch", "base": "main",
@@ -701,13 +686,14 @@ pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
                 {"sha": "b2e98f1a4c6d3e5f7a9b0c1d2e3f4a5b6c7d8e9f", "subject": "Test sync against a slow remote", "committed_at": ago(52), "pushed": true}
             ]
         }],
+        "prs": [{"number": 86, "url": "https://github.com/example/muninn/pull/86", "state": "merged", "checks": "success", "review_decision": "approved"}],
         "files": [
             file("/Users/brodie/wt/muninn-sync/sync/fetch.go", 40, 5),
             file("/Users/brodie/wt/muninn-sync/sync/fetch_test.go", 44, 3),
             file("/Users/brodie/wt/muninn-sync/sync/tick.go", 60, 1)
         ]
     });
-    [("lead-lint", json!({"files": lint})), ("lead-muninn", muninn)]
+    [("lead-muninn", muninn)]
         .into_iter()
         .map(|(lead, value)| (lead.to_string(), serde_json::from_value(stretch(value)).expect("fixture artifacts")))
         .collect()
