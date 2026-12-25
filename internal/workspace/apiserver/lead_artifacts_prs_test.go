@@ -25,13 +25,14 @@ import (
 type runner = func(ctx context.Context, dir string, args ...string) (string, error)
 
 // startChiefWith is startChief reading changes with git and gh, giving a
-// lead.artifacts read deadline (0 keeps the server's).
-func startChiefWith(t *testing.T, git, gh runner, deadline time.Duration) *harness {
+// lead.artifacts read deadline (0 keeps the server's) and notes roots.
+func startChiefWith(t *testing.T, git, gh runner, deadline time.Duration, notesRoots ...string) *harness {
 	t.Helper()
 	f := branchfixture.New(t)
 	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
 	require.NoError(t, err)
 	f.Config.Overrides().ChiefSessionID = chief.ID
+	f.Config.Config().Options.NotesRoots = notesRoots
 	return serveFixture(t, f, func(s *apiserver.Server) {
 		apiserver.TreatPeersAs(s, false)
 		apiserver.ReadChangesWith(s, git, gh)
@@ -326,4 +327,25 @@ func TestALeadsArtifactsArePartialWhenGHCannotLookAPRUp(t *testing.T) {
 		{Number: 6, URL: "https://github.com/tally/ferry/pull/6"},
 	}, got.PRs)
 	require.True(t, got.Partial, "gh couldn't look 5 up, so its state is unknown")
+}
+
+func TestALeadsArtifactsListAPROnlyARecordedChangeHolds(t *testing.T) {
+	notes := resolvedTempDir(t)
+	gh := ghByArg(map[string]string{"main": prOf(7, "OPEN"), "https://github.com/tally/ferry/pull/7": prOf(7, "OPEN")})
+	h := startChiefWith(t, apiserver.RunGit, gh, 0, notes)
+	_, leadID := chiefWithLead(t, h)
+	file := repoWithFile(t, notes, "main", "finding.md")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", notes, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+	leadReport(t, h, leadID, "msg-2$$call-2", "Opened https://github.com/tally/ferry/pull/7.", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Empty(t, got.Changes)
+	require.Len(t, got.Recorded, 1)
+	require.Equal(t, 7, got.Recorded[0].PR.Number)
+	require.Equal(t, []api.PullRequest{
+		{Number: 7, URL: "https://github.com/tally/ferry/pull/7", State: "open", Base: "main", Checks: "success", ReviewDecision: "approved"},
+	}, got.PRs, "no returned change holds it")
 }

@@ -164,13 +164,13 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 		return out, nil
 	}
 	changes, readErr := s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
 	mined := slices.DeleteFunc(reportedPRs(reports), func(pr api.PullRequest) bool {
-		return slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
+		return slices.ContainsFunc(out.Changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
 	})
 	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
 	out.PRs = prs
 	out.Partial = readErr != nil || prErr != nil || readCtx.Err() != nil
-	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
 	return out, nil
 }
 
