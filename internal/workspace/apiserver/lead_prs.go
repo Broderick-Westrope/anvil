@@ -6,17 +6,20 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
 var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
 
-// reportedPRs are the GitHub pull requests reports name, each once, first
-// named first, holding only their number and URL.
-func reportedPRs(reports []string) []api.PullRequest {
+// reportedPRs are the GitHub pull requests the lead's own reports name,
+// each once, first named first, holding only their number and URL. A
+// stored result also quotes the call's task, steers and follow-ups, which
+// the lead didn't write.
+func reportedPRs(results []string) []api.PullRequest {
 	var out []api.PullRequest
-	for _, report := range reports {
-		for _, m := range prURL.FindAllStringSubmatch(report, -1) {
+	for _, result := range results {
+		for _, m := range prURL.FindAllStringSubmatch(agent.ReportText(result), -1) {
 			number, err := strconv.Atoi(m[1])
 			if err != nil || slices.ContainsFunc(out, func(pr api.PullRequest) bool { return pr.URL == m[0] }) {
 				continue

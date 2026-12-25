@@ -15,6 +15,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/config"
+	"github.com/Broderick-Westrope/anvil/internal/jobevents"
 	"github.com/Broderick-Westrope/anvil/internal/jobstore"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/pubsub"
@@ -547,7 +548,7 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 	if errors.Is(err, ErrRestarting) {
 		resp := fantasy.NewTextResponse(restartedCallText)
 		if tc.handle != "" {
-			resp.Content += "\n\nsubagent_id: " + tc.handle
+			resp.Content += handleLine + tc.handle
 		}
 		return fantasy.ToolResponse{}, &stoppedCall{resp: resp}
 	}
@@ -580,12 +581,44 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 		resp.Content += "\n\n" + summary
 	}
 	if len(tc.unreadFollowUps) > 0 {
-		resp.Content += "\n\nFollow-ups the subagent never read (it reads them when resumed):\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
+		resp.Content += "\n\n" + unreadFollowUpsHeader + "\n- " + strings.Join(tc.unreadFollowUps, "\n- ")
 	}
 	if tc.handle != "" {
-		resp.Content += "\n\nsubagent_id: " + tc.handle
+		resp.Content += handleLine + tc.handle
 	}
 	return resp, nil
+}
+
+// The openings of the sections response appends to the subagent's output,
+// each after a blank line.
+const (
+	recoveredPrefix       = "recovered after "
+	injectedHeader        = "Injected during this run:"
+	unreadFollowUpsHeader = "Follow-ups the subagent never read (it reads them when resumed):"
+	handleLine            = "\n\nsubagent_id: "
+)
+
+var appendedSections = []string{
+	"\n\n" + recoveredPrefix,
+	"\n\n" + jobevents.JobsBlockOpen,
+	"\n\n" + killedWithClose,
+	"\n\n" + injectedHeader,
+	"\n\n" + unreadFollowUpsHeader,
+	handleLine,
+}
+
+// ReportText is the subagent's own report in a background call's stored
+// result: its notice's body up to the first section Anvil appended, which
+// may quote steers, follow-ups and jobs the subagent didn't write.
+func ReportText(result string) string {
+	body := jobevents.SubagentResultBody(result)
+	end := len(body)
+	for _, opening := range appendedSections {
+		if i := strings.Index(body, opening); i >= 0 {
+			end = min(end, i)
+		}
+	}
+	return body[:end]
 }
 
 // recordTaskCall stores a new subagent's identity, and every call's link
@@ -838,7 +871,7 @@ func (tc *taskCall) recoveryLine() string {
 	if n > 1 {
 		noun = "failures"
 	}
-	return fmt.Sprintf("recovered after %d transient %s: %s", n, noun, strings.Join(tc.recoveries, ", "))
+	return recoveredPrefix + fmt.Sprintf("%d transient %s: %s", n, noun, strings.Join(tc.recoveries, ", "))
 }
 
 // injectionSummary lists what was injected into the child during the call.
@@ -855,7 +888,7 @@ func injectionSummary(delivered []message.InjectionContent) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "Injected during this run:\n" + strings.Join(lines, "\n")
+	return injectedHeader + "\n" + strings.Join(lines, "\n")
 }
 
 func injectionSummaryLine(inj message.InjectionContent) string {

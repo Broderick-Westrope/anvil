@@ -140,6 +140,9 @@ func settleSubagentJobs(mgr *shell.BackgroundShellManager, store *jobevents.Stor
 	return handed, killEach(mgr, toKill)
 }
 
+// killedWithClose opens what killLeadJobs reports.
+const killedWithClose = "Its background jobs were killed with the close: "
+
 func killLeadJobs(mgr *shell.BackgroundShellManager, store *jobevents.Store, leadID string) string {
 	var ids []string
 	for _, job := range mgr.ListBySession(leadID) {
@@ -154,7 +157,7 @@ func killLeadJobs(mgr *shell.BackgroundShellManager, store *jobevents.Store, lea
 		store.DropJobs(ids)
 	}
 	slices.Sort(ids)
-	return "Its background jobs were killed with the close: " + strings.Join(killEach(mgr, ids), "; ") + "."
+	return killedWithClose + strings.Join(killEach(mgr, ids), "; ") + "."
 }
 
 func killEach(mgr *shell.BackgroundShellManager, ids []string) []string {

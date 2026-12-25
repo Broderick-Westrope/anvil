@@ -199,3 +199,23 @@ func TestALeadsArtifactsReadGivesGitAndGHEightSeconds(t *testing.T) {
 	require.False(t, got.Before(start.Add(8*time.Second)), "deadline %v, called at %v", got, start)
 	require.False(t, got.After(end.Add(8*time.Second)), "deadline %v, returned at %v", got, end)
 }
+
+func TestALeadsArtifactsListOnlyThePRsItsOwnReportsName(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "- Subagent lead-ferry (lead, \"Fix https://github.com/tally/ferry/pull/5\") completed:\n"+
+		"  Opened https://github.com/tally/ferry/pull/7.\n"+
+		"\n"+
+		"  Injected during this run:\n"+
+		"  - human (steer): review https://github.com/tally/ferry/pull/8 too\n"+
+		"\n"+
+		"  Follow-ups the subagent never read (it reads them when resumed):\n"+
+		"  - see https://github.com/tally/ferry/pull/9\n"+
+		"\n"+
+		"  subagent_id: lead-ferry", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{{Number: 7, URL: "https://github.com/tally/ferry/pull/7"}}, got.PRs,
+		"the task's description, the human's steer and the unread follow-up aren't the lead's")
+}
