@@ -12,6 +12,10 @@ use crate::model::Target;
 /// Files the Touched section shows before its "+N more".
 pub const FILES_SHOWN: usize = 8;
 
+/// How long after a whole reply a later selection doesn't read again, in seconds of the window
+/// clock: the read costs the host git and `gh`.
+pub const ARTIFACTS_FRESH: f64 = 60.0;
+
 impl State {
     /// The selected lead whose sheet has a Touched section: a closed one.
     fn touched_lead(&self) -> Option<&Lead> {
@@ -22,13 +26,18 @@ impl State {
     }
 
     /// Reads what the selected closed lead touched once the selection has held: one read in
-    /// flight per lead, and again on a later selection.
+    /// flight per lead, and again on a later selection unless a whole reply came within
+    /// [`ARTIFACTS_FRESH`].
     pub fn read_artifacts(&mut self) {
         let Some((lead, chief)) = self.touched_lead().map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone())) else {
             return;
         };
         let review = self.reviews.get(&lead);
-        let read = review.is_none_or(|review| !review.artifacts_reading && review.artifacts_asked != Some(self.chosen_at));
+        let read = review.is_none_or(|review| {
+            !review.artifacts_reading
+                && review.artifacts_asked != Some(self.chosen_at)
+                && review.artifacts_whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH)
+        });
         if !read || !self.dwelt() {
             return;
         }
@@ -45,6 +54,9 @@ impl State {
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
+        if artifacts.as_ref().is_some_and(|reply| !reply.partial) {
+            review.artifacts_whole_at = Some(self.clock);
+        }
         match (artifacts, review.artifacts.as_mut()) {
             (Some(reply), Some(last)) if reply.partial && !last.partial => last.files = reply.files,
             (Some(reply), _) => review.artifacts = Some(reply),
@@ -264,10 +276,25 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_reply_isnt_read_again_for_a_minute() {
+        let mut rt = runtime(muninn());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 1, "not again within a minute of a whole reply");
+        rt.frame(ARTIFACTS_FRESH);
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 2, "again once a minute has passed");
+    }
+
+    #[test]
     fn a_failed_read_keeps_the_last_reply_and_reads_again_on_a_later_selection() {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        rt.frame(ARTIFACTS_FRESH);
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "again on the next selection");
@@ -297,6 +324,7 @@ mod tests {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+        rt.frame(ARTIFACTS_FRESH);
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         let mut partial = files(&["/w/muninn/later.go", "/w/muninn/sync.go"]);
@@ -337,6 +365,7 @@ mod tests {
         feed(&mut rt, "lead-muninn", Some(first));
         reselect(&mut rt, muninn());
         dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 2, "a partial reply is read again on the next selection");
         let mut second = files(&["/w/muninn/later.go"]);
         second["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         second["partial"] = json!(true);
@@ -351,6 +380,7 @@ mod tests {
         let mut rt = runtime(muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+        rt.frame(ARTIFACTS_FRESH);
         reselect(&mut rt, muninn());
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/later.go"])));
@@ -365,6 +395,9 @@ mod tests {
         dwell(&mut rt);
         feed(&mut rt, "lead-muninn", None);
         assert!(rt.find("touched").is_none());
+        reselect(&mut rt, muninn());
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 2, "a failed read is read again on the next selection");
     }
 
     #[test]

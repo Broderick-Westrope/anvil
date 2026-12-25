@@ -25,6 +25,8 @@ pub struct Review {
     /// read is still out.
     pub artifacts_asked: Option<f64>,
     pub artifacts_reading: bool,
+    /// When the last whole (not partial) `lead.artifacts` reply came, on the window clock.
+    pub artifacts_whole_at: Option<f64>,
     /// Whether the Touched files show past the first `touched::FILES_SHOWN`.
     pub files_open: bool,
 }
