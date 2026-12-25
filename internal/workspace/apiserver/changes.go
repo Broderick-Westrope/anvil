@@ -160,11 +160,12 @@ func existingDir(path string) string {
 }
 
 // toplevel returns the toplevel of the worktree dir lies in, "" when it
-// lies in no repo, and an error when git couldn't tell.
+// lies in no repo or no longer exists, and an error when git couldn't
+// tell.
 func (r changeReader) toplevel(ctx context.Context, dir string) (string, error) {
 	top, err := r.git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		if strings.Contains(err.Error(), "not a git repository") {
+		if errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "not a git repository") {
 			return "", nil
 		}
 		return "", fmt.Errorf("find the worktree of %s: %w", dir, err)

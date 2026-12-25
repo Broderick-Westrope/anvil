@@ -2,6 +2,7 @@ package apiserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/agent/tools"
 	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/testutil/branchfixture"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiserver"
@@ -218,4 +220,25 @@ func TestALeadsArtifactsListOnlyThePRsItsOwnReportsName(t *testing.T) {
 
 	require.Equal(t, []api.PullRequest{{Number: 7, URL: "https://github.com/tally/ferry/pull/7"}}, got.PRs,
 		"the task's description, the human's steer and the unread follow-up aren't the lead's")
+}
+
+func TestAClosedLeadsArtifactsAreWholeOnceItsWorktreeIsRemoved(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(map[string]string{"https://github.com/tally/ferry/pull/4": prOf(4, "MERGED")}), 0)
+	_, leadID := chiefWithLead(t, h)
+	removed := filepath.Join(resolvedTempDir(t), "worktree")
+	input, err := json.Marshal(map[string]string{"command": "gh pr create", "working_dir": removed})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "b1", Name: tools.BashToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	leadReport(t, h, leadID, "msg-2$$call-2", "Opened https://github.com/tally/ferry/pull/4.", 200)
+	closeLead(t, h, leadID)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{
+		{Number: 4, URL: "https://github.com/tally/ferry/pull/4", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
+	}, got.PRs)
+	require.False(t, got.Partial, "a removed worktree is no repo, not a failed read")
 }
