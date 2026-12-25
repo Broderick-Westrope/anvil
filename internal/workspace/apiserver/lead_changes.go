@@ -184,10 +184,10 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 	}
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls() {
-			switch {
-			case call.Name == tools.BashToolName:
+			switch call.Name {
+			case tools.BashToolName:
 				w.shell(call, dir)
-			case call.Name == agent.TaskToolName:
+			case agent.TaskToolName:
 				// A failed task call may still have a child that wrote, and a
 				// later resume writes in that same child.
 				w.queue = append(w.queue, w.s.ws.CreateAgentToolSessionID(msg.ID, call.ID))
