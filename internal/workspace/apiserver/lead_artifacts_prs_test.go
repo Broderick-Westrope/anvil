@@ -349,3 +349,16 @@ func TestALeadsArtifactsListAPROnlyARecordedChangeHolds(t *testing.T) {
 		{Number: 7, URL: "https://github.com/tally/ferry/pull/7", State: "open", Base: "main", Checks: "success", ReviewDecision: "approved"},
 	}, got.PRs, "no returned change holds it")
 }
+
+func TestALeadsArtifactsKeepTheURLItsReportNamesOnAPRGHRead(t *testing.T) {
+	gh := ghByArg(map[string]string{"https://github.com/Tally/Ferry/pull/8": prOf(8, "MERGED")})
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "Merged https://github.com/Tally/Ferry/pull/8.", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{
+		{Number: 8, URL: "https://github.com/Tally/Ferry/pull/8", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"},
+	}, got.PRs, "a client matches the PR to the report's text by its URL")
+}

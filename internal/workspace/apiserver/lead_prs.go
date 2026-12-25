@@ -35,7 +35,7 @@ func reportedPRs(results []string) []api.PullRequest {
 
 // pullRequests reads each of prs with gh run in dir, the last named first
 // so a deadline leaves the oldest unread, keeping one gh couldn't read as
-// it is. The error joins why gh couldn't look a pull request up, leaving
+// it is and each one's URL as named. The error joins why gh couldn't look a pull request up, leaving
 // out one it found doesn't exist.
 func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) ([]api.PullRequest, error) {
 	out := append([]api.PullRequest{}, prs...)
@@ -46,6 +46,7 @@ func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.Pu
 		case err != nil && !noSuchPR(err):
 			errs = append(errs, err)
 		case err == nil && read != nil:
+			read.URL = out[i].URL
 			out[i] = *read
 		}
 	}
