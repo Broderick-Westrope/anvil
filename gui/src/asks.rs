@@ -144,6 +144,7 @@ mod tests {
     use rune::{App, Env, Key, KeyEvent, Mods, Tx};
     use serde_json::json;
 
+    use super::AskMarks;
     use crate::actions::{self, Call};
     use crate::app::{State, spec};
     use crate::fixture;
@@ -205,6 +206,31 @@ mod tests {
 
     fn needs(s: &State) -> Vec<Target> {
         s.groups().into_iter().filter(|g| g.kind == GroupKind::NeedsYou).flat_map(|g| g.items).map(|i| i.target).collect()
+    }
+
+    #[test]
+    fn seeing_an_ask_forgets_asks_no_longer_asked() {
+        let mut marks = AskMarks::default();
+        marks.meet(vec![(1, false), (2, true), (3, false)]);
+        assert!(marks.see(1, |id| *id != 2));
+        assert_eq!((marks.seen.iter().collect::<Vec<_>>(), marks.met.iter().collect::<Vec<_>>()), (vec![&1], vec![&1, &3]));
+    }
+
+    #[test]
+    fn seeing_an_ask_seen_already_changes_nothing() {
+        let mut marks = AskMarks::default();
+        assert!(marks.see(1, |_| true));
+        assert!(!marks.see(1, |_| true));
+    }
+
+    #[test]
+    fn meeting_an_ask_sees_it_only_when_filed_before_the_read_mark() {
+        let mut marks = AskMarks::default();
+        assert!(!marks.meet(vec![(1, false)]));
+        assert!(marks.unseen(1, true), "met unread, the mark no longer judges it");
+        assert!(marks.meet(vec![(2, true)]));
+        assert_eq!(marks.seen.iter().collect::<Vec<_>>(), [&2]);
+        assert!(!marks.meet(vec![(2, true)]), "seen already");
     }
 
     #[test]

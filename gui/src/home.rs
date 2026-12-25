@@ -707,6 +707,16 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_swallow_lets_the_press_in_flight_through_too() {
+        let mut swallow = Swallow::default();
+        swallow.arm(1.0, true);
+        swallow.cancel();
+        assert!(!swallow.take(), "the press already held isn't swallowed");
+        swallow.press(Some(PressActivation::Activating), 0.5);
+        assert!(!swallow.take(), "nor is the focusing click");
+    }
+
+    #[test]
     fn a_failed_mark_is_tried_again_after_thirty_seconds_and_gone_leads_are_forgotten() {
         let mut seen = Seen::default();
         let a = || Some(vec![("l1".to_string(), 5)]);
