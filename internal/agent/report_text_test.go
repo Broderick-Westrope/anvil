@@ -62,5 +62,6 @@ func TestReportTextOfTextThatIsNoNotice(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "Done.", ReportText("Done.\n\nsubagent_id: lead-ferry"))
 	require.Equal(t, "Done.", ReportText("Done."))
+	require.Empty(t, ReportText("\n\nsubagent_id: lead-ferry"), "a section can open the text")
 	require.Empty(t, ReportText(""))
 }
