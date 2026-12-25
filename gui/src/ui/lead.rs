@@ -89,7 +89,7 @@ fn running(s: &State, lead: &Lead, p: &Palette) -> El {
         let line = format!("Waiting on {what}. Anvil wakes the lead when it ends.");
         out = out.child(banner("waiting-banner", &theme::CLOCK, line, p));
     }
-    if let Some(t) = s.transcript.as_ref().filter(|t| t.lead == lead.session_id) {
+    if let Some(t) = s.followed.of(&lead.session_id) {
         if !t.specialists.is_empty() {
             out = out.child(section("Specialists", p)).child(specialists(s, &t.specialists, p));
         }

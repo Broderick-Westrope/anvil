@@ -24,9 +24,9 @@ use crate::model::{self, ChangeLook, Conn, Group, GroupKind, Item, Kind, Target}
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let window_width = cx.window_width() * s.view_zoom();
-    let zoom = crate::sizing::effective_zoom(s.zoom, window_width);
-    s.laid_out_at(zoom, window_width);
+    let window_width = cx.window_width() * s.sizes.view_zoom();
+    let zoom = crate::sizing::effective_zoom(s.sizes.zoom, window_width);
+    s.sizes.laid_out_at(zoom, window_width);
     cx.zoom(zoom);
     cx.titlebar_height(theme::TOP_BAR * zoom);
     let p = theme::palette();
@@ -57,7 +57,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
-    match s.column {
+    match s.sizes.column {
         crate::sizing::Column::Normal => column.max_w(normal_width(measure, pad)),
         crate::sizing::Column::Full => column,
     }
@@ -190,7 +190,7 @@ fn queue_list(s: &State, p: &Palette) -> El {
         .scroll(ScrollSpec::default())
         .on_press(guard(|s: &mut State, _: &mut Tx| s.go_home()))
         .child(list);
-    if s.handled_open {
+    if s.handled.open {
         return scroll;
     }
     col().w_full().grow(1.0).min_h(0.0).child(scroll).child(chief::fold_header(s, p))

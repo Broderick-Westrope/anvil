@@ -9,17 +9,17 @@ impl State {
     /// ⌘, (or the palette's Settings): opens the panel, closing any other overlay, or closes it.
     /// Nothing counts as seen while it is open.
     pub fn toggle_settings(&mut self) {
-        if self.settings_open {
+        if self.overlays.settings_open {
             self.close_settings();
             return;
         }
-        self.close_overlays();
+        self.overlays.close_all();
         self.blur_fields();
-        self.settings_open = true;
+        self.overlays.settings_open = true;
     }
 
     pub fn close_settings(&mut self) {
-        self.settings_open = false;
+        self.overlays.settings_open = false;
     }
 
     /// The window's keys while the panel is open: `esc` closes it, `z` takes back a held send,
@@ -88,8 +88,8 @@ mod tests {
     fn command_comma_opens_settings_and_esc_command_comma_or_a_click_outside_closes_it() {
         let mut rt = runtime((1440.0, 900.0));
         cmd(&mut rt, ',');
-        assert!(rt.state.settings_open && rt.find("settings").is_some());
-        assert!(rt.state.overlay_open(), "nothing is seen under it");
+        assert!(rt.state.overlays.settings_open && rt.find("settings").is_some());
+        assert!(rt.state.overlays.any_open(), "nothing is seen under it");
         let texts = texts(&rt);
         for want in ["Settings", "Text size", "Reading column", "Normal", "Full width", "100%"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
@@ -97,16 +97,16 @@ mod tests {
         press(&mut rt, Key::Text("y".into()));
         assert!(rt.state.actions.pending().is_empty(), "keys under the panel don't act");
         cmd(&mut rt, ',');
-        assert!(!rt.state.settings_open && rt.find("settings").is_none(), "⌘, again closes it");
+        assert!(!rt.state.overlays.settings_open && rt.find("settings").is_none(), "⌘, again closes it");
         cmd(&mut rt, ',');
         press(&mut rt, Key::Escape);
-        assert!(!rt.state.settings_open);
+        assert!(!rt.state.overlays.settings_open);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "esc only closes it");
         cmd(&mut rt, ',');
         rt.pointer_down(40.0, 860.0);
         rt.pointer_up(40.0, 860.0);
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.settings_open, "a click outside closes it");
+        assert!(!rt.state.overlays.settings_open, "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "and lands on nothing under it");
     }
 
@@ -119,13 +119,13 @@ mod tests {
         press(&mut rt, Key::Text("h".into()));
         assert_eq!(rt.state.composer.text, "h");
         cmd(&mut rt, ',');
-        assert!(rt.state.settings_open, "from the composer");
+        assert!(rt.state.overlays.settings_open, "from the composer");
         press(&mut rt, Key::Text("i".into()));
         assert_eq!(rt.state.composer.text, "h", "and keys go nowhere behind it");
         cmd(&mut rt, 'k');
-        assert!(rt.state.palette.open && !rt.state.settings_open, "⌘K swaps it for the palette");
+        assert!(rt.state.overlays.palette.open && !rt.state.overlays.settings_open, "⌘K swaps it for the palette");
         cmd(&mut rt, ',');
-        assert!(rt.state.settings_open && !rt.state.palette.open, "and ⌘, back");
+        assert!(rt.state.overlays.settings_open && !rt.state.overlays.palette.open, "and ⌘, back");
     }
 
     #[test]
@@ -134,27 +134,27 @@ mod tests {
         cmd(&mut rt, ',');
         assert!(disabled(&rt, "settings-zoom-reset"), "Reset shows disabled at 100%");
         click(&mut rt, "settings-zoom-up");
-        assert_eq!(rt.state.zoom, 1.1);
+        assert_eq!(rt.state.sizes.zoom, 1.1);
         assert!(texts(&rt).iter().any(|t| t == "110%"));
         assert!(!disabled(&rt, "settings-zoom-reset"));
         click(&mut rt, "settings-zoom-reset");
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         assert!(disabled(&rt, "settings-zoom-reset"), "and is disabled again at 100%");
         click(&mut rt, "settings-zoom-down");
-        assert_eq!(rt.state.zoom, 0.9);
+        assert_eq!(rt.state.sizes.zoom, 0.9);
         cmd(&mut rt, '=');
         cmd(&mut rt, '=');
-        assert_eq!(rt.state.zoom, 1.1, "⌘= works with it open");
+        assert_eq!(rt.state.sizes.zoom, 1.1, "⌘= works with it open");
         cmd(&mut rt, '-');
         cmd(&mut rt, '0');
-        assert_eq!(rt.state.zoom, 1.0, "⌘- and ⌘0 too");
-        assert!(rt.state.settings_open, "and leave it open");
+        assert_eq!(rt.state.sizes.zoom, 1.0, "⌘- and ⌘0 too");
+        assert!(rt.state.overlays.settings_open, "and leave it open");
     }
 
     #[test]
     fn the_panel_shows_the_size_a_narrow_window_caps_it_at() {
         let mut rt = runtime((1100.0, 800.0));
-        rt.state.zoom = 2.0;
+        rt.state.sizes.zoom = 2.0;
         cmd(&mut rt, ',');
         let texts = texts(&rt);
         assert!(texts.iter().any(|t| t == "200% (showing 172% at this width)"), "{texts:?}");
@@ -171,12 +171,12 @@ mod tests {
         };
         assert!(checked(&rt, "Normal") && !checked(&rt, "Full width"), "the chosen segment reads checked");
         click(&mut rt, "settings-column-full");
-        assert_eq!(rt.state.column, Column::Full);
+        assert_eq!(rt.state.sizes.column, Column::Full);
         assert!(!checked(&rt, "Normal") && checked(&rt, "Full width"));
         assert!(rt.state.actions.notice().is_none(), "the panel shows it, so nothing toasts");
         click(&mut rt, "settings-column-normal");
-        assert_eq!(rt.state.column, Column::Normal);
-        assert!(rt.state.settings_open);
+        assert_eq!(rt.state.sizes.column, Column::Normal);
+        assert!(rt.state.overlays.settings_open);
     }
 
     #[test]
@@ -195,9 +195,9 @@ mod tests {
         }
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "Tab reaches +: {seen:?}");
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.zoom, 1.1, "Return presses it");
+        assert_eq!(rt.state.sizes.zoom, 1.1, "Return presses it");
         press(&mut rt, Key::Text(" ".into()));
-        assert_eq!(rt.state.zoom, 1.25, "and Space");
+        assert_eq!(rt.state.sizes.zoom, 1.25, "and Space");
         for _ in 0..6 {
             if focused(&rt).as_deref() == Some("settings-column-full") {
                 break;
@@ -205,8 +205,8 @@ mod tests {
             press(&mut rt, Key::Tab);
         }
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.column, Column::Full, "Tab reaches the column");
-        assert!(rt.state.settings_open);
+        assert_eq!(rt.state.sizes.column, Column::Full, "Tab reaches the column");
+        assert!(rt.state.overlays.settings_open);
     }
 
     #[test]
@@ -222,13 +222,13 @@ mod tests {
         for _ in 0..5 {
             press(&mut rt, Key::Enter);
         }
-        assert_eq!(rt.state.zoom, 2.0);
+        assert_eq!(rt.state.sizes.zoom, 2.0);
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"), "focus stays on +");
         assert!(disabled(&rt, "settings-zoom-up") && !disabled(&rt, "settings-zoom-reset"));
         press(&mut rt, Key::Enter);
-        assert_eq!(rt.state.zoom, 2.0, "a sixth Return does nothing");
+        assert_eq!(rt.state.sizes.zoom, 2.0, "a sixth Return does nothing");
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"));
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.zoom = sizing::ZOOM_MIN);
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.zoom = sizing::ZOOM_MIN);
         rt.frame(1.0 / 60.0);
         assert!(disabled(&rt, "settings-zoom-down"));
         let down = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-zoom-down")).map(|e| e.focusable);
@@ -242,7 +242,7 @@ mod tests {
         press(&mut rt, Key::Text("y".into()));
         assert_eq!(rt.state.actions.pending().len(), 1);
         cmd(&mut rt, ',');
-        assert!(rt.state.settings_open && rt.find("toast-undo").is_some());
+        assert!(rt.state.overlays.settings_open && rt.find("toast-undo").is_some());
         rt
     }
 
@@ -252,7 +252,7 @@ mod tests {
         press(&mut rt, Key::Text("z".into()));
         assert!(rt.state.actions.pending().is_empty(), "z undid it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        assert!(rt.state.settings_open, "and left the panel open");
+        assert!(rt.state.overlays.settings_open, "and left the panel open");
         rt.frame(6.0);
         assert!(rt.state.actions.captured().is_empty());
         press(&mut rt, Key::Text("z".into()));
@@ -265,7 +265,7 @@ mod tests {
         click(&mut rt, "toast-undo");
         assert!(rt.state.actions.pending().is_empty(), "Undo undid it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        assert!(rt.state.settings_open, "and left the panel open");
+        assert!(rt.state.overlays.settings_open, "and left the panel open");
         rt.frame(6.0);
         assert!(rt.state.actions.captured().is_empty());
     }
@@ -277,6 +277,6 @@ mod tests {
         assert_eq!(entries, [("Settings".to_string(), "⌘,".to_string())]);
         rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::Settings, tx));
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.settings_open && rt.find("settings").is_some());
+        assert!(rt.state.overlays.settings_open && rt.find("settings").is_some());
     }
 }

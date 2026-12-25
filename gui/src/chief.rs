@@ -43,6 +43,62 @@ const HANDLED_LIMIT: i64 = 200;
 /// asked, and one asked yesterday may have been handled today.
 const ASKED_BEFORE: i64 = 48 * 3_600_000;
 
+/// The Chief handled fold: whether it is open, its questions, and when they were last read.
+#[derive(Clone, Debug, Default)]
+pub struct HandledFold {
+    pub open: bool,
+    pub questions: Vec<Question>,
+    /// When `question.list` was last asked for, on the window clock.
+    asked: Option<f64>,
+    /// A question changed (or the fold opened) since the last read.
+    stale: bool,
+}
+
+impl HandledFold {
+    /// Opens or closes the fold; opening reads it again (at most every 10s).
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        if self.open {
+            self.stale = true;
+        }
+    }
+
+    /// A question changed, so the fold reads again.
+    pub fn changed(&mut self) {
+        self.stale = true;
+    }
+
+    /// Whether a read is due at `clock`: the first, then again after a question changes (or the
+    /// fold opens) at most every 10s while open and every minute while closed, and every minute
+    /// while open regardless.
+    fn due(&self, clock: f64) -> bool {
+        match self.asked {
+            None => true,
+            Some(at) if self.open => (self.stale && clock - at >= HANDLED_SOON) || clock - at >= HANDLED_EVERY,
+            Some(at) => self.stale && clock - at >= HANDLED_EVERY,
+        }
+    }
+
+    fn asked_at(&mut self, clock: f64) {
+        self.asked = Some(clock);
+        self.stale = false;
+    }
+
+    /// When the fold next needs a read, if one is waiting.
+    pub fn next_read(&self) -> Option<f64> {
+        let at = self.asked?;
+        if self.open {
+            Some(if self.stale { at + HANDLED_SOON } else { at + HANDLED_EVERY })
+        } else {
+            self.stale.then_some(at + HANDLED_EVERY)
+        }
+    }
+
+    pub fn question(&self, id: i64) -> Option<&Question> {
+        self.questions.iter().find(|q| q.question_id == id)
+    }
+}
+
 /// The questions the chief answered or dismissed itself today (resolved since local midnight
 /// before `now`), newest first.
 pub fn handled_only(list: Vec<Question>, now: i64) -> Vec<Question> {
@@ -174,7 +230,7 @@ impl State {
             self.stream_dirty = true;
         }
         for call in calls {
-            let Some(t) = self.transcript.as_mut().filter(|t| t.lead == call.session_id) else { continue };
+            let Some(t) = self.followed.of_mut(&call.session_id) else { continue };
             let applied = t.apply(SessionNews::Call(call));
             visible |= applied.visible;
             if let Some(call) = applied.lead_call {
@@ -304,7 +360,7 @@ impl State {
             }
             Target::Closed(id) => ("closed".to_string(), model::label(self.home.lead(id)?)),
             Target::Handled(id) => {
-                let q = self.handled.iter().find(|q| q.question_id == *id)?;
+                let q = self.handled.question(*id)?;
                 let handle = model::at_handle(&q.handle);
                 return Some(Attach {
                     handle,
@@ -322,16 +378,10 @@ impl State {
         self.composer.focused = true;
     }
 
-    /// Reads the fold's questions once the hosts have answered, then again after a question
-    /// changes (or the fold opens) at most every 10s while open and every minute while closed
-    /// (its count shows), and every minute while open regardless.
+    /// Reads the fold's questions once the hosts have answered and whenever the fold says a read
+    /// is due (its count shows while closed).
     pub fn ask_handled(&mut self, clock: f64) {
-        let due = match self.handled_asked {
-            None => true,
-            Some(at) if self.handled_open => (self.handled_stale && clock - at >= HANDLED_SOON) || clock - at >= HANDLED_EVERY,
-            Some(at) => self.handled_stale && clock - at >= HANDLED_EVERY,
-        };
-        if !due || !self.model.settled() {
+        if !self.handled.due(clock) || !self.model.settled() {
             return;
         }
         let Some((chief, socket)) = self.model.chief().and_then(|chief| self.model.chief_socket(&chief).map(|socket| (chief, socket)))
@@ -341,43 +391,25 @@ impl State {
         let since = midnight(self.now) - ASKED_BEFORE;
         let params = json!({"chief_session_id": chief, "since": since, "limit": HANDLED_LIMIT});
         self.actions.read(Call { socket, method: "question.list".into(), params }, Read::Handled);
-        self.handled_asked = Some(clock);
-        self.handled_stale = false;
-    }
-
-    /// When the fold next needs a read, if one is waiting.
-    pub fn handled_due(&self) -> Option<f64> {
-        let at = self.handled_asked?;
-        if self.handled_open {
-            Some(if self.handled_stale { at + HANDLED_SOON } else { at + HANDLED_EVERY })
-        } else {
-            self.handled_stale.then_some(at + HANDLED_EVERY)
-        }
+        self.handled.asked_at(clock);
     }
 
     /// `question.list` came back; a refusal says why in the notice slot.
     pub fn handled_arrived(&mut self, result: Result<Vec<Question>, String>) -> bool {
         match result {
-            Ok(list) => self.handled = handled_only(list, self.now),
+            Ok(list) => self.handled.questions = handled_only(list, self.now),
             Err(why) => self.actions.say(format!("Couldn't read the Chief handled questions: {why}"), self.clock),
         }
         true
     }
 
-    /// Opens or closes the fold; opening reads it again (at most every 10s).
-    pub fn toggle_handled(&mut self) {
-        self.handled_open = !self.handled_open;
-        if self.handled_open {
-            self.handled_stale = true;
-        }
-    }
-
     /// The fold's rows while it is open, as a group the cursor moves through after the rest.
     pub fn handled_group(&self) -> Option<Group> {
-        self.handled_open.then(|| Group {
+        self.handled.open.then(|| Group {
             kind: GroupKind::Handled,
             items: self
                 .handled
+                .questions
                 .iter()
                 .map(|q| {
                     let mut item = Item::new(
@@ -635,9 +667,9 @@ mod tests {
         assert_eq!(rt.state.composer.text, "see **docs**");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
         assert_eq!(rt.state.composer.text, "see **[docs]()**");
-        assert!(!rt.state.palette.open, "a selection takes ⌘K");
+        assert!(!rt.state.overlays.palette.open, "a selection takes ⌘K");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
-        assert!(rt.state.palette.open, "with nothing selected ⌘K is the palette");
+        assert!(rt.state.overlays.palette.open, "with nothing selected ⌘K is the palette");
     }
 
     fn screenshot() -> ClipboardContent {
@@ -1113,8 +1145,8 @@ mod tests {
     fn a_long_handled_question_shows_whole_with_its_reason_wrapped_and_its_answer_rendered() {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.update(|s: &mut State, _: &mut Tx| {
-            s.handled.insert(0, crate::fixture::long_handled());
-            s.handled_open = true;
+            s.handled.questions.insert(0, crate::fixture::long_handled());
+            s.handled.open = true;
             s.select(Some(Target::Handled(20)));
         });
         rt.frame(0.0);

@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
-use crate::api::Question;
 use crate::chat::{self, Chat};
 use crate::chief;
 use crate::discovery;
@@ -22,9 +21,9 @@ use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::notify::{self, Alerts, Notifier};
-use crate::palette::Pal;
+use crate::palette::Overlays;
 use crate::theme;
-use crate::transcript::{Receipt, Transcript};
+use crate::transcript::Receipt;
 use crate::ui;
 use crate::wire::StreamMsg;
 
@@ -73,14 +72,9 @@ pub struct State {
     pub last_groups: Vec<Group>,
     /// The window title last set: `(N) anvil` while N items need Brodie.
     pub title: String,
-    /// The cost popover is open.
-    pub cost_open: bool,
     /// When `usage.summary` was last asked for, on the window clock; none to ask now.
     pub usage_asked: Option<f64>,
-    /// The selected lead's session, while its sheet shows its specialists and trace.
-    pub transcript: Option<Transcript>,
-    /// The selected lead's session stream, and where such streams come from.
-    pub follower: Option<Follow>,
+    pub followed: focus::Followed,
     /// Each lead's brief as read for its card, the first line of its first message, shown when
     /// the host doesn't say what Brodie asked.
     pub briefs: BTreeMap<String, crate::focus::Brief>,
@@ -94,10 +88,7 @@ pub struct State {
     /// A `forbidden` mark has been toasted this run; it never is again.
     pub told_forbidden: bool,
     pub home: home::Home,
-    /// A drop to home swallows a pointer press until then (window clock); `swallowed` marks the
-    /// press being swallowed, for its click's handler.
-    pub swallow_until: Option<f64>,
-    pub swallowed: bool,
+    pub swallow: home::Swallow,
     /// The handle and unsent draft of a selected row that left while the window was in the
     /// background, toasted when Brodie comes back.
     pub lost_draft: Option<(String, String)>,
@@ -117,9 +108,7 @@ pub struct State {
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
     pub unread: crate::unread::Unread,
-    pub asks_seen: BTreeSet<i64>,
-    /// Asks this window has met, so the read mark only judges an ask when it first arrives.
-    pub asks_met: BTreeSet<i64>,
+    pub ask_marks: crate::asks::AskMarks,
     pub linking: crate::links::Shared,
     /// What `~/` expands to in links: `HOME`, or a fixture's folder.
     pub home_dir: PathBuf,
@@ -146,37 +135,18 @@ pub struct State {
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
     /// brought into view once.
     pub revealed: Option<Target>,
-    /// The Chief handled fold: open, its questions, and when they were last read.
-    pub handled_open: bool,
-    pub handled: Vec<Question>,
-    pub handled_asked: Option<f64>,
-    /// A question changed (or the fold opened) since the last read.
-    pub handled_stale: bool,
+    pub handled: chief::HandledFold,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
     pub compactions_open: BTreeSet<String>,
-    /// The ⌘K palette, and whether the keys overlay and the Settings panel are open.
-    pub palette: Pal,
-    pub keys_open: bool,
-    pub settings_open: bool,
+    pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
     pub alerts: Alerts,
     /// Docks an undo gave back to a row other than the selected one, which held a draft: each
     /// returns when its row is selected.
     pub parked: BTreeMap<Target, Dock>,
-    /// The chosen text size, which prefs, toasts and the palette go by.
-    pub zoom: f32,
-    /// The zoom the view last laid out at (`sizing::effective_zoom`), which Rune doesn't hand
-    /// back: chrome that keeps its window size divides by it, and the view's width times it is
-    /// the window's.
-    view_zoom: std::cell::Cell<f32>,
-    /// The window's width in window points at the last layout; unbounded until the first.
-    window_width: std::cell::Cell<f32>,
-    pub column: crate::sizing::Column,
-    /// Whether a size change is saved to prefs: only `State::launch` sets it, and every scene
-    /// starts from a fixture, so a headless scene never writes prefs, even with a data dir.
-    pub saves_sizes: bool,
+    pub sizes: crate::sizing::Sizes,
 }
 
 /// An item `c` attached to the composer: its handle, kind word and snippet.
@@ -207,10 +177,8 @@ impl State {
             clock: 0.0,
             last_groups: Vec::new(),
             title: TITLE.to_string(),
-            cost_open: false,
             usage_asked: None,
-            transcript: None,
-            follower: None,
+            followed: focus::Followed::default(),
             briefs: BTreeMap::new(),
             sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
             chosen_at: 0.0,
@@ -218,8 +186,7 @@ impl State {
             seen: home::Seen::default(),
             told_forbidden: false,
             home: home::Home { known_stale: true, ..home::Home::default() },
-            swallow_until: None,
-            swallowed: false,
+            swallow: home::Swallow::default(),
             lost_draft: None,
             last_input: None,
             was_present: false,
@@ -229,8 +196,7 @@ impl State {
             receipts: Vec::new(),
             chief_open: false,
             unread: crate::unread::Unread::default(),
-            asks_seen: BTreeSet::new(),
-            asks_met: BTreeSet::new(),
+            ask_marks: crate::asks::AskMarks::default(),
             linking: crate::links::Shared::default(),
             home_dir: crate::paths::home(),
             files_epoch: 0,
@@ -246,23 +212,14 @@ impl State {
             stream_dirty: false,
             painted_at: 0.0,
             revealed: None,
-            handled_open: false,
-            handled: Vec::new(),
-            handled_asked: None,
-            handled_stale: false,
+            handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             compactions_open: BTreeSet::new(),
-            palette: Pal::default(),
-            keys_open: false,
-            settings_open: false,
+            overlays: Overlays::default(),
             notifier: Notifier::default(),
             alerts: Alerts::default(),
             parked: BTreeMap::new(),
-            zoom: 1.0,
-            view_zoom: std::cell::Cell::new(1.0),
-            window_width: std::cell::Cell::new(f32::INFINITY),
-            column: crate::sizing::Column::Normal,
-            saves_sizes: false,
+            sizes: crate::sizing::Sizes::default(),
         }
     }
 
@@ -270,38 +227,20 @@ impl State {
     pub fn launch() -> State {
         let mut s = State::new(Model::default(), now_ms(), Some(discovery::data_dir()));
         s.unread.mark = crate::unread::saved();
-        (s.asks_seen, s.asks_met) = (crate::unread::saved_asks_seen(), crate::unread::saved_asks_met());
-        (s.zoom, s.column) = crate::sizing::saved();
-        s.saves_sizes = true;
+        s.ask_marks = crate::asks::AskMarks::saved();
+        s.sizes = crate::sizing::Sizes::saved();
         s
-    }
-
-    /// The zoom the view last laid out at.
-    pub fn view_zoom(&self) -> f32 {
-        self.view_zoom.get()
-    }
-
-    /// The window's width in window points at the last layout.
-    pub fn window_width(&self) -> f32 {
-        self.window_width.get()
-    }
-
-    /// Records the zoom the view lays out at and the window's width, from the view, which can
-    /// only read `State`.
-    pub fn laid_out_at(&self, zoom: f32, window_width: f32) {
-        self.view_zoom.set(zoom);
-        self.window_width.set(window_width);
     }
 
     /// The fixture model at the fixture's clock, with nothing live: calls are captured, not sent.
     /// The working lead's session is already loaded.
     pub fn fixture() -> State {
         let mut s = State::new(fixture::model(), fixture::NOW, None);
-        s.transcript = Some(fixture::gate_transcript());
+        s.followed = focus::Followed::with(fixture::gate_transcript());
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
         s.chat = Some(fixture::chief_chat());
-        s.handled = chief::handled_only(fixture::handled_questions(), fixture::NOW);
+        s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
@@ -346,7 +285,7 @@ impl State {
                     true
                 }
                 Update::Stream(id, StreamMsg::Event(event)) if event.kind == "lead_question.changed" => {
-                    self.handled_stale = true;
+                    self.handled.changed();
                     self.model.apply(Update::Stream(id, StreamMsg::Event(event)));
                     true
                 }
@@ -427,7 +366,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     if !tx.pressing() {
-        s.swallowed = false;
+        s.swallow.released();
     }
     if let Some(at) = rune::last_input()
         && s.last_input != Some(at)
@@ -470,7 +409,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     s.ask_handled(clock);
-    if let Some(due) = s.handled_due() {
+    if let Some(due) = s.handled.next_read() {
         tx.wake_at(due);
     }
     if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
@@ -562,8 +501,8 @@ impl State {
 
     /// Opens or closes the cost popover; opening reads the cost again.
     pub fn toggle_cost(&mut self) {
-        self.cost_open = !self.cost_open;
-        if self.cost_open {
+        self.overlays.cost_open = !self.overlays.cost_open;
+        if self.overlays.cost_open {
             self.usage_asked = None;
         }
     }
@@ -633,8 +572,8 @@ fn answer_held(s: &mut State) {
 fn palette(s: &mut State, selected: Option<Target>, query: &str) {
     scene(s, selected);
     s.toggle_palette();
-    s.palette.query = TextEdit::new(query);
-    s.palette.query.focused = true;
+    s.overlays.palette.query = TextEdit::new(query);
+    s.overlays.palette.query.focused = true;
 }
 
 /// The app's spec, without the live launch: tests run it headless on the fixture.
@@ -676,14 +615,14 @@ pub fn spec() -> AppSpec<State> {
             }),
             ("handled", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.handled_open = true;
+                s.handled.open = true;
                 s.select(Some(Target::Handled(33)));
                 s.ensure_cursor();
             }),
             ("handled-long", |s| {
                 scene(s, None);
-                s.handled.insert(0, fixture::long_handled());
-                s.handled_open = true;
+                s.handled.questions.insert(0, fixture::long_handled());
+                s.handled.open = true;
                 s.select(Some(Target::Handled(20)));
             }),
             ("done-feedback", |s| {
@@ -712,7 +651,7 @@ pub fn spec() -> AppSpec<State> {
             ("answer-held", answer_held),
             ("cost", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.cost_open = true;
+                s.overlays.cost_open = true;
             }),
             ("palette", |s| palette(s, Some(Target::Lead("lead-lint".into())), "re")),
             ("palette-steer", |s| {
@@ -729,7 +668,7 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
-                s.zoom = 1.5;
+                s.sizes.zoom = 1.5;
             }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
@@ -974,7 +913,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.cost_open && rt.find("cost-popover").is_some());
+        assert!(rt.state.overlays.cost_open && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
         for want in [
             "Cost today",
@@ -991,12 +930,12 @@ mod tests {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.cost_open && rt.find("cost-popover").is_none());
+        assert!(!rt.state.overlays.cost_open && rt.find("cost-popover").is_none());
         rt.click("cost");
         rt.frame(1.0 / 60.0);
         rt.click("row-lead-lead-docs");
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.cost_open, "a click outside closes it");
+        assert!(!rt.state.overlays.cost_open, "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
     }
 
@@ -2368,7 +2307,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 setup(s);
-                s.zoom = zoom;
+                s.sizes.zoom = zoom;
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2397,7 +2336,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.zoom = zoom;
+                s.sizes.zoom = zoom;
             });
             rt.window_focus(true);
             rt.frame(0.0);

@@ -29,7 +29,7 @@ pub fn rail(s: &State, p: &Palette) -> El {
     col()
         .key("chief-rail")
         .label("Chief")
-        .w(theme::RAIL_WIDTH / s.view_zoom())
+        .w(theme::RAIL_WIDTH / s.sizes.view_zoom())
         .h_full()
         .pt(12.0)
         .gap(16.0)
@@ -104,7 +104,7 @@ pub fn home(s: &State, p: &Palette) -> El {
 const HANG: f32 = 18.0;
 
 fn gutter(s: &State) -> f32 {
-    (theme::HOME_GUTTER / s.view_zoom()).max(HANG)
+    (theme::HOME_GUTTER / s.sizes.view_zoom()).max(HANG)
 }
 
 fn thread(s: &State, wide: bool, p: &Palette) -> El {
@@ -411,7 +411,7 @@ const QUOTE_GAP: f32 = 6.0;
 /// reading them re-runs on every drag move. It hides while an overlay is open, keeping the offer
 /// for when it closes.
 pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> Option<El> {
-    let offer = s.quote_offer.as_ref().filter(|_| !s.overlay_open())?;
+    let offer = s.quote_offer.as_ref().filter(|_| !s.overlays.any_open())?;
     let (view, within, right) = match &offer.source {
         Source::Reply(line) => (cx.layout("chief-msgs")?, Some(cx.window_layout(&format!("chief-line-{line}"))?), width),
         Source::Sheet(target) => {
@@ -623,7 +623,7 @@ fn tray(s: &State, p: &Palette) -> El {
 /// The fold's header, `› Chief handled N`: at the foot of the queue while closed, under the
 /// groups while open.
 pub fn fold_header(s: &State, p: &Palette) -> El {
-    let chevron = if s.handled_open { &theme::DOWN } else { &theme::RIGHT };
+    let chevron = if s.handled.open { &theme::DOWN } else { &theme::RIGHT };
     row()
         .key("handled-fold")
         .label("Chief handled")
@@ -637,11 +637,11 @@ pub fn fold_header(s: &State, p: &Palette) -> El {
         .hover_group()
         .child(icon(chevron, 14.0).color(p.ink3).group_color(p.ink))
         .child(text("Chief handled").font(sans(13.0, 500.0).lh(16.0)).color(p.ink3).group_color(p.ink))
-        .child(text(s.handled.len().to_string()).font(sans(13.0, 500.0).lh(16.0)).color(p.ink3))
+        .child(text(s.handled.questions.len().to_string()).font(sans(13.0, 500.0).lh(16.0)).color(p.ink3))
         .on_press(super::guard(|s: &mut State, tx: &mut Tx| {
-            s.toggle_handled();
-            if s.handled_open {
-                let last = s.handled.last().map_or("handled-fold".to_string(), |q| format!("row-handled-{}", q.question_id));
+            s.handled.toggle();
+            if s.handled.open {
+                let last = s.handled.questions.last().map_or("handled-fold".to_string(), |q| format!("row-handled-{}", q.question_id));
                 tx.scroll_into_view(last);
             }
         }))
@@ -652,8 +652,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
     let selected = s.selected.as_ref() == Some(&item.target);
     let target = item.target.clone();
     let Target::Handled(id) = item.target else { return el() };
-    let reason =
-        s.handled.iter().find(|q| q.question_id == id).and_then(|q| q.chief.as_ref()).map(|c| c.reason.clone()).unwrap_or_default();
+    let reason = s.handled.question(id).and_then(|q| q.chief.as_ref()).map(|c| c.reason.clone()).unwrap_or_default();
     // Keyed children and one shape for selected and unselected rows, as queue rows have: Rune
     // matches unkeyed children by position, so a changing set of siblings makes them fly.
     let row_key = format!("row-handled-{id}");

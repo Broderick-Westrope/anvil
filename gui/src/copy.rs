@@ -279,7 +279,7 @@ mod headless {
     #[test]
     fn handled_rows_home_lines_and_read_chips_copy_their_values() {
         let (mut rt, board) = runtime();
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_handled());
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.handled.toggle());
         rt.frame(1.0);
         rt.update(|_: &mut State, tx: &mut rune::Tx| tx.scroll_into_view("row-handled-31"));
         for _ in 0..30 {

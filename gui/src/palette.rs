@@ -27,6 +27,26 @@ pub struct Pal {
     pub typed: String,
 }
 
+/// What covers the window: the ⌘K palette, the keys overlay, the Settings panel and the cost
+/// popover. Nothing under them counts as seen.
+#[derive(Clone, Debug, Default)]
+pub struct Overlays {
+    pub palette: Pal,
+    pub keys_open: bool,
+    pub settings_open: bool,
+    pub cost_open: bool,
+}
+
+impl Overlays {
+    pub fn any_open(&self) -> bool {
+        self.cost_open || self.palette.open || self.keys_open || self.settings_open
+    }
+
+    pub fn close_all(&mut self) {
+        *self = Overlays::default();
+    }
+}
+
 /// What the palette can run: the GUI's own actions, each with its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -232,11 +252,11 @@ impl State {
                 Command::Cost => model::cost_today(&self.model).is_some(),
                 Command::Undo => self.actions.held_toast().is_some(),
                 Command::Home | Command::NextNeeding | Command::Keys | Command::Settings => true,
-                Command::IncreaseTextSize => self.zoom < crate::sizing::ZOOM_MAX,
-                Command::DecreaseTextSize => self.zoom > crate::sizing::ZOOM_MIN,
-                Command::ResetTextSize => self.zoom != 1.0,
-                Command::FullColumn => self.column == Column::Normal,
-                Command::NormalColumn => self.column == Column::Full,
+                Command::IncreaseTextSize => self.sizes.zoom < crate::sizing::ZOOM_MAX,
+                Command::DecreaseTextSize => self.sizes.zoom > crate::sizing::ZOOM_MIN,
+                Command::ResetTextSize => self.sizes.zoom != 1.0,
+                Command::FullColumn => self.sizes.column == Column::Normal,
+                Command::NormalColumn => self.sizes.column == Column::Full,
             })
             .collect()
     }
@@ -346,8 +366,8 @@ impl State {
 
     /// The entries for the palette's field now, and the highlighted one kept in range.
     pub fn palette_now(&self) -> (Vec<Entry>, usize) {
-        let entries = self.palette_entries(&self.palette.query.text);
-        let sel = if self.palette.query.text == self.palette.typed { self.palette.sel } else { 0 };
+        let entries = self.palette_entries(&self.overlays.palette.query.text);
+        let sel = if self.overlays.palette.query.text == self.overlays.palette.typed { self.overlays.palette.sel } else { 0 };
         let sel = sel.min(entries.len().saturating_sub(1));
         (entries, sel)
     }
@@ -355,14 +375,14 @@ impl State {
     /// ⌘K (or the top bar's search): opens the palette with an empty field, or closes it. Nothing
     /// counts as seen while it is open.
     pub fn toggle_palette(&mut self) {
-        if self.palette.open {
+        if self.overlays.palette.open {
             self.close_palette();
             return;
         }
-        self.close_overlays();
+        self.overlays.close_all();
         self.blur_fields();
-        self.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
-        self.palette.query.focused = true;
+        self.overlays.palette = Pal { open: true, query: TextEdit::new(""), ..Pal::default() };
+        self.overlays.palette.query.focused = true;
     }
 
     /// Takes focus from the dock's fields and the composer, as an overlay opens over them.
@@ -374,15 +394,7 @@ impl State {
     }
 
     pub fn close_palette(&mut self) {
-        self.palette = Pal::default();
-    }
-
-    /// Closes the palette, the keys overlay, the Settings panel and the cost popover.
-    pub fn close_overlays(&mut self) {
-        self.close_palette();
-        self.keys_open = false;
-        self.settings_open = false;
-        self.cost_open = false;
+        self.overlays.palette = Pal::default();
     }
 
     /// The palette field's keys, before the field edits: arrows (and ctrl+n, ctrl+p) move and
@@ -416,17 +428,17 @@ impl State {
             }
             _ => return false,
         };
-        self.palette.sel = to;
-        self.palette.typed = self.palette.query.text.clone();
+        self.overlays.palette.sel = to;
+        self.overlays.palette.typed = self.overlays.palette.query.text.clone();
         tx.scroll_into_view(format!("palette-item-{to}"));
         true
     }
 
     fn fill_palette(&mut self, text: String) {
-        self.palette.query = TextEdit::new(text.clone());
-        self.palette.query.focused = true;
-        self.palette.sel = 0;
-        self.palette.typed = text;
+        self.overlays.palette.query = TextEdit::new(text.clone());
+        self.overlays.palette.query.focused = true;
+        self.overlays.palette.sel = 0;
+        self.overlays.palette.typed = text;
     }
 
     /// Runs entry `index`, as Enter on it or a click does.
@@ -465,7 +477,7 @@ impl State {
             Command::OpenPr => self.open_pr(None, tx),
             Command::Revu => self.open_revu(None, tx),
             Command::Cost => {
-                if !self.cost_open {
+                if !self.overlays.cost_open {
                     self.toggle_cost();
                 }
             }
@@ -572,11 +584,11 @@ mod tests {
         let want = [("Increase text size", "⌘="), ("Decrease text size", "⌘-")];
         assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Reset text size at 100%");
         let titles = |s: &State| -> Vec<String> { s.palette_entries("text size").into_iter().map(|e| e.title).collect() };
-        rt.state.zoom = crate::sizing::ZOOM_MAX;
+        rt.state.sizes.zoom = crate::sizing::ZOOM_MAX;
         assert_eq!(titles(&rt.state), ["Decrease text size", "Reset text size"], "no Increase text size at the largest");
-        rt.state.zoom = crate::sizing::ZOOM_MIN;
+        rt.state.sizes.zoom = crate::sizing::ZOOM_MIN;
         assert_eq!(titles(&rt.state), ["Increase text size", "Reset text size"], "no Decrease text size at the smallest");
-        rt.state.zoom = 1.0;
+        rt.state.sizes.zoom = 1.0;
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
             rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
         };
@@ -584,21 +596,21 @@ mod tests {
         open(&mut rt);
         typed(&mut rt, ">increase");
         press(&mut rt, Key::Enter, Mods::default());
-        assert!(!rt.state.palette.open);
-        assert_eq!(rt.state.zoom, 1.1);
+        assert!(!rt.state.overlays.palette.open);
+        assert_eq!(rt.state.sizes.zoom, 1.1);
         let mut tx = Tx::default();
         rt.state.run_command(Command::IncreaseTextSize, &mut tx);
         rt.state.run_command(Command::DecreaseTextSize, &mut tx);
         rt.state.run_command(Command::DecreaseTextSize, &mut tx);
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         rt.state.run_command(Command::IncreaseTextSize, &mut tx);
         rt.state.run_command(Command::ResetTextSize, &mut tx);
-        assert_eq!(rt.state.zoom, 1.0);
+        assert_eq!(rt.state.sizes.zoom, 1.0);
         rt.state.run_command(Command::FullColumn, &mut tx);
-        assert_eq!(rt.state.column, crate::sizing::Column::Full);
+        assert_eq!(rt.state.sizes.column, crate::sizing::Column::Full);
         assert_eq!(column(&rt), [("Normal column".to_string(), String::new())]);
         rt.state.run_command(Command::NormalColumn, &mut tx);
-        assert_eq!(rt.state.column, crate::sizing::Column::Normal);
+        assert_eq!(rt.state.sizes.column, crate::sizing::Column::Normal);
     }
 
     #[test]
@@ -646,21 +658,21 @@ mod tests {
         let mut rt = runtime(Some(Target::Question(57)));
         assert!(rt.state.dock.answer.focused || rt.find("answer-field").is_some());
         open(&mut rt);
-        assert!(rt.state.palette.open && rt.find("palette").is_some());
-        assert!(rt.state.palette.query.focused && !rt.state.dock.answer.focused);
+        assert!(rt.state.overlays.palette.open && rt.find("palette").is_some());
+        assert!(rt.state.overlays.palette.query.focused && !rt.state.dock.answer.focused);
         open(&mut rt);
-        assert!(!rt.state.palette.open && rt.find("palette").is_none());
+        assert!(!rt.state.overlays.palette.open && rt.find("palette").is_none());
         open(&mut rt);
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
         assert_eq!(rt.state.selected, Some(Target::Question(57)), "esc only closes it");
         rt.click("search");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.palette.open, "the top bar's search opens it");
+        assert!(rt.state.overlays.palette.open, "the top bar's search opens it");
         rt.pointer_down(40.0, 860.0);
         rt.pointer_up(40.0, 860.0);
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.palette.open, "a click outside closes it");
+        assert!(!rt.state.overlays.palette.open, "a click outside closes it");
     }
 
     #[test]
@@ -668,21 +680,21 @@ mod tests {
         let mut rt = runtime(None);
         open(&mut rt);
         typed(&mut rt, "o");
-        assert_eq!(rt.state.palette.query.text, "o");
+        assert_eq!(rt.state.overlays.palette.query.text, "o");
         press(&mut rt, Key::Down, Mods::default());
         press(&mut rt, Key::Down, Mods::default());
-        assert_eq!(rt.state.palette.sel, 2);
+        assert_eq!(rt.state.overlays.palette.sel, 2);
         press(&mut rt, Key::Up, Mods::default());
-        assert_eq!(rt.state.palette.sel, 1);
+        assert_eq!(rt.state.overlays.palette.sel, 1);
         press(&mut rt, Key::Text("n".into()), Mods { ctrl: true, ..Mods::default() });
-        assert_eq!(rt.state.palette.sel, 2);
+        assert_eq!(rt.state.overlays.palette.sel, 2);
         press(&mut rt, Key::Text("p".into()), Mods { ctrl: true, ..Mods::default() });
-        assert_eq!(rt.state.palette.query.text, "o", "ctrl keys move, they don't type");
+        assert_eq!(rt.state.overlays.palette.query.text, "o", "ctrl keys move, they don't type");
         typed(&mut rt, "wners");
         assert_eq!(rt.state.palette_now().1, 0, "typing highlights the first again");
         assert!(rt.find("palette-item-0").is_some());
         press(&mut rt, Key::Enter, Mods::default());
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-gate".into())));
     }
 
@@ -693,7 +705,7 @@ mod tests {
         typed(&mut rt, "tally");
         rt.click("palette-item-0");
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())));
     }
 
@@ -703,14 +715,14 @@ mod tests {
         open(&mut rt);
         typed(&mut rt, "@gate");
         press(&mut rt, Key::Tab, Mods::default());
-        assert_eq!(rt.state.palette.query.text, "@gate-owners ");
-        assert!(rt.state.palette.open);
+        assert_eq!(rt.state.overlays.palette.query.text, "@gate-owners ");
+        assert!(rt.state.overlays.palette.open);
         press(&mut rt, Key::Enter, Mods::CMD);
-        assert!(rt.state.palette.open, "no steer typed: stays open");
+        assert!(rt.state.overlays.palette.open, "no steer typed: stays open");
         typed(&mut rt, "Use the root CODEOWNERS");
         assert_eq!(rt.state.palette_now().0[0].hint, "⌘↵");
         press(&mut rt, Key::Enter, Mods::CMD);
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
         assert_eq!(rt.state.selected, Some(Target::Question(57)), "the selection stays");
         assert!(rt.state.actions.captured().is_empty(), "held");
         assert_eq!(
@@ -736,9 +748,9 @@ mod tests {
         typed(&mut rt, "@gate-owners Use the root file");
         for mods in [Mods::default(), Mods { shift: true, ..Mods::default() }, Mods { cmd: true, ctrl: true, ..Mods::default() }] {
             press(&mut rt, Key::Enter, mods);
-            assert!(rt.state.palette.open, "{mods:?}");
+            assert!(rt.state.overlays.palette.open, "{mods:?}");
         }
-        assert_eq!(rt.state.palette.query.text, "@gate-owners Use the root file");
+        assert_eq!(rt.state.overlays.palette.query.text, "@gate-owners Use the root file");
         rt.frame(actions::HOLD + 0.1);
         assert!(rt.state.actions.captured().is_empty() && rt.state.actions.pending().is_empty());
         assert!(rt.state.actions.held_toast().is_none());
@@ -764,11 +776,11 @@ mod tests {
         typed(&mut rt, "ta");
         rt.click("palette-foot");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.palette.open && rt.state.palette.query.focused);
+        assert!(rt.state.overlays.palette.open && rt.state.overlays.palette.query.focused);
         typed(&mut rt, "lly");
-        assert_eq!(rt.state.palette.query.text, "tally");
+        assert_eq!(rt.state.overlays.palette.query.text, "tally");
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
     }
 
     #[test]
@@ -805,7 +817,7 @@ mod tests {
         open(&mut rt);
         typed(&mut rt, "@gate Use the root file");
         press(&mut rt, Key::Tab, Mods::default());
-        assert_eq!(rt.state.palette.query.text, "@gate-owners Use the root file");
+        assert_eq!(rt.state.overlays.palette.query.text, "@gate-owners Use the root file");
         assert_eq!(rt.state.palette_now().0[0].pick, Pick::Steer { lead: "lead-gate".into(), text: "Use the root file".into() });
     }
 
@@ -814,7 +826,7 @@ mod tests {
         let mut rt = runtime(None);
         press(&mut rt, Key::Command('k'), Mods { cmd: true, shift: true, ..Mods::default() });
         press(&mut rt, Key::Command('k'), Mods { cmd: true, alt: true, ..Mods::default() });
-        assert!(!rt.state.palette.open);
+        assert!(!rt.state.overlays.palette.open);
     }
 
     #[test]
@@ -878,10 +890,10 @@ mod tests {
         run(&mut rt, ">home");
         assert_eq!(rt.state.selected, None);
         run(&mut rt, ">cost");
-        assert!(rt.state.cost_open);
+        assert!(rt.state.overlays.cost_open);
         press(&mut rt, Key::Escape, Mods::default());
         run(&mut rt, ">keys");
-        assert!(rt.state.keys_open && rt.find("keys").is_some());
+        assert!(rt.state.overlays.keys_open && rt.find("keys").is_some());
         press(&mut rt, Key::Escape, Mods::default());
         rt.state.select(Some(Target::Lead("lead-lint".into())));
         run(&mut rt, ">open the pr");

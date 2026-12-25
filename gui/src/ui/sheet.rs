@@ -21,7 +21,7 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
         Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
-        Some(Target::Handled(id)) => s.handled.iter().find(|q| q.question_id == *id).map(|q| super::chief::handled_view(s, q, p)),
+        Some(Target::Handled(id)) => s.handled.question(*id).map(|q| super::chief::handled_view(s, q, p)),
         Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
         None => None,
     };
@@ -33,8 +33,8 @@ pub fn focus_pane(s: &State, p: &Palette) -> El {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.view_zoom()), s)
-                .px(theme::sheet_gutter(s.view_zoom()))
+            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.sizes.view_zoom()), s)
+                .px(theme::sheet_gutter(s.sizes.view_zoom()))
                 .pt(40.0)
                 .pb(56.0)
                 .instant_changes()

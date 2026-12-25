@@ -115,6 +115,57 @@ pub fn swallows(activation: Option<PressActivation>, clock: f64, until: f64) -> 
     }
 }
 
+/// The pointer press a drop to home swallows: until when the focusing click is swallowed, and
+/// whether the press being handled is the swallowed one, for its click's handler.
+#[derive(Clone, Debug, Default)]
+pub struct Swallow {
+    until: Option<f64>,
+    swallowed: bool,
+}
+
+impl Swallow {
+    /// A drop to home: swallows the focusing click until `until`, or the press already held.
+    fn arm(&mut self, until: f64, pressing: bool) {
+        self.until = Some(until);
+        self.swallowed = pressing;
+    }
+
+    /// The window lost focus, so the click that focuses it again isn't the one a drop swallows.
+    fn disarm(&mut self) {
+        self.until = None;
+    }
+
+    /// Swallows nothing: a notification click opened an item.
+    pub fn cancel(&mut self) {
+        *self = Swallow::default();
+    }
+
+    /// Whether a drop is waiting for the focusing click.
+    #[cfg(test)]
+    pub fn waiting(&self) -> bool {
+        self.until.is_some()
+    }
+
+    /// A pointer press: the swallowed one when it is the focusing click (see [`swallows`]).
+    fn press(&mut self, activation: Option<PressActivation>, clock: f64) {
+        if let Some(until) = self.until.take()
+            && swallows(activation, clock, until)
+        {
+            self.swallowed = true;
+        }
+    }
+
+    /// Whether the click being handled is the swallowed one.
+    fn take(&mut self) -> bool {
+        std::mem::take(&mut self.swallowed)
+    }
+
+    /// The pointer is up, so no press is being swallowed.
+    pub fn released(&mut self) {
+        self.swallowed = false;
+    }
+}
+
 /// A lead at one activity time: what `lead.mark_viewed` is sent for, once.
 pub type Activity = (String, i64);
 
@@ -287,11 +338,6 @@ impl State {
         self.presence.input(now);
     }
 
-    /// Something covers the sheet, so nothing on it counts as seen.
-    pub fn overlay_open(&self) -> bool {
-        self.cost_open || self.palette.open || self.keys_open || self.settings_open
-    }
-
     /// The selected row's sheet doesn't skip its dot unless Brodie is looking at it.
     pub fn shows_dot(&self, target: &Target, unseen: bool) -> bool {
         unseen && !(self.selected.as_ref() == Some(target) && self.present())
@@ -308,7 +354,7 @@ impl State {
         self.clock = self.clock.max(clock);
         self.seen.restart();
         if !focused {
-            self.swallow_until = None;
+            self.swallow.disarm();
         }
         let back = self.presence.focus(focused, self.presence_wall());
         if focused {
@@ -358,8 +404,7 @@ impl State {
         self.new_look();
         if self.selected.is_some() && self.draft().is_none() && !self.opening() {
             self.go_home();
-            self.swallow_until = Some(self.clock + SWALLOW);
-            self.swallowed = pressing;
+            self.swallow.arm(self.clock + SWALLOW, pressing);
         }
     }
 
@@ -367,16 +412,12 @@ impl State {
     /// a drop swallows when it is the focusing click (see [`swallows`]).
     pub fn pointer_down(&mut self, clock: f64, activation: Option<PressActivation>) {
         self.input(clock);
-        if let Some(until) = self.swallow_until.take()
-            && swallows(activation, clock, until)
-        {
-            self.swallowed = true;
-        }
+        self.swallow.press(activation, clock);
     }
 
     /// Whether the click being handled is the swallowed one; a press handler acts only when not.
     pub fn take_swallowed(&mut self) -> bool {
-        std::mem::take(&mut self.swallowed)
+        self.swallow.take()
     }
 
     /// The selected sheet's unsent draft, or the open edit (an empty draft), if any.
@@ -453,7 +494,7 @@ impl State {
     pub fn mark_viewed(&mut self) {
         let (model, home) = (&self.model, &self.home);
         self.seen.prune(|id| model.lead(id).is_some() || home.lead(id).is_some() || crate::asks::seen_ask(id).is_some());
-        let looking = (self.present() && !self.overlay_open()).then(|| self.on_screen());
+        let looking = (self.present() && !self.overlays.any_open()).then(|| self.on_screen());
         for activity in self.seen.tick(looking, self.clock) {
             match crate::asks::seen_ask(&activity.0) {
                 Some(ask) => self.see_ask(ask),
@@ -664,6 +705,16 @@ mod tests {
         assert!(!swallows(Some(PressActivation::Ordinary), 0.1, 1.0), "a click after Cmd-Tab isn't");
         assert!(swallows(Some(PressActivation::Unknown), 1.0, 1.0));
         assert!(!swallows(None, 1.1, 1.0));
+    }
+
+    #[test]
+    fn a_cancelled_swallow_lets_the_press_in_flight_through_too() {
+        let mut swallow = Swallow::default();
+        swallow.arm(1.0, true);
+        swallow.cancel();
+        assert!(!swallow.take(), "the press already held isn't swallowed");
+        swallow.press(Some(PressActivation::Activating), 0.5);
+        assert!(!swallow.take(), "nor is the focusing click");
     }
 
     #[test]
@@ -908,7 +959,7 @@ mod headless {
         step(&mut rt, 1.0);
         assert_eq!(marks(&rt).last().map(String::as_str), Some("lead-prune"));
 
-        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.cost_open, |s| &mut s.settings_open];
+        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.overlays.cost_open, |s| &mut s.overlays.settings_open];
         for overlay in overlays {
             let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
             *overlay(&mut rt.state) = true;

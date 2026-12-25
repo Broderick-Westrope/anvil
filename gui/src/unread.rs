@@ -265,7 +265,8 @@ impl State {
 
     pub fn mark_read(&mut self) {
         let Some(chief) = self.chat.as_ref().map(|chat| chat.chief.clone()) else { return };
-        let looking = self.present() && !self.overlay_open() && self.chief_shown() && self.unread.loaded.as_deref() == Some(chief.as_str());
+        let looking =
+            self.present() && !self.overlays.any_open() && self.chief_shown() && self.unread.loaded.as_deref() == Some(chief.as_str());
         if !looking {
             self.unread.seen.tick(None, self.clock);
             return;
