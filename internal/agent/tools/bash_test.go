@@ -901,6 +901,7 @@ func TestBashTool_UnattendedRuleDenialKeepsTheTurn(t *testing.T) {
 	require.True(t, resp.IsError)
 	require.False(t, resp.StopTurn)
 	require.Contains(t, resp.Content, "nobody to ask")
+	require.Contains(t, resp.Content, "Don't try another way to do this")
 }
 
 func TestBashTool_PermissionRequestErrorIsReturned(t *testing.T) {

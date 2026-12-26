@@ -100,6 +100,11 @@ func GetModelNameFromContext(ctx context.Context) string {
 // tool response.
 const PermissionDeniedPrefix = "Permission denied"
 
+// unattendedDenialAdvice follows an unattended denial: the turn goes on,
+// so the agent must be told to drop the step rather than find a way past
+// the rule.
+const unattendedDenialAdvice = "Don't try another way to do this. Carry on with the rest of the task without it, and list it as blocked in your final report."
+
 // NewPermissionDeniedResponse returns a tool response for a denied
 // request, including its reason when it has one. It stops the turn so the
 // agent doesn't retry what the user refused, except for an unattended
@@ -108,6 +113,9 @@ func NewPermissionDeniedResponse(denied permission.RequestResult) fantasy.ToolRe
 	msg := PermissionDeniedPrefix
 	if denied.Reason != "" {
 		msg = PermissionDeniedPrefix + ": " + denied.Reason
+	}
+	if denied.Unattended {
+		msg += ". " + unattendedDenialAdvice
 	}
 	resp := fantasy.NewTextErrorResponse(msg)
 	resp.StopTurn = !denied.Unattended
