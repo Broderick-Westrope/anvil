@@ -21,6 +21,7 @@ impl State {
         let home = target.is_none();
         let remounts = home != self.selected.is_none();
         self.selected = target.clone();
+        self.opened_page = None;
         self.chosen_at = self.clock;
         self.seen.restart();
         if remounts {
@@ -75,6 +76,7 @@ impl State {
         let keep = match &self.selected {
             None => true,
             Some(Target::Closed(id)) => self.home.lead(id).is_some(),
+            Some(Target::Lead(id)) if self.opened_page.as_deref() == Some(id.as_str()) => self.model.lead(id).is_some(),
             Some(target) => rows.contains(target),
         };
         if !keep && let Some(gone) = self.selected.clone() {

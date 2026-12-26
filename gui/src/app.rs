@@ -107,6 +107,9 @@ pub struct State {
     pub receipts: Vec<Receipt>,
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
+    /// The lead whose page a link opened, which stays selected while the model holds it, row or
+    /// not.
+    pub opened_page: Option<String>,
     pub unread: crate::unread::Unread,
     pub ask_marks: crate::asks::AskMarks,
     pub linking: crate::links::Shared,
@@ -199,6 +202,7 @@ impl State {
             sheet_scroll: Rc::default(),
             receipts: Vec::new(),
             chief_open: false,
+            opened_page: None,
             unread: crate::unread::Unread::default(),
             ask_marks: crate::asks::AskMarks::default(),
             linking: crate::links::Shared::default(),
@@ -2094,7 +2098,7 @@ mod tests {
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-tidepool".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
         let socket = rt.state.model.chief_socket("chief-topics").unwrap();
-        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-tidepool"}))]);
+        assert_eq!(briefs(&rt), vec![(socket.clone(), json!({"session_id": "lead-tidepool"}))]);
 
         rt.update(|s: &mut State, _: &mut Tx| {
             s.brief_arrived("lead-tidepool".into(), Some("Fix tidepool's sync".into()));
@@ -2105,7 +2109,7 @@ mod tests {
 
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
-        assert_eq!(briefs(&rt).len(), 1, "a permission's card draws no asked, so reads no brief");
+        assert_eq!(briefs(&rt)[1..], [(socket, json!({"session_id": "lead-flaky"}))], "a permission's card reads its lead's");
     }
 
     #[test]

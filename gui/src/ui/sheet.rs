@@ -1,7 +1,7 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot.
 
-use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
+use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
@@ -81,9 +81,9 @@ fn empty(s: &State, p: &Palette) -> El {
     out.child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
 }
 
-/// The kind line over the title: glyph and word in one colour, the lead's handle, and on the
-/// right what the lead has cost so far.
-pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f64, p: &Palette) -> El {
+/// The kind line over the title: glyph and word in one colour, then the lead's handle, a link to
+/// its page when `link` names the lead.
+pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, link: Option<String>, p: &Palette) -> El {
     let mut line = row()
         .key("focus-kind")
         .w_full()
@@ -94,23 +94,32 @@ pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f6
         .child(text(word.to_string()).font(sans(13.0, 600.0)).color(p.ink2));
     if !handle.is_empty() {
         let named = format!("· {handle}");
-        line = line.child(
-            rich(named, vec![Span::new(0, "·".len()).color(p.ink4)])
-                .key("focus-handle")
-                .selectable(true)
-                .font(sans(13.0, 500.0))
-                .color(p.ink3)
-                .truncate(),
-        );
-    }
-    if shows_cost(cost) {
-        let amount = format!("{cost:.2}");
-        let line_text = format!("${amount}");
-        line = line
-            .child(el().grow(1.0))
-            .child(rich(line_text.clone(), vec![Span::new(1, line_text.len()).color(p.ink).bold()]).font(sans(13.0, 400.0)).color(p.ink3));
+        let dot = Span::new(0, "·".len()).color(p.ink4);
+        let handle_el = match link {
+            Some(lead) => lead_link(
+                rich(named.clone(), vec![dot, Span::new("· ".len(), named.len()).color(p.accent)])
+                    .key("focus-handle")
+                    .font(sans(13.0, 500.0))
+                    .color(p.ink3)
+                    .truncate(),
+                lead,
+                handle,
+            ),
+            None => rich(named, vec![dot]).key("focus-handle").selectable(true).font(sans(13.0, 500.0)).color(p.ink3).truncate(),
+        };
+        line = line.child(handle_el);
     }
     line
+}
+
+/// `el`, which names a lead by `handle`, as a link to the lead's page: a Tab stop that Return
+/// presses.
+pub(super) fn lead_link(el: El, lead: String, handle: &str) -> El {
+    el.label(format!("Open {handle}"))
+        .help("Open this lead")
+        .focusable(true)
+        .press_on_return()
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_lead(&lead)))
 }
 
 /// A cost worth showing: one that doesn't round to `$0.00`.
@@ -155,7 +164,13 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     let mut out = col()
         .key("focus-question")
         .w_full()
-        .child(kind_line(&theme::HELP, "Question", &s.handle_of(&Target::Question(q.question_id)), 0.0, p))
+        .child(kind_line(
+            &theme::HELP,
+            "Question",
+            &s.handle_of(&Target::Question(q.question_id)),
+            s.model.lead(&q.lead_id).map(|lead| lead.session_id.clone()),
+            p,
+        ))
         .child(title(head, p));
     if let Some(label) = lead_label(s, &q.lead_id) {
         out = out.child(subtitle(label, p));
@@ -420,10 +435,10 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
     let mut out = col()
         .key("focus-permission")
         .w_full()
-        .child(kind_line(&theme::SHIELD, "Permission request", named, 0.0, p))
+        .child(kind_line(&theme::SHIELD, "Permission request", named, lead.map(|lead| lead.session_id.clone()), p))
         .child(title(headline, p));
     if let Some(lead) = lead {
-        out = out.child(subtitle(model::label(lead), p));
+        out = out.child(subtitle(model::label(lead), p)).children(asked(s.asked_or_brief_line(lead), p));
     }
     if !perm.input.is_empty() {
         let prompt = if command { "$ " } else { "" };

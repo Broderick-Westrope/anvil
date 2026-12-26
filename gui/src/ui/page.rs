@@ -331,4 +331,79 @@ mod tests {
             assert!(card[2] <= crate::theme::SHEET_MEASURE + 0.5, "{width}: the cards keep their measure at most");
         }
     }
+
+    /// Presses the element keyed `key` and lets the selection settle.
+    fn press(rt: &mut rune::Runtime<State>, key: &str) {
+        assert!(rt.find(key).is_some(), "no {key}");
+        rt.click(key);
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    fn opens_the_page_of(rt: &mut rune::Runtime<State>, key: &str, lead: &str) {
+        press(rt, key);
+        assert_eq!(rt.state.selected, Some(Target::Lead(lead.into())), "{key} opens {lead}");
+        rt.frame(1.0);
+        assert_eq!(rt.state.selected, Some(Target::Lead(lead.into())), "{key}: the page stays");
+        assert!(rt.find("lead-header").is_some(), "{key}: {lead}'s page shows");
+    }
+
+    #[test]
+    fn a_question_cards_handle_opens_its_leads_page() {
+        let mut rt = runtime(Target::Question(41));
+        opens_the_page_of(&mut rt, "focus-handle", "lead-retry");
+    }
+
+    #[test]
+    fn a_permission_cards_handle_and_its_docks_who_open_the_leads_page() {
+        let mut rt = runtime(Target::Permission("perm-1".into()));
+        opens_the_page_of(&mut rt, "focus-handle", "lead-flaky");
+        let mut rt = runtime(Target::Permission("perm-1".into()));
+        opens_the_page_of(&mut rt, "dock-who", "lead-flaky");
+    }
+
+    #[test]
+    fn a_permission_card_shows_what_brodie_asked() {
+        let mut rt = runtime(Target::Permission("perm-1".into()));
+        put_lead(
+            &mut rt,
+            json!({"session_id": "lead-flaky", "chief_session_id": "chief-topics", "handle": "ferry-flaky", "display_state": "working",
+                "asked": {"kind": "prompt", "text": "Find the flaky ferry upload test"}}),
+        );
+        assert_eq!(texts_in(&rt, "focus-asked"), ["You asked: Find the flaky ferry upload test"]);
+    }
+
+    #[test]
+    fn the_chiefs_handled_sheet_links_its_lead_and_shows_what_brodie_asked() {
+        let mut rt = scene("handled");
+        assert_eq!(rt.state.selected, Some(Target::Handled(33)));
+        assert_eq!(
+            texts_in(&rt, "focus-asked"),
+            ["You asked: Add a lint rule so every deploy gate names an owner, as a warning until January"]
+        );
+        opens_the_page_of(&mut rt, "focus-subtitle", "lead-lint");
+    }
+
+    #[test]
+    fn a_home_line_shows_what_brodie_asked_and_opens_the_leads_page() {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        rt.update(|s: &mut State, _: &mut Tx| {
+            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-tidepool") {
+                lead.asked = serde_json::from_value(json!({"kind": "prompt", "text": "Fix tidepool's sync"})).unwrap();
+            }
+        });
+        rt.window_focus(true);
+        rt.frame(0.0);
+        assert_eq!(texts_in(&rt, "home-lead-tidepool/asked"), ["You asked: Fix tidepool's sync"]);
+        press(&mut rt, "home-lead-tidepool/handle");
+        assert_eq!(rt.state.selected, Some(Target::Closed("lead-tidepool".into())));
+        assert!(rt.find("lead-header").is_some());
+    }
+
+    #[test]
+    fn a_lead_on_its_own_page_doesnt_link_to_itself() {
+        let rt = runtime(Target::Lead("lead-lint".into()));
+        let handle = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-handle")).expect("the handle");
+        assert!(!handle.focusable, "not a link");
+    }
 }

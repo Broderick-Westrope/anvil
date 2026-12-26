@@ -3,7 +3,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
-use super::fit::{flowing, prose};
+use super::fit::{clipped, flowing, prose};
 use super::sheet::{self, rendered};
 use super::shell::{self, ButtonLook, button, raised};
 use crate::actions::{self, Ink, Toast};
@@ -214,10 +214,15 @@ fn permission_bar(s: &State, p: &Palette) -> El {
                 .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.send_followup(tx))),
         );
     }
-    let followup =
-        col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(
-            text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3).truncate(),
-        );
+    let hint = text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3);
+    let mut under = row().w_full().gap(6.0).items_center();
+    if let Some(lead) = s.selected.as_ref().and_then(|t| s.lead_of(t)).filter(|_| !who.is_empty()) {
+        let link = text(who.clone()).key("dock-who").font(sans(12.0, 500.0)).color(p.accent).shrink_by(0.0);
+        under = under
+            .child(super::sheet::lead_link(link, lead.session_id.clone(), &who))
+            .child(text("·").font(sans(12.0, 400.0)).color(p.ink4));
+    }
+    let followup = col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(under.child(clipped(hint)));
     row()
         .flex_wrap()
         .justify_end()

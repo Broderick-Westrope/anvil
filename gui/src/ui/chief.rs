@@ -697,6 +697,7 @@ pub fn fold_row(s: &State, item: &Item, p: &Palette) -> El {
 /// The read-only sheet for a question the chief handled (the mock's `viewLedger`).
 pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
     let handle = model::at_handle(&q.handle);
+    let handle_len = handle.len();
     let label = s.model.lead(&q.lead_id).map(crate::model::label).filter(|l| !l.is_empty()).unwrap_or_else(|| q.lead_title.clone());
     let about = if label.is_empty() { handle } else { format!("{handle} · {label}") };
     let dismissed = handled_answer(q) == "dismissed";
@@ -722,12 +723,28 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
                 }))),
         );
     }
+    let lead = s.model.lead(&q.lead_id).or_else(|| s.home.lead(&q.lead_id));
+    let about = match lead {
+        Some(lead) => super::sheet::lead_link(
+            prose(
+                rich(about.clone(), vec![Span::new(0, handle_len.min(about.len())).color(p.accent)])
+                    .key("focus-subtitle")
+                    .font(sans(13.0, 400.0))
+                    .color(p.ink3),
+            )
+            .pb(8.0),
+            lead.session_id.clone(),
+            &model::at_handle(&q.handle),
+        ),
+        None => subtitle(about, p),
+    };
     let mut out = col()
         .key("focus-handled")
         .w_full()
-        .child(kind_line(&theme::DONE, "Handled by the chief", "", 0.0, p))
+        .child(kind_line(&theme::DONE, "Handled by the chief", "", None, p))
         .child(title(head, p))
-        .child(subtitle(about, p));
+        .child(about)
+        .children(lead.and_then(|lead| super::sheet::asked(s.asked_or_brief_line(lead), p)));
     if q.resolved_at > 0 {
         out = out.child(kvline(if dismissed { "Dismissed" } else { "Answered" }, &clock(q.resolved_at), p));
     }

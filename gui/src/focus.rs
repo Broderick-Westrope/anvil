@@ -98,12 +98,14 @@ impl State {
         model::asked_or_brief(lead, brief)
     }
 
-    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's
-    /// asker's; a permission's card draws no asked) from its chief's host once the selection has
+    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's or
+    /// permission's asker's) from its chief's host once the selection has
     /// held, when the host doesn't say what Brodie asked in a form this GUI knows: once a run
     /// when it's found, and again on a later selection when a read failed or found none.
     pub fn read_brief(&mut self) {
-        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_))) = &self.selected else { return };
+        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_) | Target::Permission(_))) = &self.selected else {
+            return;
+        };
         let Some((lead, chief)) = self
             .lead_of(target)
             .filter(|lead| model::asked_line(lead).is_none())
