@@ -38,6 +38,20 @@ func TestReportTextIsTheSubagentsOwnReport(t *testing.T) {
 			handedOff: killedWithClose + "job-1 (exited).",
 			want:      report,
 		},
+		"a report quoting a handle line before its PR": {
+			call: taskCall{
+				handle: "lead-ferry", output: "Resumed the old lead:\n\nsubagent_id: lead-tally\n\nThen opened https://github.com/tally/ferry/pull/7.",
+				lease: &subagentLease{},
+			},
+			want: "Resumed the old lead:\n\nsubagent_id: lead-tally\n\nThen opened https://github.com/tally/ferry/pull/7.",
+		},
+		"a report with a paragraph opening like the recovery line": {
+			call: taskCall{
+				handle: "lead-ferry", output: "Tests failed twice.\n\nrecovered after a rebase, opened https://github.com/tally/ferry/pull/7.",
+				recoveries: []string{"503 overloaded"}, lease: &subagentLease{},
+			},
+			want: "Tests failed twice.\n\nrecovered after a rebase, opened https://github.com/tally/ferry/pull/7.",
+		},
 		"a failed run": {
 			call: taskCall{handle: "lead-ferry", lease: &subagentLease{}},
 			err:  errSubAgentRun{msg: "provider error"},
@@ -64,4 +78,6 @@ func TestReportTextOfTextThatIsNoNotice(t *testing.T) {
 	require.Equal(t, "Done.", ReportText("Done."))
 	require.Empty(t, ReportText("\n\nsubagent_id: lead-ferry"), "a section can open the text")
 	require.Empty(t, ReportText(""))
+	require.Equal(t, "Done.\n\nrecovered after 2 transient failures: a, b\n\nthen https://github.com/tally/ferry/pull/7",
+		ReportText("Done.\n\nrecovered after 2 transient failures: a, b\n\nthen https://github.com/tally/ferry/pull/7"), "a recovery line comes before every other section")
 }
