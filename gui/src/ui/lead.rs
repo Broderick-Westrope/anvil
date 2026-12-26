@@ -372,10 +372,10 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
 /// lead's changes, so its PR chips take their state from `lead.artifacts`.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
-    let prs = s.artifacts(lead).map(crate::touched::prs).unwrap_or_default();
+    let prs = || s.artifacts(lead).map(crate::touched::prs).unwrap_or_default();
     col()
         .key("focus-closed")
         .w_full()
         .child(super::review::reported(s, lead, "closed-result", word, word, &prs, p))
-        .children(super::review::touched(s, lead, &prs, p))
+        .children(super::review::touched(s, lead, p))
 }

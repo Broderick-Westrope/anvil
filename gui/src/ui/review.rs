@@ -19,7 +19,7 @@ use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
-    let prs = reading::change_prs(&lead.changes);
+    let prs = || reading::change_prs(&lead.changes);
     let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, &prs, p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
@@ -51,15 +51,15 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 
 /// The top of a finished lead's sheet: the kind line (`named` when the report names something
 /// to review, else `unnamed`), the title, the cost, what to review as chips (a PR's state from
-/// `prs`), then the report. Memoised on what it shows, so a report's paths are checked once
-/// rather than every frame.
+/// `prs`), then the report. Memoised on what it shows, so a report's paths are checked and `prs`
+/// gathered once rather than every frame.
 pub(super) fn reported(
     s: &State,
     lead: &Lead,
     key: &str,
     named: &'static str,
     unnamed: &'static str,
-    prs: &[PullRequest],
+    prs: &dyn Fn() -> Vec<PullRequest>,
     p: &Palette,
 ) -> El {
     let (label, handle) = (model::label(lead), model::lead_handle(lead));
@@ -90,7 +90,7 @@ pub(super) fn reported(
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }
         if !reading.items.is_empty() {
-            out = out.child(read_chips("read", &reading.items, prs, home, p).pt(20.0));
+            out = out.child(read_chips("read", &reading.items, &prs(), home, p).pt(20.0));
         }
         if !reading.report.is_empty() {
             out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
@@ -272,12 +272,12 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
     out.child(list)
 }
 
-/// What a closed lead touched across every run, from `lead.artifacts`: the PRs in `prs` the
+/// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
 /// report's chips don't already show, then its own commits, then the files, under a quiet line
 /// when the reply is partial. None until a reply comes or the first read fails, which a quiet
 /// line says, and empty when a whole reply holds nothing to show. Memoised like `reported`, whose
 /// chips it reads.
-pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) -> Option<El> {
+pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
     if artifacts.is_none() && !failed {
         return None;
@@ -297,6 +297,7 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
             let url = pr.url.trim_end_matches('/');
             reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
         };
+        let prs = crate::touched::prs(artifacts);
         let items: Vec<ReadItem> = prs
             .iter()
             .filter(|pr| !in_report(pr))
@@ -313,7 +314,7 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
             parts.push(note(crate::touched::PARTIAL));
         }
         if !items.is_empty() {
-            parts.push(read_chips("touched-pr", &items, prs, home, p));
+            parts.push(read_chips("touched-pr", &items, &prs, home, p));
         }
         for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
