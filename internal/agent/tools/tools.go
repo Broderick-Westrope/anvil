@@ -100,16 +100,17 @@ func GetModelNameFromContext(ctx context.Context) string {
 // tool response.
 const PermissionDeniedPrefix = "Permission denied"
 
-// NewPermissionDeniedResponse returns a tool response indicating the user
-// denied permission, with StopTurn set so the agent loop does not retry.
-// When reason is non-empty it is included in the error message.
-func NewPermissionDeniedResponse(reason string) fantasy.ToolResponse {
+// NewPermissionDeniedResponse returns a tool response for a denied
+// request, including its reason when it has one. It stops the turn so the
+// agent doesn't retry what the user refused, except for an unattended
+// denial, where nobody refused anything and stopping would end the run.
+func NewPermissionDeniedResponse(denied permission.RequestResult) fantasy.ToolResponse {
 	msg := PermissionDeniedPrefix
-	if reason != "" {
-		msg = PermissionDeniedPrefix + ": " + reason
+	if denied.Reason != "" {
+		msg = PermissionDeniedPrefix + ": " + denied.Reason
 	}
 	resp := fantasy.NewTextErrorResponse(msg)
-	resp.StopTurn = true
+	resp.StopTurn = !denied.Unattended
 	return resp
 }
 
@@ -123,7 +124,7 @@ func requestPermission(ctx context.Context, permissions permission.Service, req 
 		return fantasy.ToolResponse{}, false, err
 	}
 	if !p.Granted {
-		return NewPermissionDeniedResponse(p.Reason), false, nil
+		return NewPermissionDeniedResponse(p), false, nil
 	}
 	return fantasy.ToolResponse{}, true, nil
 }

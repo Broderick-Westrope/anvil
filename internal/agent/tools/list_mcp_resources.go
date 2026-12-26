@@ -59,7 +59,7 @@ func NewListMCPResourcesTool(cfg *config.ConfigStore, permissions permission.Ser
 				return fantasy.ToolResponse{}, err
 			}
 			if !p.Granted {
-				return NewPermissionDeniedResponse(p.Reason), nil
+				return NewPermissionDeniedResponse(p), nil
 			}
 
 			resources, err := mcp.ListResources(ctx, cfg, params.MCPName)
