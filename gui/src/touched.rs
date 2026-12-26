@@ -631,6 +631,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_whose_link_cant_be_read_shows_no_chip() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/tidepool/sync.go"]);
+        artifacts["prs"] = json!([
+            {"number": 3, "url": "https://gitlab.com/example/docs/-/merge_requests/3", "state": "open"},
+            {"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}
+        ]);
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"]);
+    }
+
+    #[test]
     fn more_than_eight_files_open_past_the_eighth_on_more() {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);

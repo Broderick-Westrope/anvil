@@ -10,7 +10,6 @@ use crate::app::State;
 use crate::copy::{self, CopyItem};
 use crate::paths;
 use crate::reading::{self, ReadItem, Reading};
-use crate::review;
 use crate::theme::{Palette, mono, sans};
 
 /// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
@@ -42,13 +41,7 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         let items: Vec<ReadItem> = prs
             .iter()
             .filter(|pr| !in_report(pr))
-            .map(|pr| {
-                let link = reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| link);
-                ReadItem::Pr(link.unwrap_or_else(|| {
-                    let change = artifacts.changes.iter().find(|change| change.pr.as_ref().is_some_and(|own| own.url == pr.url));
-                    reading::PrLink { url: pr.url.clone(), repo: change.map_or("", review::repo_name).to_string(), number: pr.number }
-                }))
-            })
+            .filter_map(|pr| reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| ReadItem::Pr(link)))
             .collect();
         let mut parts = Vec::new();
         if artifacts.partial {
