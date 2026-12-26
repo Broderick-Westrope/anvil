@@ -651,13 +651,13 @@ mod headless {
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
         }
-        let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("home-lead-muninn")).unwrap().rect;
+        let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("home-lead-tidepool")).unwrap().rect;
         let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.1);
-        assert_eq!(rt.state.selected, Some(Target::Closed("lead-muninn".into())));
+        assert_eq!(rt.state.selected, Some(Target::Closed("lead-tidepool".into())));
         assert!(!rt.state.chief_open);
     }
 

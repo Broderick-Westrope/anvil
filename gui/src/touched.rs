@@ -183,8 +183,8 @@ mod tests {
         rt.find(&format!("touched-{lead}")).is_some()
     }
 
-    fn muninn() -> Target {
-        Target::Closed("lead-muninn".into())
+    fn tidepool() -> Target {
+        Target::Closed("lead-tidepool".into())
     }
 
     fn chip_under(rt: &rune::Runtime<State>, key: &str) -> Option<String> {
@@ -202,10 +202,10 @@ mod tests {
 
     #[test]
     fn a_closed_lead_reads_what_it_touched_once_the_selection_holds() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         assert!(reads(&rt).is_empty(), "nothing read before the selection holds");
         dwell(&mut rt);
-        assert_eq!(reads(&rt), [("/tmp/anvil-fixture/chief.sock".to_string(), json!({"session_id": "lead-muninn"}))]);
+        assert_eq!(reads(&rt), [("/tmp/anvil-fixture/chief.sock".to_string(), json!({"session_id": "lead-tidepool"}))]);
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 1, "one read in flight");
     }
@@ -234,110 +234,110 @@ mod tests {
 
     #[test]
     fn a_closed_sheet_lists_the_files_with_their_edits() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        assert!(!touched(&rt, "lead-muninn"), "nothing before the reply");
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"])));
-        assert!(touched(&rt, "lead-muninn"));
-        let muninn = |name: &str| (name.to_string(), "/w/muninn".to_string());
-        assert_eq!(file_rows(&rt), [muninn("sync.go"), muninn("sync_test.go")]);
+        assert!(!touched(&rt, "lead-tidepool"), "nothing before the reply");
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go", "/w/tidepool/sync_test.go"])));
+        assert!(touched(&rt, "lead-tidepool"));
+        let tidepool = |name: &str| (name.to_string(), "/w/tidepool".to_string());
+        assert_eq!(file_rows(&rt), [tidepool("sync.go"), tidepool("sync_test.go")]);
         let all = texts(&rt);
         assert!(all.iter().any(|t| t == "3 edits"), "{all:?}");
     }
 
     #[test]
     fn a_closed_sheet_lists_its_prs_then_commits_then_files() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        let mut artifacts = files(&["/w/muninn/sync.go"]);
-        artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn", "branch": "fix-sync",
-            "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged"},
+        let mut artifacts = files(&["/w/tidepool/sync.go"]);
+        artifacts["changes"] = json!([{"repo": "/w/tidepool", "worktree": "/w/tidepool", "branch": "fix-sync",
+            "pr": {"number": 88, "url": "https://github.com/example/tidepool/pull/88", "state": "merged"},
             "commits": [{"sha": "4be1c0d9e8f7", "subject": "Retry slow fetches", "pushed": true}]}]);
         artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open", "checks": "success"}]);
-        feed(&mut rt, "lead-muninn", Some(artifacts));
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
         let all = texts(&rt);
         for want in ["4be1c0d", "Retry slow fetches", "sync.go"] {
             assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
         }
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
-        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/muninn · Merged"));
+        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/tidepool · Merged"));
         assert_eq!(chip_under(&rt, "touched-pr-1").as_deref(), Some("example/docs · Open · checks passing"));
     }
 
     #[test]
     fn the_reports_pr_chip_takes_its_state_from_the_artifacts_and_touched_leaves_it_out() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         rt.update(|s: &mut State, _: &mut rune::Tx| {
-            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-muninn") {
+            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-tidepool") {
                 lead.result =
-                    "Fixed it.\n\n- Follow-up: https://github.com/example/muninn/pull/90\n- Docs: https://github.com/example/docs/pull/7"
+                    "Fixed it.\n\n- Follow-up: https://github.com/example/tidepool/pull/90\n- Docs: https://github.com/example/docs/pull/7"
                         .into();
             }
         });
         dwell(&mut rt);
-        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn"), "no state before the reply");
-        let mut artifacts = files(&["/w/muninn/sync.go"]);
-        artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn",
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/tidepool"), "no state before the reply");
+        let mut artifacts = files(&["/w/tidepool/sync.go"]);
+        artifacts["changes"] = json!([{"repo": "/w/tidepool", "worktree": "/w/tidepool",
             "pr": {"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "closed"}}]);
         artifacts["prs"] = json!([
-            {"number": 90, "url": "https://github.com/example/muninn/pull/90", "state": "merged"},
-            {"number": 91, "url": "https://github.com/example/muninn/pull/91", "state": "open"}
+            {"number": 90, "url": "https://github.com/example/tidepool/pull/90", "state": "merged"},
+            {"number": 91, "url": "https://github.com/example/tidepool/pull/91", "state": "open"}
         ]);
-        feed(&mut rt, "lead-muninn", Some(artifacts));
-        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn · Merged"), "from prs");
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/tidepool · Merged"), "from prs");
         assert_eq!(chip_under(&rt, "read-1").as_deref(), Some("example/docs · Closed"), "from changes");
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #91"], "the report's chips aren't repeated");
     }
 
     #[test]
     fn a_pr_whose_lookup_failed_shows_no_state() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         rt.update(|s: &mut State, _: &mut rune::Tx| {
-            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-muninn") {
-                lead.result = "Fixed it.\n\n- Follow-up: https://github.com/example/muninn/pull/90".into();
+            for lead in s.home.leads.iter_mut().filter(|lead| lead.session_id == "lead-tidepool") {
+                lead.result = "Fixed it.\n\n- Follow-up: https://github.com/example/tidepool/pull/90".into();
             }
         });
         dwell(&mut rt);
-        let mut artifacts = files(&["/w/muninn/sync.go"]);
+        let mut artifacts = files(&["/w/tidepool/sync.go"]);
         artifacts["prs"] = json!([
-            {"number": 90, "url": "https://github.com/example/muninn/pull/90", "state": "", "checks": "success"},
-            {"number": 91, "url": "https://github.com/example/muninn/pull/91", "state": ""}
+            {"number": 90, "url": "https://github.com/example/tidepool/pull/90", "state": "", "checks": "success"},
+            {"number": 91, "url": "https://github.com/example/tidepool/pull/91", "state": ""}
         ]);
         artifacts["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(artifacts));
-        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/muninn"), "the report's chip");
-        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/muninn"), "Touched's chip");
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/tidepool"), "the report's chip");
+        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/tidepool"), "Touched's chip");
     }
 
     #[test]
     fn a_whole_reply_isnt_read_again_for_a_minute() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
-        reselect(&mut rt, muninn());
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 1, "not again within a minute of a whole reply");
         rt.frame(ARTIFACTS_FRESH);
-        reselect(&mut rt, muninn());
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "again once a minute has passed");
     }
 
     #[test]
     fn a_failed_read_keeps_the_last_reply_and_reads_again_on_a_later_selection() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
         rt.frame(ARTIFACTS_FRESH);
-        reselect(&mut rt, muninn());
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "again on the next selection");
         assert_eq!(file_rows(&rt).len(), 1, "the last reply shows while the read is out");
-        feed(&mut rt, "lead-muninn", None);
+        feed(&mut rt, "lead-tidepool", None);
         assert_eq!(file_rows(&rt).len(), 1, "a failed read keeps the last reply");
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
-        reselect(&mut rt, muninn());
+        reselect(&mut rt, tidepool());
         assert_eq!(reads(&rt).len(), 2, "not before it holds");
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 3, "again on a later selection");
@@ -345,84 +345,84 @@ mod tests {
 
     fn whole(files_at: &[&str]) -> Value {
         let mut artifacts = files(files_at);
-        artifacts["changes"] = json!([{"repo": "/w/muninn", "worktree": "/w/muninn",
-            "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged"},
+        artifacts["changes"] = json!([{"repo": "/w/tidepool", "worktree": "/w/tidepool",
+            "pr": {"number": 88, "url": "https://github.com/example/tidepool/pull/88", "state": "merged"},
             "commits": [{"sha": "4be1c0d9e8f7", "subject": "Retry slow fetches", "pushed": true}]}]);
         artifacts["recorded"] = json!([{"repo": "/w/notes", "worktree": "/w/notes"}]);
         artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}]);
         artifacts
     }
 
-    /// Feeds a whole reply for muninn, then lets a minute pass and reselects so it's read again.
+    /// Feeds a whole reply for tidepool, then lets a minute pass and reselects so it's read again.
     fn whole_then_read_again(rt: &mut rune::Runtime<State>, files_at: &[&str]) {
         dwell(rt);
-        feed(rt, "lead-muninn", Some(whole(files_at)));
+        feed(rt, "lead-tidepool", Some(whole(files_at)));
         rt.frame(ARTIFACTS_FRESH);
-        reselect(rt, muninn());
+        reselect(rt, tidepool());
         dwell(rt);
     }
 
     #[test]
     fn a_partial_reply_leaves_a_whole_one_untouched() {
-        let mut rt = runtime(muninn());
-        whole_then_read_again(&mut rt, &["/w/muninn/sync.go"]);
-        let replies = rt.state.reviews["lead-muninn"].artifacts_replies;
-        let mut partial = files(&["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        let mut rt = runtime(tidepool());
+        whole_then_read_again(&mut rt, &["/w/tidepool/sync.go"]);
+        let replies = rt.state.reviews["lead-tidepool"].artifacts_replies;
+        let mut partial = files(&["/w/tidepool/later.go", "/w/tidepool/sync.go"]);
         partial["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         partial["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(partial));
-        let review = &rt.state.reviews["lead-muninn"];
-        assert_eq!(review.artifacts, Some(serde_json::from_value(whole(&["/w/muninn/sync.go"])).unwrap()));
+        feed(&mut rt, "lead-tidepool", Some(partial));
+        let review = &rt.state.reviews["lead-tidepool"];
+        assert_eq!(review.artifacts, Some(serde_json::from_value(whole(&["/w/tidepool/sync.go"])).unwrap()));
         assert_eq!(review.artifacts_replies, replies, "nothing to redraw");
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
-        reselect(&mut rt, muninn());
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 3, "again on a later selection");
     }
 
     #[test]
     fn a_partial_reply_with_fewer_files_doesnt_shrink_a_whole_one() {
-        let mut rt = runtime(muninn());
-        whole_then_read_again(&mut rt, &["/w/muninn/later.go", "/w/muninn/sync.go"]);
-        let mut partial = files(&["/w/muninn/later.go"]);
+        let mut rt = runtime(tidepool());
+        whole_then_read_again(&mut rt, &["/w/tidepool/later.go", "/w/tidepool/sync.go"]);
+        let mut partial = files(&["/w/tidepool/later.go"]);
         partial["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(partial));
-        let kept = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        feed(&mut rt, "lead-tidepool", Some(partial));
+        let kept = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
         let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
-        assert_eq!(paths, ["/w/muninn/later.go", "/w/muninn/sync.go"]);
+        assert_eq!(paths, ["/w/tidepool/later.go", "/w/tidepool/sync.go"]);
         assert_eq!(file_rows(&rt).len(), 2);
     }
 
     #[test]
     fn a_partial_first_reply_shows_what_came() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        let mut partial = whole(&["/w/muninn/sync.go"]);
+        let mut partial = whole(&["/w/tidepool/sync.go"]);
         partial["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(partial.clone()));
-        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
+        feed(&mut rt, "lead-tidepool", Some(partial.clone()));
+        let got = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
         assert_eq!(got, serde_json::from_value::<LeadArtifacts>(partial).unwrap());
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
     }
 
     #[test]
     fn a_partial_reply_over_a_partial_one_keeps_what_it_left_empty() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        let mut first = whole(&["/w/muninn/sync.go", "/w/muninn/sync_test.go"]);
+        let mut first = whole(&["/w/tidepool/sync.go", "/w/tidepool/sync_test.go"]);
         first["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(first));
-        reselect(&mut rt, muninn());
+        feed(&mut rt, "lead-tidepool", Some(first));
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a partial reply is read again on the next selection");
-        let replies = rt.state.reviews["lead-muninn"].artifacts_replies;
-        let mut second = files(&["/w/muninn/later.go"]);
+        let replies = rt.state.reviews["lead-tidepool"].artifacts_replies;
+        let mut second = files(&["/w/tidepool/later.go"]);
         second["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         second["partial"] = json!(true);
-        feed(&mut rt, "lead-muninn", Some(second.clone()));
-        let review = &rt.state.reviews["lead-muninn"];
+        feed(&mut rt, "lead-tidepool", Some(second.clone()));
+        let review = &rt.state.reviews["lead-tidepool"];
         let got = review.artifacts.clone().unwrap();
         let first: LeadArtifacts = serde_json::from_value(whole(&[])).unwrap();
         let second: LeadArtifacts = serde_json::from_value(second).unwrap();
@@ -433,29 +433,29 @@ mod tests {
 
     #[test]
     fn a_whole_reply_replaces_the_last_one() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(whole(&["/w/muninn/sync.go"])));
+        feed(&mut rt, "lead-tidepool", Some(whole(&["/w/tidepool/sync.go"])));
         rt.frame(ARTIFACTS_FRESH);
-        reselect(&mut rt, muninn());
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/later.go"])));
-        let got = rt.state.reviews["lead-muninn"].artifacts.clone().unwrap();
-        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(files(&["/w/muninn/later.go"])).unwrap());
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/later.go"])));
+        let got = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
+        assert_eq!(got, serde_json::from_value::<LeadArtifacts>(files(&["/w/tidepool/later.go"])).unwrap());
         assert!(chip_names(&rt, "touched-pr").is_empty());
     }
 
     #[test]
     fn a_failed_first_read_leaves_the_section_out() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", None);
-        assert!(!touched(&rt, "lead-muninn"));
-        reselect(&mut rt, muninn());
+        feed(&mut rt, "lead-tidepool", None);
+        assert!(!touched(&rt, "lead-tidepool"));
+        reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a failed read is read again on the next selection");
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
-        assert!(touched(&rt, "lead-muninn"), "the next reply shows");
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
+        assert!(touched(&rt, "lead-tidepool"), "the next reply shows");
     }
 
     #[test]
@@ -463,9 +463,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let doc = dir.path().join("notes.md");
         std::fs::write(&doc, "# Notes").unwrap();
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&[&doc.display().to_string()])));
+        feed(&mut rt, "lead-tidepool", Some(files(&[&doc.display().to_string()])));
         rt.click("touched-file-0");
         let real = std::fs::canonicalize(&doc).unwrap();
         assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", real.display())]);
@@ -479,9 +479,9 @@ mod tests {
         for path in &paths {
             std::fs::write(path, "# Notes").unwrap();
         }
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
+        feed(&mut rt, "lead-tidepool", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
         let press = |rt: &mut rune::Runtime<State>, at: &'static str, key: Key| {
             rt.update(move |_: &mut State, tx: &mut rune::Tx| tx.focus(at, true));
             rt.frame(1.0 / 60.0);
@@ -499,10 +499,10 @@ mod tests {
 
     #[test]
     fn more_than_eight_files_open_past_the_eighth_on_more() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        let paths: Vec<String> = (0..11).map(|at| format!("/w/muninn/f{at}.go")).collect();
-        feed(&mut rt, "lead-muninn", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
+        let paths: Vec<String> = (0..11).map(|at| format!("/w/tidepool/f{at}.go")).collect();
+        feed(&mut rt, "lead-tidepool", Some(files(&paths.iter().map(String::as_str).collect::<Vec<_>>())));
         assert!(rt.find("touched-file-7").is_some() && rt.find("touched-file-8").is_none());
         assert!(texts(&rt).iter().any(|t| t == "+3 more"));
         rt.click("touched-more");
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn files_under_a_long_worktree_show_their_names_before_their_folders() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         let (_, scene) = spec().scenes.iter().find(|(scene, _)| *scene == "home-closed-sheet").copied().expect("the scene");
         rt.update(move |s: &mut State, _: &mut rune::Tx| scene(s));
         rt.frame(0.1);
@@ -527,18 +527,18 @@ mod tests {
         assert!(folder.contains("Application Support/wtp/worktrees") && folder.ends_with("/sync"), "{folder}");
         let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-2")).and_then(|e| e.label);
         let path =
-            "/Users/brodie/Library/Application Support/wtp/worktrees/github.com-personal/example/muninn/fix/slow-fetch/sync/retry.go";
+            "/Users/sam/Library/Application Support/wtp/worktrees/github.com/example/tidepool/fix/slow-fetch/sync/retry.go";
         assert_eq!(label, Some(format!("Open {path}")), "the label keeps the whole path");
     }
 
     #[test]
     fn touched_state_of_leads_that_left_is_forgotten_and_closed_ones_kept() {
-        let mut rt = runtime(muninn());
+        let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        feed(&mut rt, "lead-muninn", Some(files(&["/w/muninn/sync.go"])));
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
         rt.state.reviews.insert("lead-gone".into(), crate::review::Review::default());
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.reviews.contains_key("lead-gone"));
-        assert!(rt.state.reviews.contains_key("lead-muninn"), "home holds it");
+        assert!(rt.state.reviews.contains_key("lead-tidepool"), "home holds it");
     }
 }

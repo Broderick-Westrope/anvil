@@ -649,10 +649,10 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
     let ago = |minutes: i64| NOW - minutes * MIN;
     serde_json::from_value(stretch(json!([
         {
-            "session_id": "lead-muninn", "chief_session_id": "chief-topics", "handle": "muninn-sync",
-            "label": "Fix muninn sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
+            "session_id": "lead-tidepool", "chief_session_id": "chief-topics", "handle": "tidepool-sync",
+            "label": "Fix tidepool sync dropping repos on slow fetches", "display_state": "closed", "closed_by": "chief",
             "state_since": ago(18), "closed_at": ago(18), "last_activity_at": ago(18), "unseen": true, "cost": 2.01, "created_at": ago(98),
-            "result": "**Fix muninn sync dropping repos on slow fetches.**\n\n- The fetch timeout landed first: https://github.com/example/muninn/pull/86\n- One PR for the sync, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered."
+            "result": "**Fix tidepool sync dropping repos on slow fetches.**\n\n- The fetch timeout landed first: https://github.com/example/tidepool/pull/86\n- One PR for the sync, tests included\n- Reviewer found nothing blocking\n\nEverything in the brief is covered."
         },
         {
             "session_id": "lead-hero", "chief_session_id": "chief-topics", "handle": "dad-hero",
@@ -672,29 +672,29 @@ pub fn closed_leads() -> Vec<crate::api::Lead> {
     .expect("fixture closed leads")
 }
 
-/// What `lead.artifacts` returns for the closed `lead-muninn`: its sync PR, which only Touched
+/// What `lead.artifacts` returns for the closed `lead-tidepool`: its sync PR, which only Touched
 /// shows, the merged timeout PR its report links, which its chip shows, its commits and files.
 pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
     let ago = |minutes: i64| NOW - minutes * MIN;
     let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 40), "last_at": ago(minutes), "edits": edits});
-    let muninn = json!({
+    let tidepool = json!({
         "changes": [{
-            "repo": "/Users/brodie/dev/muninn", "worktree": "/Users/brodie/wt/muninn-sync", "branch": "fix/slow-fetch", "base": "main",
-            "pr": {"number": 88, "url": "https://github.com/example/muninn/pull/88", "state": "merged", "checks": "success", "review_decision": "approved"},
+            "repo": "/Users/sam/dev/tidepool", "worktree": "/Users/sam/wt/tidepool-sync", "branch": "fix/slow-fetch", "base": "main",
+            "pr": {"number": 88, "url": "https://github.com/example/tidepool/pull/88", "state": "merged", "checks": "success", "review_decision": "approved"},
             "commits": [
                 {"sha": "7d41a9c03e5b2f6a8c1d9e0f4b3a2c1d0e9f8a7b", "subject": "Keep a repo whose fetch outlives the sync tick", "committed_at": ago(70), "pushed": true},
                 {"sha": "b2e98f1a4c6d3e5f7a9b0c1d2e3f4a5b6c7d8e9f", "subject": "Test sync against a slow remote", "committed_at": ago(52), "pushed": true}
             ]
         }],
-        "prs": [{"number": 86, "url": "https://github.com/example/muninn/pull/86", "state": "merged", "checks": "success", "review_decision": "approved"}],
+        "prs": [{"number": 86, "url": "https://github.com/example/tidepool/pull/86", "state": "merged", "checks": "success", "review_decision": "approved"}],
         "files": [
-            file("/Users/brodie/wt/muninn-sync/sync/fetch.go", 40, 5),
-            file("/Users/brodie/wt/muninn-sync/sync/fetch_test.go", 44, 3),
-            file("/Users/brodie/Library/Application Support/wtp/worktrees/github.com-personal/example/muninn/fix/slow-fetch/sync/retry.go", 50, 2),
-            file("/Users/brodie/wt/muninn-sync/sync/tick.go", 60, 1)
+            file("/Users/sam/wt/tidepool-sync/sync/fetch.go", 40, 5),
+            file("/Users/sam/wt/tidepool-sync/sync/fetch_test.go", 44, 3),
+            file("/Users/sam/Library/Application Support/wtp/worktrees/github.com/example/tidepool/fix/slow-fetch/sync/retry.go", 50, 2),
+            file("/Users/sam/wt/tidepool-sync/sync/tick.go", 60, 1)
         ]
     });
-    [("lead-muninn", muninn)]
+    [("lead-tidepool", tidepool)]
         .into_iter()
         .map(|(lead, value)| (lead.to_string(), serde_json::from_value(stretch(value)).expect("fixture artifacts")))
         .collect()
