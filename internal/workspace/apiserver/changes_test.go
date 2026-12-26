@@ -410,6 +410,41 @@ func TestAFileWhoseWorktreeIsRemovedIsNoChangeOfTheRepoAroundIt(t *testing.T) {
 	require.Empty(t, got)
 }
 
+func TestAFileInASubdirectoryTheLeadRemovedIsADeletion(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	old := filepath.Join(clone, "pkg", "old")
+	require.NoError(t, os.MkdirAll(old, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "b.go"), []byte("package old\n"), 0o644))
+	gitIn(t, clone, "add", ".")
+	gitIn(t, clone, "commit", "-q", "-m", "add pkg/old")
+	require.NoError(t, os.RemoveAll(filepath.Join(clone, "pkg")))
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{filepath.Join(old, "b.go"), filepath.Join(old, "untracked.go")}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+}
+
+func TestAWrittenFileNamedLikePathspecMagicSelectsOnlyItself(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a file name with a colon")
+	}
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package m\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "other.go"), []byte("package m\n"), 0o644))
+	magic := filepath.Join(clone, ":(glob)*")
+	require.NoError(t, os.WriteFile(magic, []byte("x\n"), 0o644))
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{magic}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: ":(glob)*", Added: 1}}, got[0].Files)
+}
+
 // Review routing must not guess, so a directory git couldn't place is an
 // error, while a file in no repo simply lies in no worktree.
 func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {

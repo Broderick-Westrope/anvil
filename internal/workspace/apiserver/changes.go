@@ -117,16 +117,24 @@ func (r changeReader) commonDir(ctx context.Context, top string) string {
 }
 
 // worktrees groups files by the git worktree each lies in, as paths
-// relative to its toplevel, leaving out files in no repo or whose
-// directory is gone, so a removed worktree's files aren't the repo's
-// around it. The error joins every directory git couldn't place; the
+// relative to its toplevel, leaving out files in no repo. A file whose
+// directory is gone counts only when its nearest existing ancestor's index
+// tracks it, so a removed subdirectory's files are deletions while a
+// removed worktree's files aren't the repo's around it. The error joins
+// every directory git couldn't place and every index it couldn't list; the
 // files there are left out too.
 func (r changeReader) worktrees(ctx context.Context, files []string) (map[string][]string, error) {
 	byWorktree := map[string][]string{}
+	add := func(top, rel string) {
+		if !slices.Contains(byWorktree[top], rel) {
+			byWorktree[top] = append(byWorktree[top], rel)
+		}
+	}
 	tops := map[string]string{}
+	gone := map[string][]string{}
 	var errs []error
 	for _, f := range files {
-		dir := filepath.Dir(f)
+		dir, dirGone := existingDir(f)
 		top, ok := tops[dir]
 		if !ok {
 			var err error
@@ -143,11 +151,43 @@ func (r changeReader) worktrees(ctx context.Context, files []string) (map[string
 		if err != nil || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		if !slices.Contains(byWorktree[top], rel) {
-			byWorktree[top] = append(byWorktree[top], rel)
+		if dirGone {
+			gone[top] = append(gone[top], rel)
+			continue
+		}
+		add(top, rel)
+	}
+	for _, top := range slices.Sorted(maps.Keys(gone)) {
+		rels := gone[top]
+		out, err := r.git(ctx, top, append([]string{"ls-files", "-z", "--"}, rels...)...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list the tracked files of %s: %w", top, err))
+			continue
+		}
+		tracked := strings.Split(out, "\x00")
+		for _, rel := range rels {
+			if slices.Contains(tracked, filepath.ToSlash(rel)) {
+				add(top, rel)
+			}
 		}
 	}
 	return byWorktree, errors.Join(errs...)
+}
+
+// existingDir is the nearest ancestor of path that exists, and whether
+// path's own directory is gone.
+func existingDir(path string) (string, bool) {
+	dir := filepath.Dir(path)
+	for gone := false; ; gone = true {
+		if _, err := os.Stat(dir); err == nil {
+			return dir, gone
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir, gone
+		}
+		dir = parent
+	}
 }
 
 // toplevel returns the toplevel of the worktree dir lies in, "" when it
