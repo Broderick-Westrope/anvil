@@ -158,3 +158,83 @@ func TestPagingBeforeAMessageOffTheBranchIsABadRequest(t *testing.T) {
 
 	requireReason(t, err, api.ReasonBadRequest)
 }
+
+func TestABranchWindowStartsAtATurnStart(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+	second := chatTurn(t, h, sess.ID, "c2", "two")
+	third := chatTurn(t, h, sess.ID, "c3", "three")
+
+	newest := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 6})
+	earlier := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 6, "before": newest.Messages[0].ID})
+
+	require.Equal(t, ids(third), wireIDs(newest.Messages))
+	require.True(t, newest.HasEarlier)
+	require.Equal(t, ids(second), wireIDs(earlier.Messages))
+	require.True(t, earlier.HasEarlier)
+}
+
+func TestABranchWindowDoesNotStartAtASteerMidRun(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+	appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+	appendMessage(t, h, sess.ID, message.Assistant,
+		message.ToolCall{ID: "c2", Name: "bash", Input: "{}", Finished: true}, message.Finish{Reason: message.FinishReasonToolUse})
+	appendMessage(t, h, sess.ID, message.Tool, message.ToolResult{ToolCallID: "c2", Name: "bash", Content: "ok"})
+	steer, err := h.f.Messages.AppendToLeaf(h.f.Context, sess.ID, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeSubagentInjection,
+		Parts: message.InjectionParts([]message.InjectionContent{{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "also this"}}),
+	})
+	require.NoError(t, err)
+	appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
+	last := chatTurn(t, h, sess.ID, "c3", "three")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 7})
+
+	require.NotContains(t, wireIDs(got.Messages), steer.ID)
+	require.Equal(t, ids(last), wireIDs(got.Messages))
+}
+
+func TestABranchWindowWithNoTurnStartIsKeptAsRead(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	run := []message.Message{appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})}
+	for _, id := range []string{"c1", "c2", "c3"} {
+		run = append(run,
+			appendMessage(t, h, sess.ID, message.Assistant,
+				message.ToolCall{ID: id, Name: "bash", Input: "{}", Finished: true}, message.Finish{Reason: message.FinishReasonToolUse}),
+			appendMessage(t, h, sess.ID, message.Tool, message.ToolResult{ToolCallID: id, Name: "bash", Content: "ok"}))
+	}
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3})
+
+	require.Equal(t, ids(run[len(run)-3:]), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+}
+
+func TestABranchWindowPassesOverMetadataWhenFindingATurnStart(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+	appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+	appendMessage(t, h, sess.ID, message.Assistant,
+		message.ToolCall{ID: "c2", Name: "bash", Input: "{}", Finished: true}, message.Finish{Reason: message.FinishReasonToolUse})
+	appendMessage(t, h, sess.ID, message.Tool, message.ToolResult{ToolCallID: "c2", Name: "bash", Content: "ok"})
+	_, err := h.f.Messages.AppendToLeaf(h.f.Context, sess.ID, message.CreateMessageParams{
+		Role: message.System, MessageType: message.MessageTypeModelChange,
+	})
+	require.NoError(t, err)
+	_, err = h.f.Messages.AppendToLeaf(h.f.Context, sess.ID, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeSubagentInjection,
+		Parts: message.InjectionParts([]message.InjectionContent{{Source: message.InjectionSourceHuman, Kind: message.InjectionKindSteer, Text: "also this"}}),
+	})
+	require.NoError(t, err)
+	appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
+	last := chatTurn(t, h, sess.ID, "c3", "three")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 8})
+
+	require.Equal(t, ids(last), wireIDs(got.Messages))
+}
