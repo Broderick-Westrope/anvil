@@ -127,7 +127,7 @@ func NewWriteTool(
 				return fantasy.ToolResponse{}, err
 			}
 			if !p.Granted {
-				resp := NewPermissionDeniedResponse(p.Reason)
+				resp := NewPermissionDeniedResponse(p)
 				resp = fantasy.WithResponseMetadata(resp, WriteResponseMetadata{
 					Diff:      diffText,
 					Additions: additions,

@@ -71,7 +71,7 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				return fantasy.ToolResponse{}, err
 			}
 			if !p.Granted {
-				return tools.NewPermissionDeniedResponse(p.Reason), nil
+				return tools.NewPermissionDeniedResponse(p), nil
 			}
 
 			tmpDir, err := os.MkdirTemp(c.cfg.Config().Options.ProjectDirectory, "anvil-fetch-*")

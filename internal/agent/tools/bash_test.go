@@ -888,6 +888,21 @@ func TestBashTool_PermissionDeniedStopsTurn(t *testing.T) {
 	require.Equal(t, "Permission denied", resp.Content)
 }
 
+func TestBashTool_UnattendedRuleDenialKeepsTheTurn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rules := []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "gh pr edit *", Action: config.PermissionConfirm}}}}
+	perms := permission.NewPermissionService(dir, config.YoloOff, rules, nil)
+	perms.AutoApproveSession("test-session")
+	tool := NewBashTool(perms, dir, dir, nil, nil)
+
+	resp := runBashTool(t, sessionCtx(), tool, BashParams{Description: "edit", Command: "gh pr edit 309 --title x"})
+
+	require.True(t, resp.IsError)
+	require.False(t, resp.StopTurn)
+	require.Equal(t, `Permission denied: rule "bash:gh pr edit *" needs the user's confirmation, and this session has nobody to ask. Don't try another way to do this. Carry on with the rest of the task without it, and list it as blocked in your final report.`, resp.Content)
+}
+
 func TestBashTool_PermissionRequestErrorIsReturned(t *testing.T) {
 	t.Parallel()
 	requestErr := errors.New("permission service down")

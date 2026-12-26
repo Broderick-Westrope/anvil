@@ -199,7 +199,7 @@ func processMultiEditWithCreation(edit editContext, params MultiEditParams, call
 		return fantasy.ToolResponse{}, err
 	}
 	if !p.Granted {
-		resp := NewPermissionDeniedResponse(p.Reason)
+		resp := NewPermissionDeniedResponse(p)
 		resp = fantasy.WithResponseMetadata(resp, MultiEditResponseMetadata{
 			OldContent:   "",
 			NewContent:   currentContent,
@@ -296,7 +296,7 @@ func processMultiEditExistingFile(edit editContext, params MultiEditParams, call
 		return fantasy.ToolResponse{}, err
 	}
 	if !p.Granted {
-		resp := NewPermissionDeniedResponse(p.Reason)
+		resp := NewPermissionDeniedResponse(p)
 		resp = fantasy.WithResponseMetadata(resp, MultiEditResponseMetadata{
 			OldContent:   oldContent,
 			NewContent:   currentContent,

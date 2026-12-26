@@ -113,7 +113,7 @@ func (m *Tool) Run(ctx context.Context, params fantasy.ToolCall) (fantasy.ToolRe
 			return fantasy.ToolResponse{}, err
 		}
 		if !p.Granted {
-			return NewPermissionDeniedResponse(p.Reason), nil
+			return NewPermissionDeniedResponse(p), nil
 		}
 	}
 
