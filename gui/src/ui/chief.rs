@@ -41,7 +41,7 @@ pub fn rail(s: &State, p: &Palette) -> El {
         .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief()))
 }
 
-pub fn overlay(s: &State, width: f32, p: &Palette) -> Option<El> {
+pub fn overlay(s: &State, width: f32, toast_spacer: Option<El>, p: &Palette) -> Option<El> {
     if !s.chief_open {
         return None;
     }
@@ -83,13 +83,13 @@ pub fn overlay(s: &State, width: f32, p: &Palette) -> Option<El> {
             .on_press(|_: &mut State| {})
             .child(head)
             .child(thread(s, false, p))
+            .children(toast_spacer)
             .child(col().key("chief-compose").w_full().px(12.0).pb(12.0).child(composer(s, p))),
     )
 }
 
-/// Home: the conversation, the room the toasts take, and the composer at its foot.
-pub fn home(s: &State, toasts_room: Option<El>, p: &Palette) -> El {
-    col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).children(toasts_room).child(
+pub fn home(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
+    col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).children(toast_spacer).child(
         row()
             .key("chief-compose")
             .w_full()

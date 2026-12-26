@@ -2352,27 +2352,37 @@ mod tests {
 
     at_each_size!(long_words_wrap_or_truncate_inside_their_boxes);
 
-    /// Toasts stand on the bar Brodie acts from next, never over what shows of a sheet's title
-    /// and kind line, the queue (its rows and group headings), the dock or a composer: a held
-    /// answer with a notice on a sheet, the same under the chief's overlay and under the
-    /// palette, and a notice on home.
+    /// Toasts stand on the bar Brodie acts from next and cover nothing he reads: not the sheet's
+    /// scroll area (its title and headings) or the chief's messages, as far as either shows, nor
+    /// the queue's rows and group headings, the dock or a composer. Cases: a held answer with a
+    /// notice on a sheet, on a handled sheet (no dock), under the chief's overlay (and with a
+    /// seven-line draft), under the palette, and on home.
     fn toasts_cover_no_title_heading_or_bar(size: (f32, f32), zoom: f32) {
         type Case = (&'static str, fn(&mut State));
-        let cases: [Case; 5] = [
+        let cases: [Case; 6] = [
             ("sheet", answer_held),
             ("handled", |s| {
                 answer_held(s);
-                s.select(Some(Target::Handled(20)));
+                s.handled.open = true;
+                s.select(Some(Target::Handled(33)));
             }),
             ("sheet-chief", |s| {
                 answer_held(s);
                 s.chief_open = true;
             }),
+            ("sheet-chief-draft", |s| {
+                answer_held(s);
+                s.chief_open = true;
+                s.composer = TextEdit::new("one\ntwo\nthree\nfour\nfive\nsix\nseven");
+            }),
             ("sheet-palette", |s| {
                 answer_held(s);
                 s.toggle_palette();
             }),
-            ("home", |s| scene(s, None)),
+            ("home", |s| {
+                answer_held(s);
+                s.select(None);
+            }),
         ];
         let clip = |a: [f32; 4], b: [f32; 4]| {
             let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
@@ -2393,37 +2403,29 @@ mod tests {
             });
             rt.frame(0.0);
             rt.frame(1.0);
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            if name == "handled" {
+                assert_eq!(rt.state.selected, Some(Target::Handled(33)), "the handled sheet shows");
+            }
             let elements = rt.elements();
-            let key = |e: &&rune::ElementInfo| e.key.clone().unwrap_or_default();
-            let viewport = elements.iter().find(|e| key(e).starts_with("focus-scroll")).map(|e| e.rect);
-            let chief_left = elements.iter().find(|e| key(e) == "chief-pane" && !e.exiting).map(|e| e.rect[0]);
-            let shown = |e: &rune::ElementInfo| {
-                if !key(&e).starts_with("focus-") {
-                    return e.rect;
-                }
-                let mut rect = viewport.map_or(e.rect, |v| clip(e.rect, v));
-                if let Some(left) = chief_left {
-                    rect[2] = rect[2].min(left - rect[0]);
-                }
-                rect
+            let key = |e: &rune::ElementInfo| e.key.clone().unwrap_or_default();
+            let chief = elements.iter().find(|e| key(e) == "chief-pane" && !e.exiting).map(|e| e.rect);
+            let shown = |e: &rune::ElementInfo| match chief {
+                Some(chief) if key(e).starts_with("focus-") => [e.rect[0], e.rect[1], e.rect[2].min(chief[0] - e.rect[0]), e.rect[3]],
+                _ => e.rect,
             };
+            let read = |k: &str| ["queue", "dock", "chief-compose", "chief-msgs"].contains(&k) || k.starts_with("focus-scroll");
             let cards: Vec<_> = elements.iter().filter(|e| matches!(e.key.as_deref(), Some("toast" | "toast-notice"))).collect();
-            assert_eq!(cards.len(), if name == "home" { 1 } else { 2 }, "{name}: every toast shows");
-            let kept = ["focus-title", "focus-kind", "queue", "dock", "chief-compose"];
+            assert_eq!(cards.len(), 2, "{name}: every toast shows");
             for card in &cards {
-                for other in elements.iter().filter(|e| !e.exiting && kept.contains(&key(e).as_str())) {
+                for other in elements.iter().filter(|e| !e.exiting && read(&key(e))) {
+                    let k = key(other);
                     if overlaps(card.rect, shown(other)) {
-                        covered.push(format!(
-                            "{name} at {size:?} x{zoom}: {:?} {:?} covers {:?} {:?}",
-                            card.key,
-                            card.rect,
-                            other.key,
-                            shown(other)
-                        ));
+                        covered.push(format!("{name} at {size:?} x{zoom}: {:?} {:?} covers {k} {:?}", card.key, card.rect, shown(other)));
                     }
                 }
-                if card.rect[1] < 0.0 {
-                    covered.push(format!("{name} at {size:?} x{zoom}: {:?} runs off the top", card.key));
+                if card.rect[1] < 0.0 || card.rect[1] + card.rect[3] > size.1 / rt.zoom() + 0.5 {
+                    covered.push(format!("{name} at {size:?} x{zoom}: {:?} {:?} leaves the window", card.key, card.rect));
                 }
             }
         }

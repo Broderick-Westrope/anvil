@@ -637,11 +637,34 @@ mod tests {
     }
 
     #[test]
-    fn the_toast_draws_over_the_chiefs_overlay() {
+    fn over_a_sheet_the_toast_stands_in_the_chiefs_overlay() {
         let mut rt = held_answer_and_notice((1440.0, 900.0), 1.0, true, "Text size 100%");
         let (undo, chief) = (rect_of(&rt, "toast-undo"), rect_of(&rt, "chief-pane"));
-        assert!(undo[0] + undo[2] > chief[0] + 4.0, "Undo {undo:?} reaches over the chief {chief:?}");
-        let (x, y) = ((chief[0] + undo[0] + undo[2]) / 2.0, undo[1] + undo[3] / 2.0);
+        assert!(undo[0] > chief[0] && undo[0] + undo[2] < chief[0] + chief[2], "Undo {undo:?} stands in the chief {chief:?}");
+        let (x, y) = (undo[0] + undo[2] / 2.0, undo[1] + undo[3] / 2.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.1);
+        assert!(rt.state.actions.held_toast().is_none(), "Undo takes the press");
+    }
+
+    #[test]
+    fn in_a_short_window_a_tall_chief_draft_never_pushes_undo_out() {
+        let mut rt = hooks(App::new(spec())).headless_runtime((1280.0, 600.0), Env::new(true, 2.0));
+        rt.window_focus(true);
+        let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "answer-held").expect("an answer-held scene");
+        rt.update(|s: &mut State, _: &mut rune::Tx| {
+            setup(s);
+            s.sizes.zoom = 2.0;
+            s.chief_open = true;
+            s.composer = rune::TextEdit::new("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight");
+            s.actions.say("Text size 200% (showing 172%)", s.clock);
+        });
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let undo = rect_of(&rt, "toast-undo");
+        assert!(undo[1] > 0.0, "Undo {undo:?} stays in the window");
+        let (x, y) = (undo[0] + undo[2] / 2.0, undo[1] + undo[3] / 2.0);
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.1);

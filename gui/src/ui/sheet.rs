@@ -16,7 +16,7 @@ use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::today;
 
-pub fn focus_pane(s: &State, toasts_room: Option<El>, p: &Palette) -> El {
+pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
     let body = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
@@ -27,7 +27,7 @@ pub fn focus_pane(s: &State, toasts_room: Option<El>, p: &Palette) -> El {
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);
     if s.selected.is_none() {
-        return pane.mr(theme::PANE_INSET).child(super::chief::home(s, toasts_room, p));
+        return pane.mr(theme::PANE_INSET).child(super::chief::home(s, toast_spacer, p));
     }
     pane = match body {
         Some(body) => {
@@ -55,7 +55,7 @@ pub fn focus_pane(s: &State, toasts_room: Option<El>, p: &Palette) -> El {
         None if s.selected.is_some() => pane.child(empty(s, p)),
         None => pane,
     };
-    pane = pane.children(toasts_room);
+    pane = pane.children(toast_spacer);
     if let Some(bar) = dock::bar(s, p) {
         pane = pane.child(bar);
     }
