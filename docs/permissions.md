@@ -191,8 +191,8 @@ the denial as an error that tells it not to try another way, to carry on
 with the rest of the task without that step, and to report it as blocked.
 That instruction is all that stands between a determined agent and a way
 around a `deny` glob (`tee` where you denied `>`, say), so guard anything
-that matters in an unattended run with a hook as well. A denial you answer
-yourself still ends the turn.
+that matters in an unattended run with a hook as well. In a session with
+someone at the prompt, a denial still ends the turn.
 
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
