@@ -434,3 +434,34 @@ func TestALeadsArtifactsAreWholeWhenAChangesBranchHasNoPR(t *testing.T) {
 	require.Nil(t, got.Changes[0].PR)
 	require.False(t, got.Partial)
 }
+
+func TestALeadsArtifactsLookUpAPRByItsLatestMention(t *testing.T) {
+	var mu sync.Mutex
+	var looked []string
+	prs := map[string]string{}
+	var older string
+	for n := 1; n <= 9; n++ {
+		url := "https://github.com/tally/ferry/pull/" + strconv.Itoa(n)
+		prs[url] = prOf(n, "MERGED")
+		older += url + " "
+	}
+	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
+		mu.Lock()
+		looked = append(looked, args[2])
+		mu.Unlock()
+		return ghByArg(prs)(ctx, dir, args...)
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", older, 200)
+	leadReport(t, h, leadID, "msg-3$$call-3", "Still waiting on https://github.com/tally/ferry/pull/1.", 300)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, looked, 8)
+	require.Equal(t, "https://github.com/tally/ferry/pull/1", looked[0], "named last, so looked up first")
+	require.NotContains(t, looked, "https://github.com/tally/ferry/pull/2")
+	require.Len(t, got.PRs, 9)
+	require.Equal(t, api.PullRequest{Number: 1, URL: "https://github.com/tally/ferry/pull/1", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"}, got.PRs[0], "listed where first named")
+	require.Equal(t, api.PullRequest{Number: 2, URL: "https://github.com/tally/ferry/pull/2"}, got.PRs[1])
+}

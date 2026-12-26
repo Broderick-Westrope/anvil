@@ -14,16 +14,16 @@ import (
 
 var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
 
-// reportedPRs are the GitHub pull requests the lead's own reports name,
-// each once whatever its case, first named first, holding only their number
-// and URL. A stored result also quotes the call's task, steers and
-// follow-ups, which the lead didn't write.
+// reportedPRs are every mention of a GitHub pull request in the lead's own
+// reports, in the order named, holding only its number and URL. A stored
+// result also quotes the call's task, steers and follow-ups, which the
+// lead didn't write.
 func reportedPRs(results []string) []api.PullRequest {
 	var out []api.PullRequest
 	for _, result := range results {
 		for _, m := range prURL.FindAllStringSubmatch(agent.ReportText(result), -1) {
 			number, err := strconv.Atoi(m[1])
-			if err != nil || slices.ContainsFunc(out, func(pr api.PullRequest) bool { return strings.EqualFold(pr.URL, m[0]) }) {
+			if err != nil {
 				continue
 			}
 			out = append(out, api.PullRequest{Number: number, URL: m[0]})
@@ -35,22 +35,37 @@ func reportedPRs(results []string) []api.PullRequest {
 // prLookups caps the gh lookups of a lead.artifacts read.
 const prLookups = 8
 
-// pullRequests reads the prLookups last named of prs with gh run in dir,
-// the last named first so a deadline leaves the oldest unread, keeping one
-// gh didn't read as it is and each one's URL as named. The error joins why
-// gh couldn't look a pull request up, leaving out one it found doesn't
-// exist.
-func (r changeReader) pullRequests(ctx context.Context, dir string, prs []api.PullRequest) ([]api.PullRequest, error) {
-	out := append([]api.PullRequest{}, prs...)
+// pullRequests lists each pull request mentions name once whatever its
+// case, first named first with its URL as first named, and reads the
+// prLookups last mentioned with gh run in dir, the last mentioned first so
+// a deadline leaves the oldest unread, keeping one gh didn't read as it is.
+// The error joins why gh couldn't look a pull request up, leaving out one
+// it found doesn't exist.
+func (r changeReader) pullRequests(ctx context.Context, dir string, mentions []api.PullRequest) ([]api.PullRequest, error) {
+	out := []api.PullRequest{}
+	at := func(pr api.PullRequest) int {
+		return slices.IndexFunc(out, func(o api.PullRequest) bool { return strings.EqualFold(o.URL, pr.URL) })
+	}
+	for _, m := range mentions {
+		if at(m) < 0 {
+			out = append(out, m)
+		}
+	}
+	looked := map[int]struct{}{}
 	var errs []error
-	for i := len(out) - 1; i >= max(len(out)-prLookups, 0); i-- {
-		read, err := r.viewPR(ctx, dir, out[i].URL)
+	for i := len(mentions) - 1; i >= 0 && len(looked) < prLookups; i-- {
+		j := at(mentions[i])
+		if _, ok := looked[j]; ok {
+			continue
+		}
+		looked[j] = struct{}{}
+		read, err := r.viewPR(ctx, dir, out[j].URL)
 		switch {
 		case err != nil && !noSuchPR(err):
 			errs = append(errs, err)
 		case err == nil && read != nil:
-			read.URL = out[i].URL
-			out[i] = *read
+			read.URL = out[j].URL
+			out[j] = *read
 		}
 	}
 	return out, errors.Join(errs...)
