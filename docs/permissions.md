@@ -145,7 +145,8 @@ refused.
 In a chained command, `confirm` ranks between `deny` and `ask`.
 `--yolo=full` and a `PreToolUse` hook that returns allow still bypass it. A
 session that approves everything, such as `anvil run`'s or an
-`agentic_fetch` subagent's, has nobody to ask, so `confirm` denies there.
+`agentic_fetch` subagent's, has nobody to ask, so `confirm` denies there,
+and [yolo auto](#yolo-auto) denies it everywhere instead of asking.
 A few calls never consult rules at all: read-only shell commands such as
 `git status` and `ls`, `view` and `ls` inside the working directory, `grep`
 and `glob`, and whitelisted Docker MCP tools.
@@ -161,9 +162,9 @@ Running with `--yolo` turns every `ask` into `allow` while still honouring
 entirely, including `deny` and `confirm` rules and the [bouncer](#bouncer).
 Be very, very careful with these.
 
-`ctrl+y` cycles yolo off, standard, and full while Anvil is running. The
-editor gutter shows the current level: an amber ` ! ` for standard and a red
-`!!!` for full.
+`ctrl+y` cycles yolo off, auto, standard, and full while Anvil is running.
+The editor gutter shows the current level: an amber ` A ` for auto, an amber
+` ! ` for standard and a red `!!!` for full.
 
 To start every session at a level without passing the flag, set `yolo` in
 your **user-level** config (`~/.config/anvil/anvil.json`). Like the bouncer,
@@ -176,7 +177,7 @@ it on.
 }
 ```
 
-Values are `off` (the default), `standard` and `full`. `--yolo`,
+Values are `off` (the default), `standard`, `auto` and `full`. `--yolo`,
 `--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
 ignores it. `anvil run` approves every request in its session instead,
 including the sessions of subagents it starts, since nobody is there to
@@ -195,7 +196,25 @@ determined agent and a way around a `deny` glob (`tee` where you denied
 that matters, write the hook to match the whole class of commands, not just
 one spelling, or have it halt. `agentic_fetch`'s sub-agent counts as
 unattended even under the TUI, since nobody can answer it; otherwise, in a
-session with someone at the prompt, a denial still ends the turn.
+session with someone at the prompt, a denial still ends the turn, except
+under [yolo auto](#yolo-auto).
+
+### Yolo auto
+
+`--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts,
+like Claude Code's auto mode. It approves every `ask` as standard yolo
+does, but never asks you anything: a `deny` or `confirm` rule, or an
+enforcing bouncer's deny, blocks the call. The block doesn't end the turn,
+exactly as in `anvil run` above. The agent is told not to try another way,
+to carry on with the rest of the task, and to list the step as blocked in
+its reply with the exact command or text you'd need to do it yourself. A
+bouncer escalation that isn't a deny is approved, as under standard yolo.
+
+The level applies to everything the process runs, so leads and the chief
+on a host block the same way. Use `confirm` rules for what agents must
+hand to you rather than do, such as posting where others will see it.
+When you want an agent to do one of those steps with your OK, press
+`ctrl+y` once to go from auto to standard, which brings the prompts back.
 
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
