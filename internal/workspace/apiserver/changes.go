@@ -117,14 +117,16 @@ func (r changeReader) commonDir(ctx context.Context, top string) string {
 }
 
 // worktrees groups files by the git worktree each lies in, as paths
-// relative to its toplevel, leaving out files in no repo. The error joins
-// every directory git couldn't place; the files there are left out too.
+// relative to its toplevel, leaving out files in no repo or whose
+// directory is gone, so a removed worktree's files aren't the repo's
+// around it. The error joins every directory git couldn't place; the
+// files there are left out too.
 func (r changeReader) worktrees(ctx context.Context, files []string) (map[string][]string, error) {
 	byWorktree := map[string][]string{}
 	tops := map[string]string{}
 	var errs []error
 	for _, f := range files {
-		dir := existingDir(f)
+		dir := filepath.Dir(f)
 		top, ok := tops[dir]
 		if !ok {
 			var err error
@@ -146,20 +148,6 @@ func (r changeReader) worktrees(ctx context.Context, files []string) (map[string
 		}
 	}
 	return byWorktree, errors.Join(errs...)
-}
-
-func existingDir(path string) string {
-	dir := filepath.Dir(path)
-	for {
-		if _, err := os.Stat(dir); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return dir
-		}
-		dir = parent
-	}
 }
 
 // toplevel returns the toplevel of the worktree dir lies in, "" when it

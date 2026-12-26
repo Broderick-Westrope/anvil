@@ -400,6 +400,16 @@ func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
 	require.Equal(t, []api.ChangedFile{{Path: "kept.txt", Added: 1}}, got[0].Files)
 }
 
+func TestAFileWhoseWorktreeIsRemovedIsNoChangeOfTheRepoAroundIt(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{filepath.Join(clone, ".worktrees", "x", "a.go")}, nil, leadTag)
+
+	require.Empty(t, got)
+}
+
 // Review routing must not guess, so a directory git couldn't place is an
 // error, while a file in no repo simply lies in no worktree.
 func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
