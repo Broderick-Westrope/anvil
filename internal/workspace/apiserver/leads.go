@@ -130,8 +130,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 // call gets artifactsDeadline: the lead's check, its messages and reports,
 // then, once a change read slot frees, git and after it gh. Whatever it
 // read by then is returned, marked partial when the slot, the deadline, an
-// unreadable message or report, git or a failed PR lookup, a change's
-// included, cut it short; only a lead it can't check is an error.
+// unreadable message, task call or report, git or a failed PR lookup, a
+// change's included, cut it short; only a lead it can't check is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
@@ -142,7 +142,7 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	work, err := s.leadWork(readCtx, p.SessionID)
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
 	reports, reportsErr := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
-	err = errors.Join(err, reportsErr)
+	err = errors.Join(err, work.unreadCalls, reportsErr)
 	if err != nil {
 		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
 		out.Partial = true

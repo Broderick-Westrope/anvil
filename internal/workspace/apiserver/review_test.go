@@ -391,3 +391,24 @@ func TestReviewGoesToALeadThatRemovedATrackedSubdirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, leadID, got.SessionID, "a whole subdirectory the lead removed is still its write")
 }
+
+func TestReviewRoutesThoughALeadsTaskCallCannotBeRead(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	f.Workspace.App().Sessions = unreadableTaskCalls{Service: f.Sessions}
+	h := serveFixture(t, f, func(s *apiserver.Server) { apiserver.TreatPeersAs(s, false) }, chief.ID)
+	_, leadID, repo := leadOwningRepo(t, h)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+
+	require.NoError(t, err)
+	require.Equal(t, leadID, got.SessionID)
+}

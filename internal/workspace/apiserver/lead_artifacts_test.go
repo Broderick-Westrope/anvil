@@ -300,3 +300,66 @@ func TestALeadsArtifactsReadItsChangesThoughItsReportsCannotBeRead(t *testing.T)
 	require.Empty(t, got.PRs)
 	require.True(t, got.Partial)
 }
+
+// unreadableTaskCalls fails every GetSubagentCall.
+type unreadableTaskCalls struct{ session.Service }
+
+func (unreadableTaskCalls) GetSubagentCall(context.Context, string) (session.SubagentCall, error) {
+	return session.SubagentCall{}, errors.New("database is locked")
+}
+
+func startChiefFailingTaskCallReads(t *testing.T) *harness {
+	t.Helper()
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	f.Workspace.App().Sessions = unreadableTaskCalls{Service: f.Sessions}
+	return serveFixture(t, f, func(s *apiserver.Server) {
+		apiserver.TreatPeersAs(s, false)
+		apiserver.ReadChangesWith(s, apiserver.RunGit, ghByArg(nil))
+	}, chief.ID)
+}
+
+func TestALeadsArtifactsWalkATaskCallItCannotReadIntoItsDerivedSession(t *testing.T) {
+	h := startChiefFailingTaskCallReads(t)
+	_, leadID := chiefWithLead(t, h)
+	task, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, h.f.Workspace.CreateAgentToolSessionID(task.ID, "t1"), leadID, "Specialist")
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "d.go")
+	createFileCall(t, h, child.ID, fileCall{id: "s1", tool: tools.EditToolName, path: file, startedAt: 3})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 3, LastAt: 3, Edits: 1}}, got.Files)
+	require.True(t, got.Partial, "a resumed specialist's original session may be missing")
+}
+
+func TestALeadsArtifactsKeepWalkingPastASpecialistTheyCannotRead(t *testing.T) {
+	h := startChiefReadingChanges(t, false)
+	_, leadID := chiefWithLead(t, h)
+	dir := t.TempDir()
+	specialist := func(callID, name string) string {
+		task, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+			Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: callID, Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+		})
+		require.NoError(t, err)
+		child, err := h.f.Sessions.CreateTaskSession(h.f.Context, h.f.Workspace.CreateAgentToolSessionID(task.ID, callID), leadID, name)
+		require.NoError(t, err)
+		return child.ID
+	}
+	unreadable := createFileCall(t, h, specialist("t1", "First"), fileCall{id: "s1", tool: tools.EditToolName, path: filepath.Join(dir, "b.go"), startedAt: 3})
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE messages SET parts = 'not json' WHERE id = ?", unreadable.ID)
+	require.NoError(t, err)
+	file := filepath.Join(dir, "e.go")
+	createFileCall(t, h, specialist("t2", "Second"), fileCall{id: "s2", tool: tools.EditToolName, path: file, startedAt: 5})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 5, LastAt: 5, Edits: 1}}, got.Files)
+	require.True(t, got.Partial)
+}

@@ -123,10 +123,13 @@ var fileTools = map[string]struct{}{tools.EditToolName: {}, tools.MultiEditToolN
 
 // leadWork is what a lead's tree wrote: files holds every file a write
 // call named that didn't fail, touched only those whose call succeeded.
+// unreadCalls joins why task calls couldn't be read; the walk took each
+// one's child to be its derived session, so a resume's may be missing.
 type leadWork struct {
-	files   []string
-	dirs    []string
-	touched map[string]*api.TouchedFile
+	files       []string
+	dirs        []string
+	touched     map[string]*api.TouchedFile
+	unreadCalls error
 }
 
 // touchedFiles are the files w's file tools wrote, newest first, ties by
@@ -142,21 +145,20 @@ func (w leadWork) touchedFiles() []api.TouchedFile {
 	return out
 }
 
-// leadWork reads sessionID's tree; on an error it returns what it read
-// before it.
+// leadWork reads sessionID's tree, walking past a session it can't read
+// until ctx ends; the error joins why, and it returns what it read.
 func (s *Server) leadWork(ctx context.Context, sessionID string) (leadWork, error) {
 	w := workWalk{s: s, work: leadWork{touched: map[string]*api.TouchedFile{}}, dirs: map[string]struct{}{}, seen: map[string]struct{}{}, files: map[string]struct{}{}, queue: []string{sessionID}}
-	for len(w.queue) > 0 {
+	var errs []error
+	for len(w.queue) > 0 && ctx.Err() == nil {
 		id := w.queue[0]
 		w.queue = w.queue[1:]
 		if _, ok := w.seen[id]; !ok {
 			w.seen[id] = struct{}{}
-			if err := w.session(ctx, id); err != nil {
-				return w.work, err
-			}
+			errs = append(errs, w.session(ctx, id))
 		}
 	}
-	return w.work, nil
+	return w.work, errors.Join(append(errs, ctx.Err())...)
 }
 
 type workWalk struct {
@@ -189,11 +191,7 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 			case tools.BashToolName:
 				w.shell(call, dir)
 			case agent.TaskToolName:
-				child, err := w.child(ctx, msg.ID, call.ID)
-				if err != nil {
-					return err
-				}
-				w.queue = append(w.queue, child)
+				w.queue = append(w.queue, w.child(ctx, msg.ID, call.ID))
 			default:
 				isError, finished := resultIsError[call.ID]
 				if !isError {
@@ -207,17 +205,19 @@ func (w *workWalk) session(ctx context.Context, id string) error {
 
 // child is the session a task call ran in: a resume continues the session
 // its row links, and a call with no row, such as a failed one that may
-// still have a child that wrote, has its derived ID.
-func (w *workWalk) child(ctx context.Context, messageID, callID string) (string, error) {
+// still have a child that wrote, or a row it can't read, has its derived
+// ID.
+func (w *workWalk) child(ctx context.Context, messageID, callID string) string {
 	id := w.s.ws.CreateAgentToolSessionID(messageID, callID)
 	call, err := w.s.app.Sessions.GetSubagentCall(ctx, id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return id, nil
+		return id
 	case err != nil:
-		return "", fmt.Errorf("read the task call %s: %w", id, err)
+		w.work.unreadCalls = errors.Join(w.work.unreadCalls, fmt.Errorf("read the task call %s: %w", id, err))
+		return id
 	}
-	return cmp.Or(call.SessionID, id), nil
+	return cmp.Or(call.SessionID, id)
 }
 
 func (w *workWalk) shell(call message.ToolCall, dir string) {
