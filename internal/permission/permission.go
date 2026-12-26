@@ -72,6 +72,10 @@ func notifyPromptClosed(ctx context.Context, toolCallID string, at time.Time) {
 type RequestResult struct {
 	Granted bool
 	Reason  string // Non-empty when denied with a reason.
+	// Unattended marks a denial a rule made in an auto-approved session,
+	// such as `anvil run`, where nobody was asked: the agent should work
+	// around it rather than end its turn, which would end the run.
+	Unattended bool
 }
 
 type CreatePermissionRequest struct {
@@ -604,9 +608,7 @@ type policyResult struct {
 // reads fresh snapshots on every call so it can be re-run at each commit
 // boundary.
 func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyResult {
-	s.autoApproveSessionsMu.RLock()
-	autoApprove := s.autoApproveSessions[opts.SessionID]
-	s.autoApproveSessionsMu.RUnlock()
+	autoApprove := s.autoApproved(opts.SessionID)
 
 	// Evaluate rules. Clone the slices so a concurrent GrantForever or
 	// GrantSession upsert (which mutates elements in place) cannot race
@@ -701,6 +703,12 @@ func (s *permissionService) requestDir(path string) string {
 		dir = s.workingDir
 	}
 	return dir
+}
+
+func (s *permissionService) autoApproved(sessionID string) bool {
+	s.autoApproveSessionsMu.RLock()
+	defer s.autoApproveSessionsMu.RUnlock()
+	return s.autoApproveSessions[sessionID]
 }
 
 func (s *permissionService) AutoApproveSession(sessionID string) {
