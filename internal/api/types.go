@@ -44,6 +44,9 @@ type Message struct {
 	MessageType     string          `json:"message_type"`
 	CreatedAt       int64           `json:"created_at"`
 	UpdatedAt       int64           `json:"updated_at"`
+	// Trimmed reports that a window of a branch cut the message's long
+	// tool outputs; message.get returns it whole.
+	Trimmed bool `json:"trimmed,omitempty"`
 }
 
 // Messages is a list of messages consistent as of Seq. A window of a

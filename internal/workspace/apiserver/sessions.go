@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -154,9 +155,15 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if hasEarlier {
 		msgs = startAtTurn(msgs[0], msgs[1:])
 	}
-	wire, err := apiconv.Messages(msgs)
-	if err != nil {
-		return api.Messages{}, err
+	wire := []api.Message{}
+	for _, msg := range msgs {
+		msg, trimmed := trimToolOutputs(msg)
+		m, err := apiconv.Message(msg)
+		if err != nil {
+			return api.Messages{}, err
+		}
+		m.Trimmed = trimmed
+		wire = append(wire, m)
 	}
 	calls, err := s.app.Sessions.ListSubagentCalls(ctx, p.SessionID)
 	if err != nil {
@@ -236,4 +243,32 @@ func startAtTurn(prev message.Message, window []message.Message) []message.Messa
 		}
 	}
 	return window
+}
+
+// maxWindowToolOutput caps the bytes of each tool output a branch window
+// holds.
+const maxWindowToolOutput = 4096
+
+// trimToolOutputs cuts msg's tool outputs to maxWindowToolOutput bytes on
+// a character boundary, reporting whether it cut any. Decoding the stored
+// parts made each output valid UTF-8, so a character starts within the
+// last few bytes.
+func trimToolOutputs(msg message.Message) (message.Message, bool) {
+	trimmed := false
+	parts := slices.Clone(msg.Parts)
+	for i, part := range parts {
+		result, ok := part.(message.ToolResult)
+		if !ok || len(result.Content) <= maxWindowToolOutput {
+			continue
+		}
+		cut := maxWindowToolOutput
+		for !utf8.RuneStart(result.Content[cut]) {
+			cut--
+		}
+		result.Content = result.Content[:cut]
+		parts[i] = result
+		trimmed = true
+	}
+	msg.Parts = parts
+	return msg, trimmed
 }

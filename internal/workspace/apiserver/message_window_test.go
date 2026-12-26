@@ -272,3 +272,44 @@ func TestAWholeBranchReadCarriesNoRuns(t *testing.T) {
 	require.Len(t, got.Messages, 4)
 	require.Empty(t, got.Runs)
 }
+
+func TestABranchWindowTrimsLongToolOutputs(t *testing.T) {
+	tests := map[string]struct {
+		output      string
+		wantOutput  string
+		wantTrimmed bool
+	}{
+		"long":                  {output: strings.Repeat("x", 5000), wantOutput: strings.Repeat("x", 4096), wantTrimmed: true},
+		"at the cap":            {output: strings.Repeat("x", 4096), wantOutput: strings.Repeat("x", 4096)},
+		"cut mid-character":     {output: strings.Repeat("x", 4095) + "é" + "yz", wantOutput: strings.Repeat("x", 4095), wantTrimmed: true},
+		"cut after a character": {output: strings.Repeat("x", 4094) + "é" + "yz", wantOutput: strings.Repeat("x", 4094) + "é", wantTrimmed: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			sess := createSession(t, h.client("gui"))
+			chatTurn(t, h, sess.ID, "c1", tc.output)
+
+			got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4})
+
+			require.Len(t, got.Messages, 4)
+			output := toolOutput(t, got.Messages[2])
+			require.Len(t, output, len(tc.wantOutput))
+			require.True(t, output == tc.wantOutput, "the output cut at the cap")
+			require.Equal(t, tc.wantTrimmed, got.Messages[2].Trimmed)
+			require.False(t, got.Messages[1].Trimmed)
+		})
+	}
+}
+
+func TestAWholeBranchReadKeepsLongToolOutputs(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	long := strings.Repeat("x", 5000)
+	turn := chatTurn(t, h, sess.ID, "c1", long)
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "leaf_id": turn[3].ID})
+
+	require.Len(t, toolOutput(t, got.Messages[2]), len(long))
+	require.False(t, got.Messages[2].Trimmed)
+}
