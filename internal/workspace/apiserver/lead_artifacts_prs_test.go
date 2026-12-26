@@ -514,7 +514,7 @@ func TestALeadsArtifactsListOnlyGitHubPRLinks(t *testing.T) {
 	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
 	_, leadID := chiefWithLead(t, h)
 	leadReport(t, h, leadID, "msg-2$$call-2", "- Subagent lead-ferry (lead, \"Fix it\") completed:\n"+
-		"  See https://mirror.example/https://github.com/tally/ferry/pull/3, "+
+		"  See https://github.com/tally/ferry/issues/2, https://mirror.example/https://github.com/tally/ferry/pull/3, "+
 		"https://github.com.example/tally/ferry/pull/4 and (https://github.com/tally/ferry/pull/7).\n"+
 		"\n"+
 		"  subagent_id: lead-ferry", 200)
