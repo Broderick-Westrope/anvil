@@ -189,6 +189,20 @@ func TestPullRequestChecksReadStatusContexts(t *testing.T) {
 	}
 }
 
+func TestABranchNamedLikeAFlagIsLookedUpAsABranch(t *testing.T) {
+	t.Parallel()
+	var asked []string
+	gh := func(_ context.Context, _ string, args ...string) (string, error) {
+		asked = args
+		return "", errNoPR
+	}
+
+	_, err := changeReader{git: runGit, gh: gh}.pullRequest(t.Context(), t.TempDir(), "--help")
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"pr", "view", "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup", "--", "--help"}, asked)
+}
+
 func TestAGhFailureIsAPRErrorNotNoPR(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)

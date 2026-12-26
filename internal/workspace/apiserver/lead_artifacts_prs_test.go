@@ -57,7 +57,7 @@ const prJSON = `{"number":%d,"url":"%s","state":"%s","isDraft":false,"baseRefNam
 
 func ghByArg(prs map[string]string) runner {
 	return func(_ context.Context, _ string, args ...string) (string, error) {
-		if out, ok := prs[args[2]]; ok {
+		if out, ok := prs[args[len(args)-1]]; ok {
 			return out, nil
 		}
 		return "", errors.New("gh: could not resolve to a PullRequest")
@@ -267,7 +267,7 @@ func TestALeadsArtifactsReadChangesThenLooksUpPRsNewestReportFirst(t *testing.T)
 	}
 	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
 		mu.Lock()
-		looked = append(looked, args[2])
+		looked = append(looked, args[len(args)-1])
 		mu.Unlock()
 		time.Sleep(20 * time.Millisecond)
 		return ghByArg(nil)(ctx, dir, args...)
@@ -311,7 +311,7 @@ func TestALeadsArtifactsListAPRNamedInAnotherCaseOnce(t *testing.T) {
 
 func TestALeadsArtifactsArePartialWhenGHCannotLookAPRUp(t *testing.T) {
 	gh := func(_ context.Context, _ string, args ...string) (string, error) {
-		if args[2] == "https://github.com/tally/ferry/pull/5" {
+		if args[len(args)-1] == "https://github.com/tally/ferry/pull/5" {
 			return "", errors.New("gh pr: exit status 1: HTTP 403: API rate limit exceeded")
 		}
 		return "", errors.New("gh pr: exit status 1: GraphQL: Could not resolve to a PullRequest with the number of 6.")
@@ -375,7 +375,7 @@ func TestALeadsArtifactsLookUpOnlyTheEightNewestNamedPRs(t *testing.T) {
 	}
 	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
 		mu.Lock()
-		looked = append(looked, args[2])
+		looked = append(looked, args[len(args)-1])
 		mu.Unlock()
 		return ghByArg(prs)(ctx, dir, args...)
 	}
@@ -447,7 +447,7 @@ func TestALeadsArtifactsLookUpAPRByItsLatestMention(t *testing.T) {
 	}
 	gh := func(ctx context.Context, dir string, args ...string) (string, error) {
 		mu.Lock()
-		looked = append(looked, args[2])
+		looked = append(looked, args[len(args)-1])
 		mu.Unlock()
 		return ghByArg(prs)(ctx, dir, args...)
 	}

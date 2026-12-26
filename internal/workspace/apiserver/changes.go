@@ -415,7 +415,7 @@ func (r changeReader) pullRequest(ctx context.Context, top, branch string) (*api
 // viewPR reads the pull request selector names, a branch or a URL, with
 // gh run in dir: nil when gh reads no number.
 func (r changeReader) viewPR(ctx context.Context, dir, selector string) (*api.PullRequest, error) {
-	out, err := r.gh(ctx, dir, "pr", "view", selector, "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup")
+	out, err := r.gh(ctx, dir, "pr", "view", "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup", "--", selector)
 	if err != nil {
 		return nil, err
 	}
