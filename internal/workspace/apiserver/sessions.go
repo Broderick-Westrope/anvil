@@ -9,6 +9,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
 
@@ -131,12 +132,19 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		}
 		leaf = sess.LeafMessageID
 	}
-	end := leaf
-	if p.Before != "" {
-		branch, err := s.app.Messages.GetBranchPathIDs(ctx, leaf)
+	calls, err := s.app.Sessions.ListSubagentCalls(ctx, p.SessionID)
+	if err != nil {
+		return api.Messages{}, err
+	}
+	var branch []string
+	if p.Before != "" || len(calls) > 0 {
+		branch, err = s.app.Messages.GetBranchPathIDs(ctx, leaf)
 		if err != nil {
 			return api.Messages{}, err
 		}
+	}
+	end := leaf
+	if p.Before != "" {
 		if !slices.Contains(branch, p.Before) {
 			return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "message " + p.Before + " isn't on the branch"}
 		}
@@ -155,6 +163,13 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if hasEarlier {
 		msgs = windowStart(msgs[0], msgs[1:])
 	}
+	var runOf map[string]string
+	if len(calls) > 0 {
+		runOf, err = s.messageRuns(ctx, p.SessionID, branch, calls)
+		if err != nil {
+			return api.Messages{}, err
+		}
+	}
 	wire := []api.Message{}
 	for _, msg := range msgs {
 		msg, trimmed := trimToolOutputs(msg)
@@ -163,11 +178,8 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 			return api.Messages{}, err
 		}
 		m.Trimmed = trimmed
+		m.CallID = runOf[m.ID]
 		wire = append(wire, m)
-	}
-	calls, err := s.app.Sessions.ListSubagentCalls(ctx, p.SessionID)
-	if err != nil {
-		return api.Messages{}, err
 	}
 	var runs []api.LeadRun
 	for _, call := range calls {
@@ -177,6 +189,41 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		})
 	}
 	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs}, nil
+}
+
+// messageRuns maps each message of branch, a branch of sessionID, to the
+// run of calls it belongs to, by the TUI's rule (messagesOfCall): the
+// first call owns everything up to the first resume, and each resume owns
+// everything from its injected message up to the next. A resume of a call
+// not in calls starts no run. Only the session's injected messages are
+// read whole.
+func (s *Server) messageRuns(ctx context.Context, sessionID string, branch []string, calls []session.SubagentCall) (map[string]string, error) {
+	injected, err := s.app.Messages.ListByType(ctx, sessionID, message.MessageTypeSubagentInjection)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, call := range calls {
+		known[call.ID] = true
+	}
+	resumes := map[string]string{}
+	for _, msg := range injected {
+		i := slices.IndexFunc(msg.Injections(), func(inj message.InjectionContent) bool {
+			return inj.Kind == message.InjectionKindResume
+		})
+		if i >= 0 && known[msg.Injections()[i].CallID] {
+			resumes[msg.ID] = msg.Injections()[i].CallID
+		}
+	}
+	runOf := map[string]string{}
+	current := calls[0].ID
+	for _, id := range branch {
+		if call, ok := resumes[id]; ok {
+			current = call
+		}
+		runOf[id] = current
+	}
+	return runOf, nil
 }
 
 func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {

@@ -47,6 +47,9 @@ type Message struct {
 	// Trimmed reports that a window of a branch cut the message's long
 	// tool outputs; message.get returns it whole.
 	Trimmed bool `json:"trimmed,omitempty"`
+	// CallID is the run of its session the message belongs to, set in a
+	// window of a branch whose session has runs.
+	CallID string `json:"call_id,omitempty"`
 }
 
 // Messages is a list of messages consistent as of Seq. A window of a

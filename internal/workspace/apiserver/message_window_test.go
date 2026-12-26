@@ -2,6 +2,7 @@ package apiserver_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -435,4 +436,86 @@ func TestABranchWindowEndsAtTheLeafAsked(t *testing.T) {
 
 	require.Equal(t, ids(second), wireIDs(got.Messages))
 	require.True(t, got.HasEarlier)
+}
+
+// resumedLead starts a lead whose first call is its own ID and adds the
+// resume calls resumes, each started a second after the last.
+func resumedLead(t *testing.T, h *harness, resumes ...string) string {
+	t.Helper()
+	f := h.f
+	lead, err := f.Sessions.CreateTaskSession(f.Context, "msg-0$$call-0", h.chiefID, "Fix the leak")
+	require.NoError(t, err)
+	_, err = f.Sessions.CreateLeadSubagent(f.Context, session.Subagent{
+		SessionID: lead.ID, ParentSessionID: h.chiefID, Origin: session.SubagentOriginTask, AgentType: "lead", Depth: 3,
+	}, session.Lead{ChiefSessionID: h.chiefID}, session.SubagentCall{ID: lead.ID, SessionID: lead.ID, Kind: session.SubagentCallNew})
+	require.NoError(t, err)
+	for i, id := range resumes {
+		require.NoError(t, f.Sessions.CreateSubagentCall(f.Context, session.SubagentCall{
+			ID: id, SessionID: lead.ID, Kind: session.SubagentCallResume, Background: true, State: session.SubagentCallCompleted,
+		}))
+		_, err = f.Conn.ExecContext(f.Context, "UPDATE subagent_calls SET created_at = created_at + ? WHERE id = ?", i+1, id)
+		require.NoError(t, err)
+	}
+	return lead.ID
+}
+
+func appendInjection(t *testing.T, h *harness, sessionID string, inj message.InjectionContent) message.Message {
+	t.Helper()
+	msg, err := h.f.Messages.AppendToLeaf(h.f.Context, sessionID, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeSubagentInjection, Parts: message.InjectionParts([]message.InjectionContent{inj}),
+	})
+	require.NoError(t, err)
+	return msg
+}
+
+func callIDs(msgs []api.Message) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, m.CallID)
+	}
+	return out
+}
+
+func TestABranchWindowNamesTheRunOfEachMessage(t *testing.T) {
+	h := startChief(t)
+	leadID := resumedLead(t, h, "msg-2$$call-2", "msg-3$$call-3")
+	toolStep := func(id string) {
+		appendMessage(t, h, leadID, message.Assistant,
+			message.ToolCall{ID: id, Name: "bash", Input: "{}", Finished: true}, message.Finish{Reason: message.FinishReasonToolUse})
+		appendMessage(t, h, leadID, message.Tool, message.ToolResult{ToolCallID: id, Name: "bash", Content: "ok"})
+	}
+	end := func() message.Message {
+		return appendMessage(t, h, leadID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
+	}
+	appendMessage(t, h, leadID, message.User, message.TextContent{Text: "go"})
+	toolStep("c1")
+	end()
+	appendInjection(t, h, leadID, message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-2$$call-2"})
+	toolStep("c2")
+	appendInjection(t, h, leadID, message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-9$$stray"})
+	toolStep("c3")
+	beforeResume := end()
+	appendInjection(t, h, leadID, message.InjectionContent{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-3$$call-3"})
+	toolStep("c4")
+	end()
+	run1 := []string{leadID, leadID, leadID, leadID}
+	run2 := []string{"msg-2$$call-2", "msg-2$$call-2", "msg-2$$call-2", "msg-2$$call-2", "msg-2$$call-2", "msg-2$$call-2", "msg-2$$call-2"}
+	run3 := []string{"msg-3$$call-3", "msg-3$$call-3", "msg-3$$call-3", "msg-3$$call-3"}
+
+	whole := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 100})
+	midRun2 := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 3, "before": whole.Messages[11].ID})
+
+	require.Equal(t, slices.Concat(run1, run2, run3), callIDs(whole.Messages))
+	require.Equal(t, beforeResume.ID, midRun2.Messages[2].ID)
+	require.Equal(t, run2[:3], callIDs(midRun2.Messages))
+}
+
+func TestABranchWindowOfASessionWithNoRunsNamesNone(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4})
+
+	require.Equal(t, []string{"", "", "", ""}, callIDs(got.Messages))
 }
