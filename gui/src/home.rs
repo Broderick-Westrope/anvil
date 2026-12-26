@@ -1403,7 +1403,7 @@ mod headless {
         assert!(rt.find("focus-closed").is_some());
         assert!(rt.find("dock").is_none(), "no dock actions on a closed lead");
         for want in
-            ["Closed by the chief", "Fix tidepool sync dropping repos on slow fetches", "Cost $2.01", "Everything in the brief is covered."]
+            ["Closed by the chief", "Fix tidepool sync dropping repos on slow fetches", "$2.01", "Everything in the brief is covered."]
         {
             assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
         }

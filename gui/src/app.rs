@@ -709,7 +709,7 @@ pub fn spec() -> AppSpec<State> {
             ("lead-quote", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 let sentence = "Reviewer flagged one nit (a test name) and it was fixed.";
-                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/focus-lead/report-lead-lint/report/#0/b4";
+                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/lead-page/focus-lead/report-lead-lint/report/#0/b4";
                 s.scene_selection = Some((text.into(), 0..sentence.len()));
             }),
             ("home-quiet", |s| {
@@ -1124,7 +1124,7 @@ mod tests {
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
-        for want in ["Ready to review", "Cost $2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
+        for want in ["Ready to review", "$2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
     }

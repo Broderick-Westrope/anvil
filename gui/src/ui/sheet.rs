@@ -20,9 +20,9 @@ pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
     let body = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
-        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
+        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::page::page(s, lead, false, p)),
         Some(Target::Handled(id)) => s.handled.question(*id).map(|q| super::chief::handled_view(s, q, p)),
-        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
+        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::page::page(s, lead, true, p)),
         None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);

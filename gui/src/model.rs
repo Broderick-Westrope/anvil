@@ -914,6 +914,22 @@ pub fn asked_line(lead: &Lead) -> Option<String> {
     Some(line)
 }
 
+/// What Brodie asked that started `lead` as [`asked_line`] words it, but whole: every line of his
+/// prompt or answer and the whole question, for the lead page's header.
+pub fn asked_full(lead: &Lead) -> Option<String> {
+    let asked = lead.asked.as_ref()?;
+    let text = asked.text.trim();
+    let mut line = match asked.kind.as_str() {
+        "answer" => format!("You answered '{}': {text}", asked.question.trim()),
+        "prompt" => format!("You asked: {text}"),
+        _ => return None,
+    };
+    if !asked.via.is_empty() {
+        line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
+    }
+    Some(line)
+}
+
 /// What Brodie asked that started `lead` ([`asked_line`]), or, when the host doesn't say in a
 /// form this GUI knows, "Brief: <brief>" from the lead's first message as read for its card,
 /// clipped to [`ASKED_MAX`].

@@ -1,0 +1,284 @@
+//! A lead's page, the focus pane for an open or closed lead: its header (handle, label, state,
+//! cost, runs and what Brodie asked), its card, its timeline and Touched, beside them in a
+//! column when the pane is wide enough, else under the header.
+
+use rune::{El, Icon, Span, Tx, col, el, icon, memo, rich, row, text};
+
+use super::fit::prose;
+use super::sheet::{shows_cost, title};
+use crate::api::{DisplayState, Lead};
+use crate::app::State;
+use crate::model;
+use crate::reading::Reading;
+use crate::theme::{self, Palette, sans};
+
+/// `lead`'s page: its header, then its card (the read-only one when it's `closed`), Touched and
+/// its timeline.
+pub fn page(s: &State, lead: &Lead, closed: bool, p: &Palette) -> El {
+    let card = if closed { super::lead::closed(s, lead, p) } else { super::lead::view(s, lead, p) };
+    col()
+        .key("lead-page")
+        .w_full()
+        .child(header(s, lead, p))
+        .child(card)
+        .children(closed.then(|| super::touched::touched(s, lead, p)).flatten())
+        .children(super::timeline::timeline(s, lead, p))
+}
+
+/// The glyph and word for `lead`'s state; a done lead's says whether its report names something
+/// to review, as its card did.
+fn state_word(s: &State, lead: &Lead) -> (&'static Icon, &'static str) {
+    match lead.display_state {
+        DisplayState::Working | DisplayState::Unknown => (&theme::DOT, "Working"),
+        DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
+        DisplayState::Idle => (&theme::DASH, "Idle"),
+        DisplayState::Interrupted => (&theme::STOP, "Stopped"),
+        DisplayState::Error => (&theme::X_CIRCLE, "Error"),
+        DisplayState::Closed if lead.closed_by == "chief" => (&theme::DONE, "Closed by the chief"),
+        DisplayState::Closed => (&theme::DONE, "Closed"),
+        DisplayState::Done => {
+            let reading = Reading::of(lead.result.trim(), &s.linking().home_dir);
+            let named = reading.named || !reading.items.is_empty() || !lead.changes.is_empty();
+            (&theme::DONE, if named { "Ready to review" } else { "Done" })
+        }
+    }
+}
+
+/// "1 run", "3 runs".
+fn runs_words(runs: usize) -> String {
+    if runs == 1 { "1 run".to_string() } else { format!("{runs} runs") }
+}
+
+/// The page's header: the state's glyph and word, the handle, how many runs once the timeline
+/// has been read, and the cost on the right; the label; then what Brodie asked, whole, which
+/// slides the chief in at the message that holds it, or the brief when the host doesn't say.
+fn header(s: &State, lead: &Lead, p: &Palette) -> El {
+    let runs = s.timeline.as_ref().filter(|t| t.lead == lead.session_id && t.loaded && !t.runs.is_empty()).map(|t| t.runs.len());
+    let asked = model::asked_full(lead);
+    let line = asked.clone().unwrap_or_else(|| s.asked_or_brief_line(lead));
+    let deps = (
+        lead.session_id.clone(),
+        lead.display_state.as_str(),
+        lead.closed_by.clone(),
+        lead.result.clone(),
+        lead.changes.is_empty(),
+        s.linking().version,
+        model::label(lead),
+        model::lead_handle(lead),
+        format!("{:.2}", lead.cost),
+        runs,
+        line.clone(),
+        asked.is_some(),
+    );
+    memo("lead-header", deps, || {
+        let (glyph, word) = state_word(s, lead);
+        let handle = model::lead_handle(lead);
+        let mut kind = row()
+            .key("focus-kind")
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .pb(20.0)
+            .child(icon(glyph, 16.0).color(p.ink2))
+            .child(text(word).font(sans(13.0, 600.0)).color(p.ink2));
+        let dotted = |words: String, key: &str| {
+            rich(format!("· {words}"), vec![Span::new(0, "·".len()).color(p.ink4)])
+                .key(key.to_string())
+                .selectable(true)
+                .font(sans(13.0, 500.0))
+                .color(p.ink3)
+                .truncate()
+        };
+        if !handle.is_empty() {
+            kind = kind.child(dotted(handle, "focus-handle"));
+        }
+        if let Some(runs) = runs {
+            kind = kind.child(dotted(runs_words(runs), "focus-runs"));
+        }
+        if shows_cost(lead.cost) {
+            let cost = format!("${:.2}", lead.cost);
+            kind = kind
+                .child(el().grow(1.0))
+                .child(rich(cost.clone(), vec![Span::new(1, cost.len()).color(p.ink).bold()]).font(sans(13.0, 400.0)).color(p.ink3));
+        }
+        let mut out = col().key("lead-header").w_full().child(kind).child(title(model::label(lead), p));
+        if line.is_empty() {
+            return out;
+        }
+        let words = text(line.clone()).key("focus-asked").font(sans(13.0, 400.0)).color(p.ink3);
+        out = out.child(if asked.is_some() {
+            let id = lead.session_id.clone();
+            prose(words.group_color(p.ink2))
+                .label(format!("{line}. Show it in the chief's conversation"))
+                .help("Show this in the chief's conversation")
+                .hover_group()
+                .focusable(true)
+                .press_on_return()
+                .pb(8.0)
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.show_asked(&id, tx)))
+        } else {
+            prose(words.selectable(true)).pb(8.0)
+        });
+        out
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App, Env, Tx};
+    use serde_json::json;
+
+    use crate::app::{State, spec};
+    use crate::focus::DWELL;
+    use crate::model::{Target, Update};
+
+    fn runtime(target: Target) -> rune::Runtime<State> {
+        runtime_at((1440.0, 900.0), target)
+    }
+
+    fn runtime_at(size: (f32, f32), target: Target) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.state.select(Some(target));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn scene(name: &str) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+        let (_, setup) = spec().scenes.iter().find(|(scene, _)| *scene == name).copied().expect("the scene");
+        rt.update(move |s: &mut State, _: &mut Tx| setup(s));
+        rt.window_focus(true);
+        rt.frame(0.0);
+        rt
+    }
+
+    /// The texts inside the element keyed `key`, in order.
+    fn texts_in(rt: &rune::Runtime<State>, key: &str) -> Vec<String> {
+        let elements = rt.elements();
+        let Some(path) = elements.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.path.clone()) else { return Vec::new() };
+        elements.into_iter().filter(|e| e.path.starts_with(&path)).filter_map(|e| e.text).collect()
+    }
+
+    fn count(rt: &rune::Runtime<State>, key: &str) -> usize {
+        rt.elements().into_iter().filter(|e| e.key.as_deref() == Some(key)).count()
+    }
+
+    fn put_lead(rt: &mut rune::Runtime<State>, lead: serde_json::Value) {
+        let key = format!("lead:{}", lead["session_id"].as_str().unwrap());
+        let event = crate::api::Event { kind: "lead.changed".into(), key, data: lead, ..Default::default() };
+        let (updates, inbox) = std::sync::mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))).unwrap();
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn every_leads_header_names_its_state_handle_label_cost_and_asked() {
+        let lint = "You asked: Add a lint rule so every deploy gate names an owner, as a warning until January";
+        let decay = "You asked: Get tidepool's tides current before the ferry milestone via @tidepool-sync";
+        for (target, want) in [
+            (Target::Lead("lead-gate".into()), vec!["Working", "· @gate-owners", "$0.38", "Map deploy-gate owners from CODEOWNERS"]),
+            (Target::Lead("lead-docs".into()), vec!["Idle", "· @serve-docs", "Document the serve contract's v1 writes"]),
+            (Target::Lead("lead-prune".into()), vec!["Stopped", "· @wtp-prune-dry", "wtp prune: list what would be removed"]),
+            (
+                Target::Lead("lead-lint".into()),
+                vec!["Ready to review", "· @tally-lint", "$2.41", "Add lint rules for deploy-gate owners", lint],
+            ),
+            (Target::Lead("lead-decay".into()), vec!["Error", "· @tide-decay", "$0.87", "Apply the daily tide decay", decay]),
+            (
+                Target::Closed("lead-tidepool".into()),
+                vec!["Closed by the chief", "· @tidepool-sync", "$2.01", "Fix tidepool sync dropping repos on slow fetches"],
+            ),
+        ] {
+            let rt = runtime(target.clone());
+            let header = texts_in(&rt, "lead-header");
+            for want in want {
+                assert!(header.iter().any(|t| t == want), "{target:?}: missing {want}: {header:?}");
+            }
+        }
+        let mut rt = scene("kinds");
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Lead("lead-tidepool".into()))));
+        rt.frame(1.0 / 60.0);
+        let header = texts_in(&rt, "lead-header");
+        for want in ["Waiting", "· @tidepool-charts", "Land the tidepool charts for tomorrow's milestone"] {
+            assert!(header.iter().any(|t| t == want), "waiting: missing {want}: {header:?}");
+        }
+    }
+
+    #[test]
+    fn the_cards_under_the_header_dont_repeat_it() {
+        for target in [
+            Target::Lead("lead-gate".into()),
+            Target::Lead("lead-prune".into()),
+            Target::Lead("lead-lint".into()),
+            Target::Lead("lead-decay".into()),
+            Target::Closed("lead-tidepool".into()),
+        ] {
+            let rt = runtime(target.clone());
+            for key in ["focus-kind", "focus-handle", "focus-title", "focus-asked"] {
+                assert!(count(&rt, key) <= 1, "{target:?}: {key} shows {} times", count(&rt, key));
+            }
+            assert!(count(&rt, "focus-title") == 1, "{target:?}: one title");
+            let all: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+            assert!(!all.iter().any(|t| t.starts_with("Cost $")), "{target:?}: the cost is in the header: {all:?}");
+        }
+    }
+
+    #[test]
+    fn the_header_counts_the_runs_once_the_timeline_is_read() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        assert!(!texts_in(&rt, "lead-header").iter().any(|t| t.ends_with(" runs") || t.ends_with(" run")), "none before the read");
+        rt.update(|s: &mut State, _: &mut Tx| s.timeline = Some(crate::fixture::lint_timeline()));
+        rt.frame(1.0 / 60.0);
+        let runs = crate::fixture::lint_timeline().runs.len();
+        assert_eq!(runs, 2);
+        assert!(texts_in(&rt, "lead-header").iter().any(|t| t == "· 2 runs"), "{:?}", texts_in(&rt, "lead-header"));
+    }
+
+    #[test]
+    fn the_header_shows_the_whole_asked() {
+        let long = "Add a lint rule so every deploy gate names an owner. ".repeat(8);
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        put_lead(
+            &mut rt,
+            json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+                "asked": {"kind": "prompt", "text": format!("{long}\nAnd a second line."), "via": "tidepool-sync"}}),
+        );
+        let asked = texts_in(&rt, "focus-asked");
+        assert_eq!(asked, [format!("You asked: {long}\nAnd a second line. via @tidepool-sync")]);
+        put_lead(
+            &mut rt,
+            json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+                "asked": {"kind": "answer", "question": long.clone(), "text": "Yes"}}),
+        );
+        assert_eq!(texts_in(&rt, "focus-asked"), [format!("You answered '{}': Yes", long.trim())]);
+    }
+
+    #[test]
+    fn pressing_the_asked_opens_the_chief_at_the_message_it_names() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        put_lead(
+            &mut rt,
+            json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
+                "asked": {"kind": "prompt", "text": "Which of today's leads can wait until after lunch?", "chief_message_id": "c1"}}),
+        );
+        rt.frame(DWELL);
+        rt.click("focus-asked");
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.chief_open, "the chief slides in");
+        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
+        let (line, view) = (rect("chief-line-c1"), rect("chief-msgs"));
+        assert!(line[1] >= view[1] - 0.5 && line[1] < view[1] + view[3], "c1 {line:?} is in view in {view:?}");
+    }
+
+    #[test]
+    fn pressing_an_asked_whose_message_isnt_held_still_opens_the_chief() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        rt.click("focus-asked");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.chief_open);
+    }
+}

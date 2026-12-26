@@ -9,6 +9,7 @@ mod field;
 mod fit;
 mod home;
 mod lead;
+mod page;
 mod palette;
 mod review;
 mod settings;
