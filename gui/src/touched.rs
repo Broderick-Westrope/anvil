@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{Lead, LeadArtifacts, PullRequest};
+use crate::api::{Lead, LeadArtifacts, PullRequest, TouchedFile};
 use crate::app::State;
 use crate::model::Target;
 
@@ -52,7 +52,7 @@ impl State {
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
     /// A failure keeps the last reply. A closed lead writes nothing more, so a partial reply
     /// leaves a whole one alone, and over a partial one keeps its `changes`, `recorded` and `prs`
-    /// where the new reply's are empty.
+    /// where the new reply's are empty and adds its files to the new reply's.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
@@ -72,6 +72,7 @@ impl State {
             if reply.prs.is_empty() {
                 reply.prs = last.prs;
             }
+            reply.files = merge_files(last.files, reply.files);
         }
         review.artifacts = Some(reply);
         review.artifacts_replies += 1;
@@ -111,6 +112,27 @@ pub fn prs(artifacts: &LeadArtifacts) -> Vec<PullRequest> {
         }
     }
     out
+}
+
+/// Two partial replies' files as one list, by path: the earlier `first_at`, the later `last_at`
+/// and the higher `edits`, newest `last_at` first and ties by path, as the host orders them.
+fn merge_files(last: Vec<TouchedFile>, new: Vec<TouchedFile>) -> Vec<TouchedFile> {
+    let mut by_path: std::collections::BTreeMap<String, TouchedFile> = std::collections::BTreeMap::new();
+    for file in last.into_iter().chain(new) {
+        match by_path.get_mut(&file.path) {
+            Some(held) => {
+                held.first_at = held.first_at.min(file.first_at);
+                held.last_at = held.last_at.max(file.last_at);
+                held.edits = held.edits.max(file.edits);
+            }
+            None => {
+                by_path.insert(file.path.clone(), file);
+            }
+        }
+    }
+    let mut files: Vec<TouchedFile> = by_path.into_values().collect();
+    files.sort_by(|a, b| b.last_at.cmp(&a.last_at).then_with(|| a.path.cmp(&b.path)));
+    files
 }
 
 /// "1 edit", "3 edits".
@@ -426,9 +448,39 @@ mod tests {
         let got = review.artifacts.clone().unwrap();
         let first: LeadArtifacts = serde_json::from_value(whole(&[])).unwrap();
         let second: LeadArtifacts = serde_json::from_value(second).unwrap();
-        assert_eq!(got, LeadArtifacts { changes: first.changes, recorded: first.recorded, ..second });
+        let without_files = |artifacts: LeadArtifacts| LeadArtifacts { files: Vec::new(), ..artifacts };
+        assert_eq!(without_files(got), without_files(LeadArtifacts { changes: first.changes, recorded: first.recorded, ..second }));
         assert_eq!(review.artifacts_replies, replies + 1);
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #9"]);
+    }
+
+    #[test]
+    fn a_partial_reply_over_a_partial_one_adds_its_files_to_the_last_ones() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let file = |path: &str, first_at: i64, last_at: i64, edits: i64| json!({"path": path, "first_at": first_at, "last_at": last_at, "edits": edits});
+        let first = json!({"partial": true, "files": [
+            file("/w/tidepool/sync.go", 10, 50, 4),
+            file("/w/tidepool/b.go", 10, 30, 1),
+            file("/w/tidepool/a.go", 10, 30, 1)
+        ]});
+        feed(&mut rt, "lead-tidepool", Some(first));
+        reselect(&mut rt, tidepool());
+        dwell(&mut rt);
+        let second = json!({"partial": true, "files": [
+            file("/w/tidepool/later.go", 40, 40, 2),
+            file("/w/tidepool/sync.go", 5, 20, 2)
+        ]});
+        feed(&mut rt, "lead-tidepool", Some(second));
+        let got = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap().files;
+        let want: Vec<crate::api::TouchedFile> = serde_json::from_value(json!([
+            file("/w/tidepool/sync.go", 5, 50, 4),
+            file("/w/tidepool/later.go", 40, 40, 2),
+            file("/w/tidepool/a.go", 10, 30, 1),
+            file("/w/tidepool/b.go", 10, 30, 1)
+        ]))
+        .unwrap();
+        assert_eq!(got, want, "by path, the earlier first, the later last and more edits, newest first then by path");
     }
 
     #[test]
@@ -526,8 +578,7 @@ mod tests {
         let (_, folder) = &rows[2];
         assert!(folder.contains("Application Support/wtp/worktrees") && folder.ends_with("/sync"), "{folder}");
         let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-2")).and_then(|e| e.label);
-        let path =
-            "/Users/sam/Library/Application Support/wtp/worktrees/github.com/example/tidepool/fix/slow-fetch/sync/retry.go";
+        let path = "/Users/sam/Library/Application Support/wtp/worktrees/github.com/example/tidepool/fix/slow-fetch/sync/retry.go";
         assert_eq!(label, Some(format!("Open {path}")), "the label keeps the whole path");
     }
 
