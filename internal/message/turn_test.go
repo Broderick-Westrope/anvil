@@ -64,7 +64,7 @@ func TestStartsTurn(t *testing.T) {
 		prev, cur message.Message
 		want      bool
 	}{
-		"a person's message after a reply":            {prev: turnAssistant(message.FinishReasonEndTurn), cur: turnUser(), want: true},
+		"a person's message after a reply":             {prev: turnAssistant(message.FinishReasonEndTurn), cur: turnUser(), want: true},
 		"a person's message mid-run":                   {prev: turnAssistant(message.FinishReasonToolUse, "c1"), cur: turnUser(), want: true},
 		"a branch summary":                             {prev: turnTool(), cur: turnBranchSummary(), want: true},
 		"a compaction":                                 {prev: turnTool(), cur: turnCompaction(), want: true},
