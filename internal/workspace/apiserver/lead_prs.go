@@ -49,11 +49,11 @@ func distinctPRs(mentions []api.PullRequest) []api.PullRequest {
 // prLookups caps the gh lookups of a lead.artifacts read.
 const prLookups = 8
 
-// pullRequests lists mentions' distinctPRs and reads the prLookups last mentioned with gh run in dir, the last mentioned first so
-// a deadline leaves the oldest unread, stopping once ctx ends and keeping
-// one gh didn't read as it is.
-// The error joins why gh couldn't look a pull request up, leaving out one
-// it found doesn't exist.
+// pullRequests lists mentions' distinctPRs, reading the prLookups most
+// recently mentioned with gh run in dir, most recent first, so a deadline
+// leaves the oldest unread. It stops once ctx ends and keeps a pull request
+// gh didn't read as mentioned. The error joins why gh couldn't look one up,
+// leaving out one gh found doesn't exist.
 func (r changeReader) pullRequests(ctx context.Context, dir string, mentions []api.PullRequest) ([]api.PullRequest, error) {
 	out := distinctPRs(mentions)
 	at := map[string]int{}
