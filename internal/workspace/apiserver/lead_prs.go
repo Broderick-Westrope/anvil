@@ -31,25 +31,34 @@ func reportedPRs(results []string) []api.PullRequest {
 	return out
 }
 
+// distinctPRs lists each pull request mentions name once whatever its
+// case, first named first with its URL as first named.
+func distinctPRs(mentions []api.PullRequest) []api.PullRequest {
+	out := []api.PullRequest{}
+	seen := map[string]struct{}{}
+	for _, m := range mentions {
+		key := strings.ToLower(m.URL)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // prLookups caps the gh lookups of a lead.artifacts read.
 const prLookups = 8
 
-// pullRequests lists each pull request mentions name once whatever its
-// case, first named first with its URL as first named, and reads the
-// prLookups last mentioned with gh run in dir, the last mentioned first so
+// pullRequests lists mentions' distinctPRs and reads the prLookups last mentioned with gh run in dir, the last mentioned first so
 // a deadline leaves the oldest unread, stopping once ctx ends and keeping
 // one gh didn't read as it is.
 // The error joins why gh couldn't look a pull request up, leaving out one
 // it found doesn't exist.
 func (r changeReader) pullRequests(ctx context.Context, dir string, mentions []api.PullRequest) ([]api.PullRequest, error) {
-	out := []api.PullRequest{}
+	out := distinctPRs(mentions)
 	at := map[string]int{}
-	for _, m := range mentions {
-		key := strings.ToLower(m.URL)
-		if _, ok := at[key]; !ok {
-			at[key] = len(out)
-			out = append(out, m)
-		}
+	for j, pr := range out {
+		at[strings.ToLower(pr.URL)] = j
 	}
 	looked := map[int]struct{}{}
 	var errs []error

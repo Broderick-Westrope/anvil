@@ -147,6 +147,8 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
 		out.Partial = true
 	}
+	mentioned := reportedPRs(reports)
+	out.PRs = distinctPRs(mentioned)
 	if readCtx.Err() != nil {
 		out.Partial = true
 		return out, nil
@@ -160,7 +162,7 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	}
 	changes, readErr := s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
 	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
-	mined := slices.DeleteFunc(reportedPRs(reports), func(pr api.PullRequest) bool {
+	mined := slices.DeleteFunc(mentioned, func(pr api.PullRequest) bool {
 		return slices.ContainsFunc(out.Changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
 	})
 	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)

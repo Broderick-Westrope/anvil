@@ -166,7 +166,7 @@ func TestALeadsArtifactsArePartialWhenGitCannotReadAWorktree(t *testing.T) {
 	require.True(t, got.Partial)
 }
 
-func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
+func TestALeadsArtifactsAreFilesAndNamedPRsWhileEveryChangeReadIsTaken(t *testing.T) {
 	var calls atomic.Int32
 	h := startChiefWith(t, blocking(&calls), blocking(&calls), time.Second)
 	release := apiserver.HoldChangeReads(h.s)
@@ -174,12 +174,12 @@ func TestALeadsArtifactsAreFilesOnlyWhileEveryChangeReadIsTaken(t *testing.T) {
 	_, leadID := chiefWithLead(t, h)
 	file := filepath.Join(resolvedTempDir(t), "a.go")
 	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
-	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3", 200)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3 and https://github.com/Tally/Ferry/pull/3", 200)
 
 	got := leadArtifacts(t, h, "gui", leadID)
 
 	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
-	require.Empty(t, got.PRs)
+	require.Equal(t, []api.PullRequest{{Number: 3, URL: "https://github.com/tally/ferry/pull/3"}}, got.PRs)
 	require.Zero(t, calls.Load(), "no git or gh without a slot")
 	require.True(t, got.Partial)
 }
