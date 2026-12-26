@@ -424,7 +424,7 @@ func TestReviewGoesToALeadThatGitRemovedATrackedSubdirectory(t *testing.T) {
 	require.Equal(t, leadID, got.SessionID, "a subdirectory the lead staged the removal of is still its write")
 }
 
-func TestReviewRoutesThoughALeadsTaskCallCannotBeRead(t *testing.T) {
+func TestAReviewIsAnErrorWhenALeadsTaskCallCannotBeRead(t *testing.T) {
 	f := branchfixture.New(t)
 	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
 	require.NoError(t, err)
@@ -441,6 +441,6 @@ func TestReviewRoutesThoughALeadsTaskCallCannotBeRead(t *testing.T) {
 	var got api.ReviewResult
 	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
 
-	require.NoError(t, err)
-	require.Equal(t, leadID, got.SessionID)
+	require.ErrorContains(t, err, "find the review's owner")
+	requireReason(t, err, api.ReasonInternal)
 }
