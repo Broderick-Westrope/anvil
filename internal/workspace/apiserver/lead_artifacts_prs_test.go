@@ -509,3 +509,18 @@ func TestALeadsArtifactsStopLookingPRsUpOnceTheDeadlinePasses(t *testing.T) {
 	require.Len(t, got.PRs, 3)
 	require.True(t, got.Partial)
 }
+
+func TestALeadsArtifactsListOnlyGitHubPRLinks(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "- Subagent lead-ferry (lead, \"Fix it\") completed:\n"+
+		"  See https://mirror.example/https://github.com/tally/ferry/pull/3, "+
+		"https://github.com.example/tally/ferry/pull/4 and (https://github.com/tally/ferry/pull/7).\n"+
+		"\n"+
+		"  subagent_id: lead-ferry", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{{Number: 7, URL: "https://github.com/tally/ferry/pull/7"}}, got.PRs,
+		"a GitHub path inside another host's link isn't a GitHub pull request")
+}

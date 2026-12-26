@@ -3,6 +3,7 @@ package apiserver
 import (
 	"context"
 	"errors"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,7 +12,32 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/api"
 )
 
-var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
+var (
+	linkLike = regexp.MustCompile(`https://\S+`)
+	prPath   = regexp.MustCompile(`^/[\w.-]+/[\w.-]+/pull/(\d+)`)
+)
+
+// prLinks are the GitHub pull request URLs in text, each cut after its
+// number.
+func prLinks(text string) []api.PullRequest {
+	var out []api.PullRequest
+	for _, link := range linkLike.FindAllString(text, -1) {
+		u, err := url.Parse(link)
+		if err != nil || u.Host != "github.com" {
+			continue
+		}
+		m := prPath.FindStringSubmatch(u.EscapedPath())
+		if m == nil {
+			continue
+		}
+		number, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		out = append(out, api.PullRequest{Number: number, URL: "https://github.com" + m[0]})
+	}
+	return out
+}
 
 // reportedPRs are every mention of a GitHub pull request in the lead's own
 // reports, in the order named, holding only its number and URL. A stored
@@ -20,13 +46,7 @@ var prURL = regexp.MustCompile(`https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)`)
 func reportedPRs(results []string) []api.PullRequest {
 	var out []api.PullRequest
 	for _, result := range results {
-		for _, m := range prURL.FindAllStringSubmatch(agent.ReportText(result), -1) {
-			number, err := strconv.Atoi(m[1])
-			if err != nil {
-				continue
-			}
-			out = append(out, api.PullRequest{Number: number, URL: m[0]})
-		}
+		out = append(out, prLinks(agent.ReportText(result))...)
 	}
 	return out
 }
