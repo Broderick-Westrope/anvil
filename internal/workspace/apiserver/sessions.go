@@ -136,12 +136,9 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if err != nil {
 		return api.Messages{}, err
 	}
-	var branch []string
-	if p.Before != "" || len(calls) > 0 {
-		branch, err = s.app.Messages.GetBranchPathIDs(ctx, leaf)
-		if err != nil {
-			return api.Messages{}, err
-		}
+	branch, err := s.app.Messages.GetBranchPathIDs(ctx, leaf)
+	if err != nil {
+		return api.Messages{}, err
 	}
 	end := leaf
 	if p.Before != "" {
