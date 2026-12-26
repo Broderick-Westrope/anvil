@@ -141,6 +141,25 @@ func TestProxiedCallIsDeniedByARuleOnTheInnerName(t *testing.T) {
 	require.Contains(t, toolResultTexts(t, f, session), "Permission denied")
 }
 
+func TestUnattendedRuleDenialLetsTheRunGoOn(t *testing.T) {
+	const name = "catunattended"
+	var calls atomic.Int32
+	f := newRoutedFixture(t, config.MCPs{name: {Type: config.MCPHttp, URL: countingServer(t, &calls), Route: config.MCPRouteCatalogue}})
+	session := newParent(t, f)
+	f.Permissions.AutoApproveSession(session)
+	require.NoError(t, f.Permissions.GrantSession(session, "mcp_catunattended_*", "", config.PermissionDeny))
+	f.Provider.Enqueue(branchfixture.Response{ToolName: "call_mcp_tool", ToolInput: `{"server":"catunattended","tool":"ping","arguments":"{\"word\":\"hi\"}"}`})
+	f.Provider.Enqueue(branchfixture.Response{Text: "ping was blocked"})
+
+	_, err := f.Coordinator.Run(f.Context, session, "ping it, then report")
+	require.NoError(t, err)
+
+	require.Zero(t, calls.Load())
+	requests := f.Provider.Requests()
+	require.Len(t, requests, 2, "the run asks the model again after the denial")
+	require.Contains(t, requests[1].Body, "Don't try another way to do this")
+}
+
 func toolResultTexts(t *testing.T, f *branchfixture.Fixture, session string) string {
 	t.Helper()
 	msgs, err := f.Messages.List(f.Context, session)
