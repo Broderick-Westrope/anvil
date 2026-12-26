@@ -444,6 +444,8 @@ pub struct Message {
     pub parts: Vec<Part>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `message.branch_path` cut a tool result in it short; `message.get` reads it whole.
+    pub trimmed: bool,
 }
 
 /// The parts of a message this client reads; any other type decodes as `Other`.
@@ -459,7 +461,23 @@ pub enum Part {
     /// A file or image sent with a prompt: its path, or its name when pasted.
     Binary(String),
     Compaction(Compaction),
+    /// The audit record of a message injected into a running subagent (Go's
+    /// `message.InjectionContent`), after the rendered text the model saw.
+    Injection(Injection),
     Other,
+}
+
+/// Who injected a message into a subagent and why: `source` is human, orchestrator or harness,
+/// `kind` steer, resume, follow_up, retry and others; `call_id` the task call it went to, and
+/// `question_id` the lead question it answers or dismisses, 0 for none.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Injection {
+    pub source: String,
+    pub kind: String,
+    pub text: String,
+    pub call_id: String,
+    pub question_id: i64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -505,6 +523,7 @@ impl<'de> Deserialize<'de> for Part {
                 "binary" => serde_json::from_value::<BinaryData>(data).ok().map(|b| Part::Binary(b.path)),
                 "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish { reason: f.reason, details: f.details }),
                 "compaction" => serde_json::from_value(data).ok().map(Part::Compaction),
+                "injection" => serde_json::from_value(data).ok().map(Part::Injection),
                 _ => None,
             }
         };
@@ -530,6 +549,7 @@ pub struct ToolResult {
     pub tool_call_id: String,
     pub name: String,
     pub content: String,
+    pub mime_type: String,
     pub metadata: String,
     pub is_error: bool,
     pub finished_at: i64,
@@ -541,6 +561,30 @@ pub struct ToolResult {
 pub struct Messages {
     pub messages: Vec<Message>,
     pub seq: String,
+}
+
+/// The result of `message.branch_path {session_id, limit, before}`: a window of a session's
+/// branch, oldest first, starting where a turn starts; whether older messages come before it;
+/// and the session's calls (runs), each a task call that started or resumed it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchWindow {
+    pub messages: Vec<Message>,
+    pub seq: String,
+    pub has_earlier: bool,
+    pub runs: Vec<Run>,
+}
+
+/// One call of a lead: `kind` new or resume. Times are Unix ms; `finished_at` 0 while it runs.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Run {
+    pub call_id: String,
+    pub kind: String,
+    pub state: String,
+    pub created_at: i64,
+    pub finished_at: i64,
+    pub cost: f64,
 }
 
 /// The result of `lead.message`: `steer` when the running lead got it, `chief` when its chief
@@ -659,6 +703,60 @@ mod tests {
                 (ty == "LeadState" && eq == "=" && parts.next().is_none_or(|rest| rest.starts_with("//"))).then_some(word)
             })
             .collect()
+    }
+
+    #[test]
+    fn an_injection_part_decodes_its_audit_record() {
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": "m9", "role": "user", "message_type": "subagent_injection", "trimmed": true,
+            "parts": [
+                {"type": "text", "data": {"text": "<injected_message source=\"orchestrator\">Add the ferry case</injected_message>"}},
+                {"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Add the ferry case", "call_id": "call-2", "question_id": 12}}
+            ]
+        }))
+        .unwrap();
+        assert!(message.trimmed);
+        assert_eq!(
+            message.parts[1],
+            Part::Injection(Injection {
+                source: "orchestrator".into(),
+                kind: "resume".into(),
+                text: "Add the ferry case".into(),
+                call_id: "call-2".into(),
+                question_id: 12,
+            })
+        );
+    }
+
+    #[test]
+    fn a_branch_window_decodes_its_runs_and_whether_earlier_messages_exist() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "messages": [{"id": "m1", "role": "user"}], "seq": "e1.9", "has_earlier": true,
+            "runs": [{"call_id": "call-1", "kind": "new", "state": "completed", "created_at": 1000, "finished_at": 2000, "cost": 0.5}]
+        }))
+        .unwrap();
+        assert!(window.has_earlier);
+        assert_eq!(window.seq, "e1.9");
+        assert_eq!(window.messages.len(), 1);
+        assert_eq!(
+            window.runs,
+            [Run { call_id: "call-1".into(), kind: "new".into(), state: "completed".into(), created_at: 1000, finished_at: 2000, cost: 0.5 }]
+        );
+    }
+
+    #[test]
+    fn the_injection_part_matches_gos_type_tag_and_fields() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/message/");
+        let message = std::fs::read_to_string(format!("{root}message.go")).unwrap();
+        assert!(message.contains(r#"injectionType           partType = "injection""#), "the injection part's type tag moved");
+        let injection = std::fs::read_to_string(format!("{root}injection.go")).unwrap();
+        for tag in [r#"json:"source""#, r#"json:"kind""#, r#"json:"text""#, r#"json:"call_id""#, r#"json:"question_id,omitempty""#] {
+            assert!(injection.contains(tag), "InjectionContent lost {tag}");
+        }
+        for kind in [r#"InjectionKindResume InjectionKind = "resume""#, r#"InjectionSourceHuman        InjectionSource = "human""#] {
+            assert!(injection.contains(kind), "{kind}");
+        }
+        assert!(injection.contains(r#"InjectionSourceOrchestrator InjectionSource = "orchestrator""#));
     }
 
     #[test]
