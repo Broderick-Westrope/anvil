@@ -396,3 +396,41 @@ func TestALeadsArtifactsLookUpOnlyTheEightNewestNamedPRs(t *testing.T) {
 	require.Equal(t, "merged", got.PRs[2].State)
 	require.False(t, got.Partial, "leaving the oldest unlooked-up is no failed read")
 }
+
+func TestALeadsArtifactsArePartialWhenGHCannotLookAChangesPRUp(t *testing.T) {
+	gh := func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("gh pr: exit status 1: HTTP 403: API rate limit exceeded")
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	dir := resolvedTempDir(t)
+	file := repoWithFile(t, dir, "feat/y", "new.go")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.NotEmpty(t, got.Changes[0].PRError)
+	require.True(t, got.Partial, "gh couldn't tell whether the change's branch has a PR")
+}
+
+func TestALeadsArtifactsAreWholeWhenAChangesBranchHasNoPR(t *testing.T) {
+	gh := func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("gh pr: exit status 1: no pull requests found for branch \"feat/y\"")
+	}
+	h := startChiefWith(t, apiserver.RunGit, gh, 0)
+	_, leadID := chiefWithLead(t, h)
+	dir := resolvedTempDir(t)
+	file := repoWithFile(t, dir, "feat/y", "new.go")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "remote", "add", "origin", "https://github.com/tally/ferry.git").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.Nil(t, got.Changes[0].PR)
+	require.False(t, got.Partial)
+}

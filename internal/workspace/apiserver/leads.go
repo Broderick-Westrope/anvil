@@ -130,8 +130,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 // call gets artifactsDeadline: the lead's check, its messages and reports,
 // then, once a change read slot frees, git and after it gh. Whatever it
 // read by then is returned, marked partial when the slot, the deadline, an
-// unreadable message or report, git or a failed PR lookup cut it short;
-// only a lead it can't check is an error.
+// unreadable message or report, git or a failed PR lookup, a change's
+// included, cut it short; only a lead it can't check is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
@@ -164,7 +164,8 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	})
 	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
 	out.PRs = prs
-	out.Partial = partial || readErr != nil || prErr != nil || readCtx.Err() != nil
+	prUnknown := slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PRError != "" })
+	out.Partial = partial || readErr != nil || prErr != nil || prUnknown || readCtx.Err() != nil
 	return out, nil
 }
 
