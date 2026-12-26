@@ -904,6 +904,12 @@ func TestBashTool_UnattendedRuleDenialKeepsTheTurn(t *testing.T) {
 	require.Contains(t, resp.Content, "Don't try another way to do this")
 }
 
+func TestUnattendedDenialAdviceJoinsAReasonEndingInAFullStop(t *testing.T) {
+	t.Parallel()
+	resp := NewPermissionDeniedResponse(permission.RequestResult{Reason: "blocked.", Unattended: true})
+	require.Equal(t, "Permission denied: blocked. Don't try another way to do this. Carry on with the rest of the task without it, and list it as blocked in your final report.", resp.Content)
+}
+
 func TestBashTool_PermissionRequestErrorIsReturned(t *testing.T) {
 	t.Parallel()
 	requestErr := errors.New("permission service down")

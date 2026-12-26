@@ -6,6 +6,7 @@ import (
 	"context"
 	"html/template"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -112,7 +113,7 @@ func NewPermissionDeniedResponse(denied permission.RequestResult) fantasy.ToolRe
 		msg = PermissionDeniedPrefix + ": " + denied.Reason
 	}
 	if denied.Unattended {
-		msg += ". " + unattendedDenialAdvice
+		msg = strings.TrimRight(msg, ".") + ". " + unattendedDenialAdvice
 	}
 	resp := fantasy.NewTextErrorResponse(msg)
 	resp.StopTurn = !denied.Unattended
