@@ -12,7 +12,7 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{DisplayState, Lead, Message, Messages, Question, TurnTicket, UsageSummary};
+use crate::api::{DisplayState, Lead, LeadArtifacts, Message, Messages, Question, TurnTicket, UsageSummary};
 use crate::app::Dock;
 use crate::chat;
 use crate::model::{Model, Target, Update};
@@ -227,6 +227,8 @@ pub enum Read {
     Messages(String),
     /// `message.list_user` for a lead's brief.
     Brief(String),
+    /// `lead.artifacts` for a closed lead's Touched section and PR chips.
+    Artifacts(String),
     /// `lead.mark_viewed` for a lead at an activity time: the server's `lead.changed` clears the
     /// dot, and a failure comes back (the contract's reason, such as `forbidden`) so the mark is
     /// tried again.
@@ -372,6 +374,9 @@ impl Actions {
             Read::Brief(lead) => self.outbox.run::<Vec<Message>>(call, move |reply| {
                 Some(Update::Brief { lead, line: reply.ok().map(|list| transcript::brief(&list)) })
             }),
+            Read::Artifacts(lead) => {
+                self.outbox.run::<LeadArtifacts>(call, move |reply| Some(Update::Artifacts { lead, artifacts: reply.ok() }))
+            }
             Read::MarkViewed(activity) => self.outbox.run_wire::<Value>(call, move |reply| {
                 let failed = reply.err().map(|err| match err {
                     WireError::Call { reason, .. } => reason,

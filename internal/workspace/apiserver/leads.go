@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/session"
+	"github.com/Broderick-Westrope/anvil/internal/shell"
 	"github.com/Broderick-Westrope/anvil/internal/workspace"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 )
@@ -75,6 +78,7 @@ type (
 func (s *Server) leadMethods() map[string]method {
 	return map[string]method{
 		"lead.list":        {fn: handle(s.leadList), agentAllowed: true},
+		"lead.artifacts":   {fn: handle(s.leadArtifacts)},
 		"lead.mark_viewed": {fn: handle(s.leadMarkViewed), mutates: true},
 		"lead.message":     {fn: handle(s.leadMessage), mutates: true},
 		"lead.close":       {fn: handle(s.leadClose), mutates: true},
@@ -119,6 +123,53 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 		return nil, err
 	}
 	return s.listLeads(ctx, chief, p.IncludeClosed || p.ClosedSince > 0, p.ClosedSince)
+}
+
+// leadArtifacts reads a lead's changes on demand, closed leads included,
+// which attach leaves out so a list never runs git for them. The whole
+// call gets artifactsTimeout: the lead's check, its messages and reports,
+// then, once a change read slot frees, git and after it gh. Whatever it
+// read by then is returned, marked partial when the slot, the deadline, an
+// unreadable message, task call or report, git or a failed PR lookup, a
+// change's included, cut it short; only a lead it can't check is an error.
+func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
+	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsTimeout)
+	defer cancel()
+	err := s.ownLead(readCtx, p.SessionID)
+	if err != nil {
+		return api.LeadArtifacts{}, err
+	}
+	work, err := s.leadWork(readCtx, p.SessionID)
+	out := api.LeadArtifacts{Files: work.touchedFiles()}
+	reports, reportsErr := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
+	err = errors.Join(err, work.unreadCalls, reportsErr)
+	if err != nil {
+		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
+		out.Partial = true
+	}
+	mentioned := reportedPRs(reports)
+	out.PRs = distinctPRs(mentioned)
+	if readCtx.Err() != nil {
+		out.Partial = true
+		return out, nil
+	}
+	select {
+	case s.changes.reads <- struct{}{}:
+		defer func() { <-s.changes.reads }()
+	case <-readCtx.Done():
+		out.Partial = true
+		return out, nil
+	}
+	changes, readErr := s.changes.reader.read(readCtx, work.files, work.dirs, shell.ReflogTag(p.SessionID))
+	out.Changes, out.Recorded = splitRecorded(changes, s.ws.Config().ResolvedNotesRoots())
+	mined := slices.DeleteFunc(mentioned, func(pr api.PullRequest) bool {
+		return slices.ContainsFunc(out.Changes, func(c api.LeadChange) bool { return c.PR != nil && strings.EqualFold(c.PR.URL, pr.URL) })
+	})
+	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
+	out.PRs = prs
+	prUnknown := slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PRError != "" })
+	out.Partial = out.Partial || readErr != nil || prErr != nil || prUnknown || readCtx.Err() != nil
+	return out, nil
 }
 
 func (s *Server) leadMarkViewed(ctx context.Context, _ *callContext, p sessionRef) (empty, error) {

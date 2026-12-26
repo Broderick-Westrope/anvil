@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -94,7 +95,7 @@ func (s *Server) reviewOwner(ctx context.Context, chief, worktree, branch string
 	logs := repoLogs{}
 	for _, l := range leads {
 		work, err := s.leadWork(ctx, l.SessionID)
-		if err != nil {
+		if err = errors.Join(err, work.unreadCalls); err != nil {
 			return "", false, fmt.Errorf("find the review's owner: %w", err)
 		}
 		byWorktree, err := s.changes.reader.worktrees(ctx, work.files)

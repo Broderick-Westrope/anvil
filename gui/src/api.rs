@@ -249,6 +249,33 @@ pub struct LeadCommit {
     pub pushed: bool,
 }
 
+/// The result of `lead.artifacts`: what a lead touched across every run, closed leads included.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LeadArtifacts {
+    pub changes: Vec<LeadChange>,
+    pub recorded: Vec<LeadChange>,
+    /// PRs the lead's reports name across every run, with their state when the host could look
+    /// it up, leaving out those on `changes[].pr`.
+    pub prs: Vec<PullRequest>,
+    /// The files the lead and its specialists wrote or edited, newest `last_at` first.
+    pub files: Vec<TouchedFile>,
+    /// The host's read was cut short (no slot free, its deadline, its walk of the lead's runs
+    /// cut short, or `gh` couldn't look a PR up), so `changes`, `recorded`, `prs` and `files`
+    /// may be missing some or all of theirs.
+    pub partial: bool,
+}
+
+/// A file a lead wrote or edited. Times are Unix ms.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TouchedFile {
+    pub path: String,
+    pub first_at: i64,
+    pub last_at: i64,
+    pub edits: i64,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ChangedFile {

@@ -138,6 +138,8 @@ pub struct State {
     pub handled: chief::HandledFold,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
+    /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
+    pub touched: BTreeMap<String, crate::touched::Touched>,
     pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
@@ -214,6 +216,7 @@ impl State {
             revealed: None,
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
+            touched: BTreeMap::new(),
             compactions_open: BTreeSet::new(),
             overlays: Overlays::default(),
             notifier: Notifier::default(),
@@ -242,6 +245,9 @@ impl State {
         s.chat = Some(fixture::chief_chat());
         s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
+        for (lead, artifacts) in fixture::artifacts() {
+            s.touched.insert(lead, crate::touched::Touched { artifacts: Some(artifacts), ..Default::default() });
+        }
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
         s
@@ -262,6 +268,7 @@ impl State {
                 }
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Brief { lead, line } => self.brief_arrived(lead, line),
+                Update::Artifacts { lead, artifacts } => self.artifacts_arrived(&lead, artifacts),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -329,6 +336,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.meet_asks();
     s.notify_new();
     s.prune_reviews();
+    s.prune_touched();
     s.prune_briefs();
     if s.data_dir.is_some() {
         let now = now_ms();
@@ -353,6 +361,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.read_brief();
+    changed |= s.read_artifacts();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {
@@ -708,7 +717,7 @@ pub fn spec() -> AppSpec<State> {
                 s.unread.mark =
                     Some(crate::unread::Mark { chief: "chief-topics".into(), id: "before".into(), at: before, read_at: before });
             }),
-            ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-muninn".into())))),
+            ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-tidepool".into())))),
             ("away-selected", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 s.presence.input_at = fixture::NOW - home::IDLE;
@@ -1693,7 +1702,7 @@ mod tests {
     fn switching_between_home_and_a_sheet_moves_no_text() {
         let mut rt = runtime(None);
         rt.frame(1.0);
-        for next in ["home-lead-muninn", "wordmark", "row-lead-lead-lint", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
+        for next in ["home-lead-tidepool", "wordmark", "row-lead-lead-lint", "wordmark", "home-lead-hero", "row-question-41", "wordmark"] {
             rt.click(next);
             for dt in [0.0, 0.016, 0.034, 0.05, 0.1, 0.2, 0.4] {
                 rt.frame(dt);
@@ -2063,17 +2072,17 @@ mod tests {
         };
         let mut rt = runtime(None);
         rt.state.briefs.clear();
-        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-muninn".into()))));
+        rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-tidepool".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
         let socket = rt.state.model.chief_socket("chief-topics").unwrap();
-        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-muninn"}))]);
+        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-tidepool"}))]);
 
         rt.update(|s: &mut State, _: &mut Tx| {
-            s.brief_arrived("lead-muninn".into(), Some("Fix muninn's sync".into()));
+            s.brief_arrived("lead-tidepool".into(), Some("Fix tidepool's sync".into()));
         });
         rt.frame(1.0 / 60.0);
         let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text);
-        assert_eq!(asked.as_deref(), Some("Brief: Fix muninn's sync"));
+        assert_eq!(asked.as_deref(), Some("Brief: Fix tidepool's sync"));
 
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
@@ -2095,13 +2104,13 @@ mod tests {
     fn briefs_of_leads_that_left_are_forgotten() {
         let mut rt = runtime(None);
         rt.update(|s: &mut State, _: &mut Tx| {
-            for lead in ["lead-muninn", "lead-gone"] {
+            for lead in ["lead-tidepool", "lead-gone"] {
                 s.briefs.insert(lead.into(), crate::focus::Brief::Found("Fix it".into()));
             }
         });
         rt.frame(1.0 / 60.0);
         let kept: Vec<&str> = rt.state.briefs.keys().map(String::as_str).collect();
-        assert_eq!(kept, ["lead-alerts", "lead-muninn", "lead-sse"], "an open or closed lead's stays");
+        assert_eq!(kept, ["lead-alerts", "lead-sse", "lead-tidepool"], "an open or closed lead's stays");
     }
 
     #[test]

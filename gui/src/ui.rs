@@ -15,6 +15,7 @@ mod settings;
 mod sheet;
 mod shell;
 mod today;
+mod touched;
 
 use rune::{Color, Cx, El, Icon, ScrollSpec, Span, Tx, col, el, icon, rich, row, text};
 

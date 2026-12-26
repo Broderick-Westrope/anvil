@@ -1118,7 +1118,7 @@ mod headless {
         step(&mut rt, 1.1);
         let mut seen = marks(&rt);
         seen.sort();
-        assert_eq!(seen, ["lead-hero", "lead-muninn"], "then goes, without a relaunch");
+        assert_eq!(seen, ["lead-hero", "lead-tidepool"], "then goes, without a relaunch");
     }
 
     #[test]
@@ -1269,7 +1269,7 @@ mod headless {
         rt.frame(1.0 / 60.0);
         assert_eq!(lists(&rt).len(), 3, "when a lead closes");
         let order: Vec<String> = rt.state.home.lines().iter().map(|l| l.handle.clone()).collect();
-        assert_eq!(order, ["anvil-serve-sse", "muninn-sync", "dad-hero"], "new lines at the top");
+        assert_eq!(order, ["anvil-serve-sse", "tidepool-sync", "dad-hero"], "new lines at the top");
 
         away(&mut rt, AWAY_S);
         let last = lists(&rt).pop().unwrap();
@@ -1283,7 +1283,8 @@ mod headless {
     fn home_lines_count_as_seen_after_a_second_and_stay_until_the_next_coming_back() {
         let mut rt = runtime(None);
         assert!(texts(&rt).iter().any(|t| t == "Since you last looked"));
-        for want in ["@muninn-sync", "finished; the chief closed it", "Fix muninn sync dropping repos on slow fetches", "18m", "@dad-hero"]
+        for want in
+            ["@tidepool-sync", "finished; the chief closed it", "Fix tidepool sync dropping repos on slow fetches", "18m", "@dad-hero"]
         {
             assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
         }
@@ -1295,11 +1296,11 @@ mod headless {
         }
         let mut seen = marks(&rt);
         seen.sort();
-        assert_eq!(seen, ["lead-hero", "lead-muninn"], "one mark for each line");
+        assert_eq!(seen, ["lead-hero", "lead-tidepool"], "one mark for each line");
         let viewed = viewed_copies();
         feed(&mut rt, vec![Update::Home(Ok(viewed.clone()))]);
         assert_eq!(rt.state.home.lines().len(), 2, "seen this look, still listed");
-        assert!(texts(&rt).iter().any(|t| t == "@muninn-sync"));
+        assert!(texts(&rt).iter().any(|t| t == "@tidepool-sync"));
         away(&mut rt, AWAY_S);
         feed(&mut rt, vec![Update::Home(Ok(viewed))]);
         assert!(rt.state.home.lines().is_empty(), "gone after the next coming back");
@@ -1363,7 +1364,7 @@ mod headless {
     fn looking_at_home_while_away_marks_nothing_and_the_lines_stay() {
         let shown = |rt: &rune::Runtime<State>| {
             assert_eq!(rt.state.home.lines().len(), 2);
-            assert!(texts(rt).iter().any(|t| t == "@muninn-sync"), "{:?}", texts(rt));
+            assert!(texts(rt).iter().any(|t| t == "@tidepool-sync"), "{:?}", texts(rt));
         };
 
         let mut rt = runtime(None);
@@ -1397,21 +1398,21 @@ mod headless {
     #[test]
     fn a_home_line_opens_its_leads_result_read_only() {
         let mut rt = runtime(None);
-        click(&mut rt, "home-lead-muninn");
-        assert_eq!(rt.state.selected, Some(Target::Closed("lead-muninn".into())));
+        click(&mut rt, "home-lead-tidepool");
+        assert_eq!(rt.state.selected, Some(Target::Closed("lead-tidepool".into())));
         assert!(rt.find("focus-closed").is_some());
         assert!(rt.find("dock").is_none(), "no dock actions on a closed lead");
         for want in
-            ["Closed by the chief", "Fix muninn sync dropping repos on slow fetches", "Cost $2.01", "Everything in the brief is covered."]
+            ["Closed by the chief", "Fix tidepool sync dropping repos on slow fetches", "Cost $2.01", "Everything in the brief is covered."]
         {
             assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
         }
         typed(&mut rt, "y");
         typed(&mut rt, "x");
         assert!(rt.state.actions.pending().is_empty(), "keys send nothing from it");
-        assert_eq!(marks(&rt), ["lead-muninn"], "opening it marks it seen at once");
+        assert_eq!(marks(&rt), ["lead-tidepool"], "opening it marks it seen at once");
         step(&mut rt, 1.1);
-        assert_eq!(marks(&rt), ["lead-muninn"], "once");
+        assert_eq!(marks(&rt), ["lead-tidepool"], "once");
         rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, None);
@@ -1422,13 +1423,13 @@ mod headless {
     #[test]
     fn mark_seen_settles_one_line_and_mark_all_seen_the_rest() {
         let mut rt = runtime(None);
-        click(&mut rt, "home-lead-muninn/settle");
+        click(&mut rt, "home-lead-tidepool/settle");
         assert_eq!(rt.state.selected, None, "the check doesn't open the line");
-        assert_eq!(marks(&rt), ["lead-muninn"]);
-        assert!(rt.find("home-lead-muninn").is_none());
+        assert_eq!(marks(&rt), ["lead-tidepool"]);
+        assert!(rt.find("home-lead-tidepool").is_none());
         assert!(rt.find("home-lead-hero").is_some());
         click(&mut rt, "home-settle-all");
-        assert_eq!(marks(&rt), ["lead-muninn", "lead-hero"]);
+        assert_eq!(marks(&rt), ["lead-tidepool", "lead-hero"]);
         assert!(rt.find("home").is_none(), "the block hides when nothing is new");
         step(&mut rt, 2.0);
         assert_eq!(marks(&rt).len(), 2, "nothing marked twice");
@@ -1439,14 +1440,16 @@ mod headless {
     #[test]
     fn a_settles_failed_mark_is_tried_again_though_the_line_is_gone() {
         let mut rt = runtime(None);
-        click(&mut rt, "home-lead-muninn/settle");
-        assert_eq!(marks(&rt), ["lead-muninn"]);
-        rt.state
-            .viewed_arrived(("lead-muninn".into(), activity_at(rt.state.home.lead("lead-muninn").unwrap())), Some("unavailable".into()));
+        click(&mut rt, "home-lead-tidepool/settle");
+        assert_eq!(marks(&rt), ["lead-tidepool"]);
+        rt.state.viewed_arrived(
+            ("lead-tidepool".into(), activity_at(rt.state.home.lead("lead-tidepool").unwrap())),
+            Some("unavailable".into()),
+        );
         step(&mut rt, RETRY + 1.0);
         step(&mut rt, SEEN + 0.1);
-        assert_eq!(marks(&rt).iter().filter(|m| *m == "lead-muninn").count(), 2, "sent again after the retry wait");
-        assert!(rt.find("home-lead-muninn").is_none(), "still off the list");
+        assert_eq!(marks(&rt).iter().filter(|m| *m == "lead-tidepool").count(), 2, "sent again after the retry wait");
+        assert!(rt.find("home-lead-tidepool").is_none(), "still off the list");
     }
 
     #[test]
@@ -1475,20 +1478,20 @@ mod headless {
         assert!(rt.state.home.lines().is_empty(), "closed while Brodie is here, but seen before: not new");
 
         let mut rt = runtime(None);
-        click(&mut rt, "home-lead-muninn/settle");
+        click(&mut rt, "home-lead-tidepool/settle");
         let mut later = fixture::closed_leads();
         later[0].last_activity_at = now;
         feed(&mut rt, vec![Update::Home(Ok(later))]);
-        assert!(rt.find("home-lead-muninn").is_some(), "new activity after the settle lists it again");
+        assert!(rt.find("home-lead-tidepool").is_some(), "new activity after the settle lists it again");
     }
 
     #[test]
     fn each_sheet_keeps_its_scroll() {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 260.0), Env::new(true, 2.0));
-        rt.state.select(Some(Target::Closed("lead-muninn".into())));
+        rt.state.select(Some(Target::Closed("lead-tidepool".into())));
         rt.frame(0.0);
         rt.frame(0.1);
-        let key = "focus-scroll-closed-lead-muninn";
+        let key = "focus-scroll-closed-lead-tidepool";
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_move(x, y);
         rt.wheel(x, y, -200.0);
@@ -1500,7 +1503,7 @@ mod headless {
         click(&mut rt, "wordmark");
         rt.frame(0.1);
         assert!(rt.find("chief-home").is_some());
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(Target::Closed("lead-muninn".into()))));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(Target::Closed("lead-tidepool".into()))));
         rt.frame(0.1);
         rt.frame(0.1);
         let back = rt.scroll_offset_f64(key).unwrap().1;

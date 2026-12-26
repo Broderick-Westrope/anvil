@@ -709,7 +709,7 @@ func TestALeadThatOnlyPushedCommitsToAnExistingPRShowsThatPR(t *testing.T) {
 	got := changeReader{git: runGit, gh: gh}.changes(t.Context(), nil, []string{clone}, leadTag)
 
 	require.Len(t, got, 1)
-	require.Equal(t, []string{"pr", "view", "feat/x"}, asked[:3], "the PR is looked up by the branch the lead committed on")
+	require.Equal(t, "feat/x", asked[len(asked)-1], "the PR is looked up by the branch the lead committed on")
 	require.NotNil(t, got[0].PR)
 	require.Equal(t, "https://github.com/o/r/pull/409", got[0].PR.URL)
 	require.True(t, got[0].Commits[0].Pushed)

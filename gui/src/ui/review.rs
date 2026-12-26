@@ -8,7 +8,7 @@ use super::change_glyph;
 use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
 use super::sheet::{asked, body, kind_line, kvline, shows_cost, title};
-use crate::api::{Lead, LeadChange};
+use crate::api::{Lead, LeadChange, PullRequest};
 use crate::app::{Mode, State};
 use crate::copy::{self, CopyItem};
 use crate::model::{self, ChangeLook};
@@ -19,7 +19,8 @@ use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
-    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, p));
+    let prs = || reading::change_prs(&lead.changes);
+    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, &prs, p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
@@ -49,17 +50,20 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 /// The top of a finished lead's sheet: the kind line (`named` when the report names something
-/// to review, else `unnamed`), the title, the cost, what to review as chips, then the report.
-/// Memoised on what it shows, so a report's paths are checked once rather than every frame.
-pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, unnamed: &'static str, p: &Palette) -> El {
+/// to review, else `unnamed`), the title, the cost, what to review as chips (a PR's state from
+/// `prs`), then the report. Memoised on what it shows, so a report's paths are checked and `prs`
+/// gathered once rather than every frame.
+pub(super) fn reported(
+    s: &State,
+    lead: &Lead,
+    key: &str,
+    named: &'static str,
+    unnamed: &'static str,
+    prs: &dyn Fn() -> Vec<PullRequest>,
+    p: &Palette,
+) -> El {
     let (label, handle) = (model::label(lead), model::lead_handle(lead));
     let asked_or_brief = s.asked_or_brief_line(lead);
-    let prs: Vec<_> = lead
-        .changes
-        .iter()
-        .filter_map(|c| c.pr.as_ref())
-        .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
-        .collect();
     let deps = (
         lead.result.clone(),
         s.linking().version,
@@ -69,7 +73,12 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
         format!("{:.2}", lead.cost),
         named,
         unnamed,
-        format!("{prs:?}"),
+        s.artifacts_replies(lead),
+        lead.changes
+            .iter()
+            .filter_map(|change| change.pr.as_ref())
+            .map(|pr| (&pr.url, &pr.state, pr.draft, &pr.checks, &pr.review_decision))
+            .collect::<Vec<_>>(),
     );
     memo(format!("{key}-{}", lead.session_id), deps, || {
         let home = &s.linking().home_dir;
@@ -81,7 +90,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }
         if !reading.items.is_empty() {
-            out = out.child(read_chips(&reading.items, &lead.changes, home, p));
+            out = out.child(read_chips("read", &reading.items, &prs(), false, home, p).pt(20.0));
         }
         if !reading.report.is_empty() {
             out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
@@ -91,7 +100,7 @@ pub(super) fn reported(s: &State, lead: &Lead, key: &str, named: &'static str, u
 }
 
 /// `path`'s folder with home written `~`.
-fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
+pub(super) fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
     tilde(path.parent().unwrap_or(path), home)
 }
 
@@ -119,7 +128,7 @@ enum Press {
     Web(String),
 }
 
-fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> Chip {
+fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> Chip {
     match item {
         ReadItem::File(path) => Chip {
             glyph: &theme::DOC,
@@ -131,7 +140,7 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
             copy: CopyItem::new("path", path.display().to_string()),
         },
         ReadItem::Pr(link) => {
-            let pr = reading::pr_of(changes, link);
+            let pr = reading::pr_of(prs, link).filter(|pr| !pr.state.is_empty());
             let (glyph, tint) = pr.map_or((&theme::PR, p.ink2), |pr| change_glyph(ChangeLook::of_pr(pr), p));
             let mut under = vec![link.repo.as_str()];
             under.extend(pr.map(reading::pr_words).unwrap_or_default());
@@ -148,43 +157,46 @@ fn chip(item: &ReadItem, changes: &[LeadChange], home: &std::path::Path, p: &Pal
     }
 }
 
-fn read_chips(items: &[ReadItem], changes: &[LeadChange], home: &std::path::Path, p: &Palette) -> El {
-    let mut chips = row().key("read").w_full().flex_wrap().gap(8.0).pt(20.0);
+/// `items` as chips; `keys` makes each a Tab stop that Return presses.
+pub(super) fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], keys: bool, home: &std::path::Path, p: &Palette) -> El {
+    let mut chips = row().key(group).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
-        let key = format!("read-{at}");
+        let key = format!("{group}-{at}");
         let part = |name: &str| format!("{key}/{name}");
-        let Chip { glyph, tint, name, under, label, press, copy } = chip(item, changes, home, p);
+        let Chip { glyph, tint, name, under, label, press, copy } = chip(item, prs, home, p);
         let words = col()
             .key(part("words"))
             .grow(1.0)
             .min_w(0.0)
             .child(text(name).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(p.ink).truncate())
             .child(text(under).key(part("under")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        chips = chips.child(copy::on_right_click(
-            row()
-                .key(key.clone())
-                .label(label.clone())
-                .help(label)
-                .max_w(420.0)
-                .shrink()
-                .min_w(0.0)
-                .min_h(48.0)
-                .py(8.0)
-                .pl(12.0)
-                .pr(16.0)
-                .gap(10.0)
-                .items_center()
-                .fill(p.wash)
-                .radius(10.0)
-                .hover_group()
-                .child(icon(glyph, 18.0).key(part("glyph")).color(tint).group_color(if tint == p.ink2 { p.ink } else { tint }))
-                .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &press {
-                    Press::File(path) => s.open_file(path, tx.clock()),
-                    Press::Web(url) => s.follow_link(url, tx),
-                })),
-            vec![copy],
-        ));
+        let mut chip = row()
+            .key(key.clone())
+            .label(label.clone())
+            .help(label)
+            .max_w(420.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(48.0)
+            .py(8.0)
+            .pl(12.0)
+            .pr(16.0)
+            .gap(10.0)
+            .items_center()
+            .fill(p.wash)
+            .radius(10.0)
+            .hover_group();
+        if keys {
+            chip = chip.focusable(true).press_on_return();
+        }
+        let chip = chip
+            .child(icon(glyph, 18.0).key(part("glyph")).color(tint).group_color(if tint == p.ink2 { p.ink } else { tint }))
+            .child(words)
+            .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &press {
+                Press::File(path) => s.open_file(path, tx.clock()),
+                Press::Web(url) => s.follow_link(url, tx),
+            }));
+        chips = chips.child(copy::on_right_click(chip, vec![copy]));
     }
     chips
 }
@@ -346,7 +358,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
         );
     }
     if open && !change.commits.is_empty() {
-        group = group.child(commit_list(change, &key, p));
+        group = group.child(commit_list(change, &key, 24.0, p));
     }
     if open && !change.files.is_empty() {
         let mut files = col().key(part("files")).w_full().pl(24.0).mt(8.0).mb(4.0);
@@ -373,9 +385,9 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
 
 /// The commits the lead made here, oldest first: the short hash, the subject, and the up glyph on
 /// one not pushed. Under the change's header, so they sit under its PR when it has one.
-fn commit_list(change: &LeadChange, key: &str, p: &Palette) -> El {
+pub(super) fn commit_list(change: &LeadChange, key: &str, indent: f32, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
-    let mut list = col().key(part("commits")).w_full().pl(24.0).mt(8.0);
+    let mut list = col().key(part("commits")).w_full().pl(indent).mt(8.0);
     for (at, commit) in change.commits.iter().enumerate() {
         let short: String = commit.sha.chars().take(7).collect();
         let mut line = row()

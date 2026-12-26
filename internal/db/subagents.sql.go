@@ -339,6 +339,35 @@ func (q *Queries) ListPendingStarts(ctx context.Context, sessionID string) ([]Li
 	return items, nil
 }
 
+const listSubagentCallResults = `-- name: ListSubagentCallResults :many
+SELECT result FROM subagent_calls
+WHERE session_id = ? AND result != ''
+ORDER BY created_at, rowid
+`
+
+func (q *Queries) ListSubagentCallResults(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := q.query(ctx, q.listSubagentCallResultsStmt, listSubagentCallResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var result string
+		if err := rows.Scan(&result); err != nil {
+			return nil, err
+		}
+		items = append(items, result)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markChildCostRolledUp = `-- name: MarkChildCostRolledUp :exec
 UPDATE sessions SET cost_rolled_up = cost WHERE id = ?
 `

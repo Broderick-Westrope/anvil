@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/stretchr/testify/require"
@@ -187,6 +189,20 @@ func TestPullRequestChecksReadStatusContexts(t *testing.T) {
 	}
 }
 
+func TestABranchNamedLikeAFlagIsLookedUpAsABranch(t *testing.T) {
+	t.Parallel()
+	var asked []string
+	gh := func(_ context.Context, _ string, args ...string) (string, error) {
+		asked = args
+		return "", errNoPR
+	}
+
+	_, err := changeReader{git: runGit, gh: gh}.pullRequest(t.Context(), t.TempDir(), "--help")
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"pr", "view", "--json", "number,url,state,isDraft,baseRefName,reviewDecision,statusCheckRollup", "--", "--help"}, asked)
+}
+
 func TestAGhFailureIsAPRErrorNotNoPR(t *testing.T) {
 	t.Parallel()
 	clone := clonedRepo(t)
@@ -331,8 +347,9 @@ func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
 		return "", errors.New("unexpected git " + args[0])
 	}
 
-	got := changeReader{git: git}.files(t.Context(), top, []string{"kept.go", "gone.go", "new.go"}, ownCommits{})
+	got, err := changeReader{git: git}.files(t.Context(), top, []string{"kept.go", "gone.go", "new.go"}, ownCommits{})
 
+	require.NoError(t, err)
 	require.Equal(t, []api.ChangedFile{{Path: "kept.go", Added: 1, Deleted: 2}, {Path: "new.go", Added: 2}}, got)
 }
 
@@ -399,6 +416,140 @@ func TestUntrackedFilesThatArentRegularAreNotRead(t *testing.T) {
 	require.Equal(t, []api.ChangedFile{{Path: "kept.txt", Added: 1}}, got[0].Files)
 }
 
+func TestAFileWhoseWorktreeIsRemovedIsNoChangeOfTheRepoAroundIt(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{filepath.Join(clone, ".worktrees", "x", "a.go")}, nil, leadTag)
+
+	require.Empty(t, got)
+}
+
+func TestAFileInASubdirectoryTheLeadRemovedIsADeletion(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	old := filepath.Join(clone, "pkg", "old")
+	require.NoError(t, os.MkdirAll(old, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "b.go"), []byte("package old\n"), 0o644))
+	gitIn(t, clone, "add", ".")
+	gitIn(t, clone, "commit", "-q", "-m", "add pkg/old")
+	require.NoError(t, os.RemoveAll(filepath.Join(clone, "pkg")))
+	r := changeReader{git: runGit, gh: noPR}
+
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
+
+	got := r.changes(t.Context(), []string{filepath.Join(old, "untracked.go"), filepath.Join(old, "b.go"), filepath.Join(clone, "a.go")}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 1, Deleted: 1}, {Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+}
+
+func TestAFileInASubdirectoryTheLeadGitRemovedIsADeletion(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	old := filepath.Join(clone, "pkg", "old")
+	require.NoError(t, os.MkdirAll(old, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "b.go"), []byte("package old\n"), 0o644))
+	gitIn(t, clone, "add", ".")
+	gitIn(t, clone, "commit", "-q", "-m", "add pkg/old")
+	gitIn(t, clone, "rm", "-q", "-r", "pkg")
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{filepath.Join(old, "untracked.go"), filepath.Join(old, "b.go")}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+}
+
+func TestWorktreesKeepListingTrackedFilesPastAnIndexGitCouldntRead(t *testing.T) {
+	t.Parallel()
+	var removed []string
+	for range 2 {
+		clone := clonedRepo(t)
+		gone := filepath.Join(clone, "gone")
+		require.NoError(t, os.MkdirAll(gone, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+		gitIn(t, clone, "add", ".")
+		gitIn(t, clone, "commit", "-q", "-m", "add gone")
+		require.NoError(t, os.RemoveAll(gone))
+		removed = append(removed, filepath.Join(gone, "a.go"))
+	}
+	var lists atomic.Int32
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "ls-files" && lists.Add(1) == 1 {
+			return "", errors.New("git ls-files: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), removed)
+
+	require.ErrorContains(t, err, "list the tracked files of")
+	require.Len(t, got, 1)
+}
+
+func TestWorktreesKeepListingTrackedFilesPastAHeadGitCouldntList(t *testing.T) {
+	t.Parallel()
+	var removed []string
+	for range 2 {
+		clone := clonedRepo(t)
+		gone := filepath.Join(clone, "gone")
+		require.NoError(t, os.MkdirAll(gone, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+		gitIn(t, clone, "add", ".")
+		require.NoError(t, os.RemoveAll(gone))
+		removed = append(removed, filepath.Join(gone, "a.go"))
+	}
+	var lists atomic.Int32
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "ls-tree" && lists.Add(1) == 1 {
+			return "", errors.New("git ls-tree: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), removed)
+
+	require.ErrorContains(t, err, "list the committed files of")
+	require.Len(t, got, 1)
+}
+
+func TestWorktreesPlaceAnIndexedFileOfARemovedDirectoryBeforeTheFirstCommit(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	gitIn(t, repo, "init", "-q")
+	gone := filepath.Join(repo, "gone")
+	require.NoError(t, os.MkdirAll(gone, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+	gitIn(t, repo, "add", ".")
+	require.NoError(t, os.RemoveAll(gone))
+
+	got, err := changeReader{git: runGit, gh: noPR}.worktrees(t.Context(), []string{filepath.Join(gone, "a.go")})
+
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{repo: {filepath.Join("gone", "a.go")}}, got)
+}
+
+func TestAWrittenFileNamedLikePathspecMagicSelectsOnlyItself(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a file name with a colon")
+	}
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package m\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "other.go"), []byte("package m\n"), 0o644))
+	magic := filepath.Join(clone, ":(glob)*")
+	require.NoError(t, os.WriteFile(magic, []byte("x\n"), 0o644))
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{magic}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: ":(glob)*", Added: 1}}, got[0].Files)
+}
+
 // Review routing must not guess, so a directory git couldn't place is an
 // error, while a file in no repo simply lies in no worktree.
 func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
@@ -434,8 +585,40 @@ func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
 	}
 }
 
+func TestAReadReportsSiblingWorktreesGitCouldntList(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "worktree" {
+			return "", errors.New("git worktree: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.read(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
+
+	require.ErrorContains(t, err, "list the worktrees of")
+	require.Len(t, got, 1)
+}
+
 // changes is read without its error, for tests about what it finds.
 func (r changeReader) changes(ctx context.Context, files, dirs []string, tag string) []api.LeadChange {
 	got, _ := r.read(ctx, files, dirs, tag)
 	return got
+}
+
+func TestAChangeCommandEndsSoonAfterItsDeadlineThoughAGrandchildHoldsItsOutput(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+
+	_, err := run(ctx, t.TempDir(), "sh", "-c", "sleep 5; true")
+
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 3*time.Second)
 }

@@ -122,7 +122,8 @@ func (l repoLogs) of(ctx context.Context, r changeReader, top string) *repoLog {
 		return log
 	}
 	log := &repoLog{tags: map[string]bool{}, errs: map[string]error{}}
-	for _, worktree := range r.linkedWorktrees(ctx, top) {
+	worktrees, _ := r.linkedWorktrees(ctx, top)
+	for _, worktree := range worktrees {
 		entries, err := r.reflog(ctx, worktree)
 		if err != nil {
 			log.errs[worktree] = err
@@ -354,10 +355,10 @@ func (r changeReader) revSet(ctx context.Context, top string, args ...string) (m
 	return set, nil
 }
 
-func (r changeReader) linkedWorktrees(ctx context.Context, top string) []string {
+func (r changeReader) linkedWorktrees(ctx context.Context, top string) ([]string, error) {
 	out, err := r.git(ctx, top, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return []string{top}
+		return []string{top}, fmt.Errorf("list the worktrees of %s: %w", top, err)
 	}
 	var tops []string
 	for field := range strings.SplitSeq(out, "\x00") {
@@ -372,5 +373,5 @@ func (r changeReader) linkedWorktrees(ctx context.Context, top string) []string 
 	if !slices.Contains(tops, top) {
 		tops = append(tops, top)
 	}
-	return tops
+	return tops, nil
 }

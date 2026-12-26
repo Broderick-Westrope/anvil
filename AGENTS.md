@@ -14,6 +14,7 @@
 - Config is read and written through a `*config.ConfigStore` the caller passes in, never global state.
 - A prompt submitted to the chief that the user didn't type must set `QueuedInput.Untyped`, and a message he sent a stopped lead `QueuedInput.Forwarded`, or leads its run starts say "You asked" with the wrong text (`internal/agent/lead_asked.go`); anything that carries a queued input (the wire, the reload handoff) must carry both.
 - Hooks run before permission checks.
+- Every section `taskCall.response` appends after a subagent's report must be listed in `appendedSections` (`internal/agent/report_text.go`) in its place, last appended first, or `lead.artifacts` mines PR links from the steers, follow-ups and jobs it quotes as if the subagent wrote them.
 - Only a landed compaction (`Message.LandedCompaction`, one holding its `CompactionContent`) cuts the context; a failed or unfinished summary leaves a `compaction`-typed placeholder that must not, so never test `MessageType` alone.
 - Nothing tracks per-branch MCP enable state; old sessions' `mcp_toggle` messages still decode but nothing reads them.
 - `repairToolCall` must stay on the `AgentStreamCall` in `internal/agent/turn.go`: fantasy's `Stream` ignores an agent-level repair function.

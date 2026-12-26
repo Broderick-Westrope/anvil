@@ -237,6 +237,15 @@ func (s *service) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 	}, nil
 }
 
+// ListSubagentCallResults implements Service.
+func (s *service) ListSubagentCallResults(ctx context.Context, sessionID string) ([]string, error) {
+	results, err := s.q.ListSubagentCallResults(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list the call results of %s: %w", sessionID, err)
+	}
+	return results, nil
+}
+
 // EndBackgroundSubagentCall implements Service.
 func (s *service) EndBackgroundSubagentCall(ctx context.Context, id, instanceID string, state SubagentCallState, result string) (bool, error) {
 	n, err := s.q.EndBackgroundSubagentCall(ctx, db.EndBackgroundSubagentCallParams{

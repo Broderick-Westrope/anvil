@@ -354,3 +354,42 @@ func TestCreateSubagentTakesAFreePreferredHandle(t *testing.T) {
 	require.Regexp(t, `^herdr-env-leak-[0-9a-f]{4}$`, create(parent.ID, "msg$$call-2"))
 	require.Equal(t, "herdr-env-leak", create(other.ID, "msg$$call-3"), "another parent's handles don't collide")
 }
+
+func TestListSubagentCallResultsReturnsASessionsEndedCallsOldestFirst(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Release(dataDir) })
+	svc := session.NewService(db.New(conn), conn)
+	parent, err := svc.Create(t.Context(), "parent", "/tmp")
+	require.NoError(t, err)
+	child := newChild(t, svc, parent.ID, "m1$$c1")
+	other := newChild(t, svc, parent.ID, "m9$$c9")
+	calls := []struct {
+		id, sessionID, result string
+		createdAt             int64
+	}{
+		{id: "m1$$c1", sessionID: child.ID, result: "later, first in", createdAt: 200},
+		{id: "m2$$c2", sessionID: child.ID, result: "earliest", createdAt: 100},
+		{id: "m3$$c3", sessionID: child.ID, createdAt: 50},
+		{id: "m4$$c4", sessionID: child.ID, result: "later, second in", createdAt: 200},
+		{id: "m9$$c9", sessionID: other.ID, result: "another session's", createdAt: 10},
+	}
+	for _, c := range calls {
+		require.NoError(t, svc.CreateSubagentCall(t.Context(), session.SubagentCall{
+			ID: c.id, SessionID: c.sessionID, Kind: session.SubagentCallNew, Background: true, State: session.SubagentCallRunning, InstanceID: "i1",
+		}))
+		if c.result != "" {
+			_, err := svc.EndBackgroundSubagentCall(t.Context(), c.id, "i1", session.SubagentCallCompleted, c.result)
+			require.NoError(t, err)
+		}
+		_, err := conn.ExecContext(t.Context(), "UPDATE subagent_calls SET created_at = ? WHERE id = ?", c.createdAt, c.id)
+		require.NoError(t, err)
+	}
+
+	got, err := svc.ListSubagentCallResults(t.Context(), child.ID)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"earliest", "later, first in", "later, second in"}, got)
+}

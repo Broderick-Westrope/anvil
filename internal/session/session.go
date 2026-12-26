@@ -161,6 +161,9 @@ type Service interface {
 	GetSubagent(ctx context.Context, sessionID string) (Subagent, error)
 	CreateSubagentCall(ctx context.Context, call SubagentCall) error
 	GetSubagentCall(ctx context.Context, id string) (SubagentCall, error)
+	// ListSubagentCallResults returns the notices of sessionID's ended
+	// background calls, oldest first.
+	ListSubagentCallResults(ctx context.Context, sessionID string) ([]string, error)
 	FinishSubagentCall(ctx context.Context, id string) error
 	// EndBackgroundSubagentCall records how the background call id ended
 	// and its notice, only while instanceID is running it. It reports

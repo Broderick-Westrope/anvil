@@ -287,8 +287,8 @@ mod headless {
         }
         right_click(&mut rt, "row-handled-31", "1");
         assert_eq!(copied(&board).as_deref(), Some("q31"));
-        right_click(&mut rt, "home-lead-muninn", "0");
-        assert_eq!(copied(&board).as_deref(), Some("@muninn-sync"));
+        right_click(&mut rt, "home-lead-tidepool", "0");
+        assert_eq!(copied(&board).as_deref(), Some("@tidepool-sync"));
         rt.update(|s: &mut State, _: &mut rune::Tx| {
             s.model.apply(crate::model::Update::Stream("chief".into(), crate::wire::StreamMsg::Event(crate::fixture::read_report())));
             s.select(Some(crate::model::Target::Lead("lead-lint".into())));

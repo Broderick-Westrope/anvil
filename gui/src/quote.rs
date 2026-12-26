@@ -778,8 +778,8 @@ mod tests {
             );
             let rt = quote_from_sheet(Target::Handled(33), "Warn until");
             assert_eq!(rt.state.composer.text, "About @tally-lint (chief handled q33):\n\n> Warn until 15 Jan, then error.\n\n");
-            let rt = quote_from_sheet(Target::Closed("lead-muninn".into()), "Everything in");
-            assert_eq!(rt.state.composer.text, "About @muninn-sync (report):\n\n> Everything in the brief is covered.\n\n");
+            let rt = quote_from_sheet(Target::Closed("lead-tidepool".into()), "Everything in");
+            assert_eq!(rt.state.composer.text, "About @tidepool-sync (report):\n\n> Everything in the brief is covered.\n\n");
         }
 
         #[test]

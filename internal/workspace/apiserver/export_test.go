@@ -36,6 +36,15 @@ func HoldCount(s *Server) int {
 	return len(s.holds.byID)
 }
 
+// RunGit runs git as the server's change reader does.
+var RunGit = runGit
+
+// ReadChangesWith makes the server read leads' changes with git and gh.
+// Call it before Listen.
+func ReadChangesWith(s *Server, git, gh func(ctx context.Context, dir string, args ...string) (string, error)) {
+	s.changes.reader = changeReader{git: git, gh: gh}
+}
+
 func WrittenFiles(ctx context.Context, s *Server, sessionID string) []string {
 	work, _ := s.leadWork(ctx, sessionID)
 	return work.files
@@ -121,3 +130,21 @@ func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
 
 // OwnSocketDir checks dir as the $TMPDIR socket fallback does, for user uid.
 func OwnSocketDir(dir string, uid int) error { return ownSocketDir(dir, uid) }
+
+// ReadArtifactsWithin gives a lead.artifacts read d instead of
+// artifactsTimeout. Call it before Listen.
+func ReadArtifactsWithin(s *Server, d time.Duration) {
+	s.changes.artifactsTimeout = d
+}
+
+// HoldChangeReads takes every change read slot until release.
+func HoldChangeReads(s *Server) (release func()) {
+	for range cap(s.changes.reads) {
+		s.changes.reads <- struct{}{}
+	}
+	return func() {
+		for range cap(s.changes.reads) {
+			<-s.changes.reads
+		}
+	}
+}

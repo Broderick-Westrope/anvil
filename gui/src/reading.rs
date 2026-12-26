@@ -54,8 +54,13 @@ pub fn pr_links(text: &str) -> Vec<(Range<usize>, PrLink)> {
     out
 }
 
-pub fn pr_of<'a>(changes: &'a [LeadChange], link: &PrLink) -> Option<&'a PullRequest> {
-    changes.iter().filter_map(|c| c.pr.as_ref()).find(|pr| pr.url.trim_end_matches('/').eq_ignore_ascii_case(&link.url))
+pub fn pr_of<'a>(prs: &'a [PullRequest], link: &PrLink) -> Option<&'a PullRequest> {
+    prs.iter().find(|pr| pr.url.trim_end_matches('/').eq_ignore_ascii_case(&link.url))
+}
+
+/// The PRs on `changes`, for [`pr_of`].
+pub fn change_prs(changes: &[LeadChange]) -> Vec<PullRequest> {
+    changes.iter().filter_map(|c| c.pr.clone()).collect()
 }
 
 /// A PR chip's state: the state word, then while it's open the review decision (unless it only
@@ -276,8 +281,9 @@ mod tests {
         let changes: Vec<LeadChange> =
             serde_json::from_value(json!([{"pr": {"number": 12, "url": "https://github.com/O/R/pull/12", "state": "open"}}])).unwrap();
         let link = |n: i64| PrLink { url: format!("https://github.com/o/r/pull/{n}"), repo: "o/r".into(), number: n };
-        assert_eq!(pr_of(&changes, &link(12)).map(|p| p.number), Some(12), "owner and repo match in any case");
-        assert!(pr_of(&changes, &link(13)).is_none());
+        let prs = change_prs(&changes);
+        assert_eq!(pr_of(&prs, &link(12)).map(|p| p.number), Some(12), "owner and repo match in any case");
+        assert!(pr_of(&prs, &link(13)).is_none());
     }
 
     #[test]
