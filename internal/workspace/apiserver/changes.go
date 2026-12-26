@@ -121,10 +121,10 @@ func (r changeReader) commonDir(ctx context.Context, top string) string {
 // worktrees groups files by the git worktree each lies in, as paths
 // relative to its toplevel, leaving out files in no repo. A file whose
 // directory is gone counts only when its nearest existing ancestor's index
-// tracks it, so a removed subdirectory's files are deletions while a
-// removed worktree's files aren't the repo's around it. The error joins
-// every directory git couldn't place and every index it couldn't list; the
-// files there are left out too.
+// or HEAD tracks it, so a removed subdirectory's files are deletions, staged
+// or not, while a removed worktree's files aren't the repo's around it. The
+// error joins every directory git couldn't place and every index or HEAD it
+// couldn't list; the files there are left out too.
 func (r changeReader) worktrees(ctx context.Context, files []string) (map[string][]string, error) {
 	byWorktree := map[string][]string{}
 	add := func(top, rel string) {
@@ -161,12 +161,19 @@ func (r changeReader) worktrees(ctx context.Context, files []string) (map[string
 	}
 	for _, top := range slices.Sorted(maps.Keys(gone)) {
 		rels := gone[top]
-		out, err := r.git(ctx, top, append([]string{"ls-files", "-z", "--"}, rels...)...)
+		indexed, err := r.git(ctx, top, append([]string{"ls-files", "-z", "--"}, rels...)...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("list the tracked files of %s: %w", top, err))
 			continue
 		}
-		tracked := strings.Split(out, "\x00")
+		committed, err := r.git(ctx, top, append([]string{"ls-tree", "-r", "-z", "--name-only", "HEAD", "--"}, rels...)...)
+		if err != nil {
+			if _, headErr := r.git(ctx, top, "rev-parse", "--verify", "--quiet", "HEAD"); headErr == nil {
+				errs = append(errs, fmt.Errorf("list the committed files of %s: %w", top, err))
+				continue
+			}
+		}
+		tracked := slices.Concat(strings.Split(indexed, "\x00"), strings.Split(committed, "\x00"))
 		for _, rel := range rels {
 			if slices.Contains(tracked, filepath.ToSlash(rel)) {
 				add(top, rel)

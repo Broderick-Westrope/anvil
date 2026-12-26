@@ -392,6 +392,38 @@ func TestReviewGoesToALeadThatRemovedATrackedSubdirectory(t *testing.T) {
 	require.Equal(t, leadID, got.SessionID, "a whole subdirectory the lead removed is still its write")
 }
 
+func TestReviewGoesToALeadThatGitRemovedATrackedSubdirectory(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q", "-b", "feat/r")
+	file := filepath.Join(repo, "pkg", "old", "r.go")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+	require.NoError(t, os.WriteFile(file, []byte("package old\n"), 0o644))
+	git("add", ".")
+	git("commit", "-q", "-m", "seed")
+	input, err := json.Marshal(map[string]string{"file_path": file})
+	require.NoError(t, err)
+	_, err = h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "w1", Name: tools.WriteToolName, Input: string(input), Finished: true}},
+	})
+	require.NoError(t, err)
+	git("rm", "-q", "-r", "pkg")
+	h.f.Provider.Enqueue(branchfixtureText("noted"))
+
+	var got api.ReviewResult
+	_, err = h.client("revu").Call(t.Context(), "review.submit", review(repo, "feat/r", true), &got)
+
+	require.NoError(t, err)
+	require.Equal(t, leadID, got.SessionID, "a subdirectory the lead staged the removal of is still its write")
+}
+
 func TestReviewRoutesThoughALeadsTaskCallCannotBeRead(t *testing.T) {
 	f := branchfixture.New(t)
 	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")

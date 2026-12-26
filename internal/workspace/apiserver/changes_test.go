@@ -431,6 +431,23 @@ func TestAFileInASubdirectoryTheLeadRemovedIsADeletion(t *testing.T) {
 	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 1, Deleted: 1}, {Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
 }
 
+func TestAFileInASubdirectoryTheLeadGitRemovedIsADeletion(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	old := filepath.Join(clone, "pkg", "old")
+	require.NoError(t, os.MkdirAll(old, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "b.go"), []byte("package old\n"), 0o644))
+	gitIn(t, clone, "add", ".")
+	gitIn(t, clone, "commit", "-q", "-m", "add pkg/old")
+	gitIn(t, clone, "rm", "-q", "-r", "pkg")
+	r := changeReader{git: runGit, gh: noPR}
+
+	got := r.changes(t.Context(), []string{filepath.Join(old, "untracked.go"), filepath.Join(old, "b.go")}, nil, leadTag)
+
+	require.Len(t, got, 1)
+	require.Equal(t, []api.ChangedFile{{Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+}
+
 func TestWorktreesKeepListingTrackedFilesPastAnIndexGitCouldntRead(t *testing.T) {
 	t.Parallel()
 	var removed []string
@@ -456,6 +473,44 @@ func TestWorktreesKeepListingTrackedFilesPastAnIndexGitCouldntRead(t *testing.T)
 
 	require.ErrorContains(t, err, "list the tracked files of")
 	require.Len(t, got, 1)
+}
+
+func TestWorktreesReportAHeadGitCouldntList(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	gone := filepath.Join(clone, "gone")
+	require.NoError(t, os.MkdirAll(gone, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+	gitIn(t, clone, "add", ".")
+	require.NoError(t, os.RemoveAll(gone))
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "ls-tree" {
+			return "", errors.New("git ls-tree: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), []string{filepath.Join(gone, "a.go")})
+
+	require.ErrorContains(t, err, "list the committed files of")
+	require.Empty(t, got)
+}
+
+func TestWorktreesPlaceAnIndexedFileOfARemovedDirectoryBeforeTheFirstCommit(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	gitIn(t, repo, "init", "-q")
+	gone := filepath.Join(repo, "gone")
+	require.NoError(t, os.MkdirAll(gone, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+	gitIn(t, repo, "add", ".")
+	require.NoError(t, os.RemoveAll(gone))
+
+	got, err := changeReader{git: runGit, gh: noPR}.worktrees(t.Context(), []string{filepath.Join(gone, "a.go")})
+
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{repo: {filepath.Join("gone", "a.go")}}, got)
 }
 
 func TestAWrittenFileNamedLikePathspecMagicSelectsOnlyItself(t *testing.T) {
