@@ -712,7 +712,7 @@ pub fn spec() -> AppSpec<State> {
             ("lead-quote", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 let sentence = "Reviewer flagged one nit (a test name) and it was fixed.";
-                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/lead-page/focus-lead/report-lead-lint/report/#0/b4";
+                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/lead-page/lead-main/focus-lead/report-lead-lint/report/#0/b4";
                 s.scene_selection = Some((text.into(), 0..sentence.len()));
             }),
             ("home-quiet", |s| {
@@ -2241,14 +2241,17 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_column_and_its_dock_share_the_pane_centre_at_every_width() {
+    fn a_lead_page_and_its_dock_share_the_pane_centre_at_every_width() {
         for width in [1280.0, 1600.0, 2300.0] {
             let rt = runtime_at((width, 900.0), Some(Target::Lead("lead-lint".into())));
             let pane = rect_of(&rt, "focus");
+            let page = rect_of(&rt, "lead-page");
             let column = rect_of(&rt, "focus-lead");
             let centre = |r: [f32; 4]| r[0] + r[2] / 2.0;
-            assert!((centre(pane) - centre(column)).abs() < 0.5, "{width}: column {column:?} off the centre of {pane:?}");
-            assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "{width}: column is {} wide", column[2]);
+            assert!((centre(pane) - centre(page)).abs() < 0.5, "{width}: page {page:?} off the centre of {pane:?}");
+            let room = pane[2] - 2.0 * theme::SHEET_GUTTER - theme::SIDE_EXTRA;
+            let want = theme::SHEET_MEASURE.min(room);
+            assert!((column[2] - want).abs() < 0.5, "{width}: column is {} wide, want {want}", column[2]);
             let accept = rect_of(&rt, "dock-close");
             assert!((accept[0] + accept[2] - (column[0] + column[2])).abs() < 0.5, "{width}: the dock ends where the column does");
         }

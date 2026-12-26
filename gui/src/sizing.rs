@@ -336,8 +336,8 @@ mod tests {
         let pane = rect_of(&rt, "focus");
         let column = rect_of(&rt, "focus-lead");
         let gutter = theme::SHEET_GUTTER / 1.5;
-        assert!((column[2] - (pane[2] - 2.0 * gutter)).abs() < 0.5, "full: {column:?} fills {pane:?}");
-        assert!(column[2] > theme::SHEET_MEASURE + 500.0, "full: {column:?}");
+        assert!((column[2] - (pane[2] - 2.0 * gutter - theme::SIDE_EXTRA)).abs() < 0.5, "full: {column:?} fills {pane:?} beside Touched");
+        assert!(column[2] > theme::SHEET_MEASURE + 300.0, "full: {column:?}");
         let dock = rect_of(&rt, "dock-close");
         assert!((dock[0] + dock[2] - (column[0] + column[2])).abs() < 0.5, "the dock ends where the column does");
         set_column(&mut rt, Column::Normal);

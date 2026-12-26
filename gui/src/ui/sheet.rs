@@ -16,13 +16,15 @@ use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::today;
 
-pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
+/// The focus pane, `width` view points wide: the selected row's sheet and its dock, or home.
+pub fn focus_pane(s: &State, toast_spacer: Option<El>, width: f32, p: &Palette) -> El {
+    let side = matches!(s.selected, Some(Target::Lead(_) | Target::Closed(_))) && width >= theme::SIDE_COLUMN_PANE;
     let body = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
-        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::page::page(s, lead, false, p)),
+        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::page::page(s, lead, false, side, p)),
         Some(Target::Handled(id)) => s.handled.question(*id).map(|q| super::chief::handled_view(s, q, p)),
-        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::page::page(s, lead, true, p)),
+        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::page::page(s, lead, true, side, p)),
         None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);
@@ -33,7 +35,8 @@ pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.sizes.view_zoom()), s)
+            let measure = theme::SHEET_MEASURE + if side { theme::SIDE_EXTRA } else { 0.0 };
+            let page = super::measured(col().w_full(), measure, theme::sheet_gutter(s.sizes.view_zoom()), s)
                 .px(theme::sheet_gutter(s.sizes.view_zoom()))
                 .pt(40.0)
                 .pb(56.0)
@@ -56,7 +59,7 @@ pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
         None => pane,
     };
     pane = pane.children(toast_spacer);
-    if let Some(bar) = dock::bar(s, p) {
+    if let Some(bar) = dock::bar(s, side, p) {
         pane = pane.child(bar);
     }
     pane

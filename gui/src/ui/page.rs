@@ -12,17 +12,18 @@ use crate::model;
 use crate::reading::Reading;
 use crate::theme::{self, Palette, sans};
 
-/// `lead`'s page: its header, then its card (the read-only one when it's `closed`), Touched and
-/// its timeline.
-pub fn page(s: &State, lead: &Lead, closed: bool, p: &Palette) -> El {
+/// `lead`'s page: its header, its card (the read-only one when it's `closed`) and its timeline,
+/// with Touched in a column `beside` them, else between the header and the card.
+pub fn page(s: &State, lead: &Lead, closed: bool, beside: bool, p: &Palette) -> El {
     let card = if closed { super::lead::closed(s, lead, p) } else { super::lead::view(s, lead, p) };
-    col()
-        .key("lead-page")
-        .w_full()
-        .child(header(s, lead, p))
-        .child(card)
-        .children(super::touched::touched(s, lead, p))
-        .children(super::timeline::timeline(s, lead, p))
+    let touched = super::touched::touched(s, lead, p);
+    let timeline = super::timeline::timeline(s, lead, p);
+    if !beside {
+        return col().key("lead-page").w_full().child(header(s, lead, p)).children(touched).child(card).children(timeline);
+    }
+    let main = col().key("lead-main").grow(1.0).min_w(0.0).child(header(s, lead, p)).child(card).children(timeline);
+    let side = col().key("lead-side").w(theme::SIDE_WIDTH).shrink_by(0.0).children(touched);
+    row().key("lead-page").w_full().items_start().gap(theme::SIDE_GAP).child(main).child(side)
 }
 
 /// The glyph and word for `lead`'s state; a done lead's says whether its report names something
@@ -280,5 +281,54 @@ mod tests {
         rt.click("focus-asked");
         rt.frame(1.0 / 60.0);
         assert!(rt.state.chief_open);
+    }
+
+    fn rect(rt: &rune::Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"))
+    }
+
+    fn zoomed(size: (f32, f32), zoom: f32, target: Target) -> rune::Runtime<State> {
+        let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+        rt.window_focus(true);
+        rt.update(move |s: &mut State, _: &mut Tx| {
+            s.select(Some(target.clone()));
+            s.sizes.zoom = zoom;
+        });
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    #[test]
+    fn a_wide_pane_puts_touched_in_a_column_beside_the_cards_and_timeline() {
+        let rt = zoomed((1440.0, 900.0), 1.0, Target::Closed("lead-tidepool".into()));
+        let (main, side, pane) = (rect(&rt, "lead-main"), rect(&rt, "lead-side"), rect(&rt, "focus"));
+        assert!(pane[2] >= crate::theme::SIDE_COLUMN_PANE, "the pane is {} wide", pane[2]);
+        assert!(side[0] >= main[0] + main[2], "Touched {side:?} sits right of {main:?}");
+        assert!((side[1] - main[1]).abs() < 0.5, "and starts level with the header");
+        let touched = rect(&rt, "touched-lead-tidepool");
+        assert!(touched[0] >= side[0] - 0.5 && touched[0] + touched[2] <= side[0] + side[2] + 0.5, "{touched:?} in {side:?}");
+        let card = rect(&rt, "focus-closed");
+        assert!(card[0] + card[2] <= main[0] + main[2] + 0.5, "the card stays in the main column");
+    }
+
+    #[test]
+    fn a_narrow_pane_puts_touched_under_the_header() {
+        let rt = zoomed((1440.0, 900.0), 1.5, Target::Closed("lead-tidepool".into()));
+        assert!(rt.find("lead-side").is_none(), "no side column");
+        let (header, touched, card) = (rect(&rt, "lead-header"), rect(&rt, "touched-lead-tidepool"), rect(&rt, "focus-closed"));
+        assert!(touched[1] >= header[1] + header[3] - 0.5, "Touched {touched:?} under the header {header:?}");
+        assert!(card[1] >= touched[1] + touched[3] - 0.5, "and over the card {card:?}");
+    }
+
+    #[test]
+    fn beside_touched_the_docks_buttons_end_where_the_cards_do() {
+        for width in [1280.0, 1600.0, 2300.0] {
+            let rt = zoomed((width, 900.0), 1.0, Target::Lead("lead-lint".into()));
+            assert!(rt.find("lead-side").is_some(), "{width}: a side column");
+            let (card, close) = (rect(&rt, "focus-lead"), rect(&rt, "dock-close"));
+            assert!((close[0] + close[2] - (card[0] + card[2])).abs() < 0.5, "{width}: {close:?} ends where {card:?} does");
+            assert!(card[2] <= crate::theme::SHEET_MEASURE + 0.5, "{width}: the cards keep their measure at most");
+        }
     }
 }
