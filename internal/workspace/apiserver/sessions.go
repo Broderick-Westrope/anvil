@@ -2,6 +2,8 @@ package apiserver
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -46,6 +48,7 @@ func (s *Server) sessionMethods() map[string]method {
 		"session.carry_results":    {fn: handle(s.sessionCarryResults), mutates: true},
 		"message.list_user":        {fn: handle(s.messageListUser), agentAllowed: true},
 		"message.branch_path":      {fn: handle(s.messageBranchPath), agentAllowed: true},
+		"message.get":              {fn: handle(s.messageGet), agentAllowed: true},
 		"message.tree":             {fn: handle(s.messageTree), agentAllowed: true},
 		"message.write_metadata":   {fn: handle(s.messageWriteMetadata), mutates: true},
 	}
@@ -98,6 +101,20 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafPa
 		return api.Messages{}, err
 	}
 	return api.Messages{Messages: wire, Seq: s.j.Cursor(head)}, nil
+}
+
+func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {
+	if err := s.app.Messages.Flush(ctx, p.ID); err != nil {
+		return api.Message{}, err
+	}
+	msg, err := s.app.Messages.Get(ctx, p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Message{}, &api.Error{Reason: api.ReasonNotFound, Message: "no message " + p.ID}
+	}
+	if err != nil {
+		return api.Message{}, err
+	}
+	return apiconv.Message(msg)
 }
 
 func (s *Server) messageTree(ctx context.Context, _ *callContext, p sessionRef) ([]api.Message, error) {
