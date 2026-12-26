@@ -16,6 +16,9 @@ pub const FILES_SHOWN: usize = 8;
 /// clock: the read costs the host git and `gh`.
 pub const ARTIFACTS_FRESH: f64 = 60.0;
 
+/// Touched's quiet line while the first read is out.
+pub const READING: &str = "Reading…";
+
 /// Touched's quiet line under a partial reply.
 pub const PARTIAL: &str = "May be incomplete";
 
@@ -51,10 +54,10 @@ impl State {
 
     /// Reads what the selected closed lead touched once the selection has held: one read in
     /// flight per lead, and again on a later selection unless a whole reply came within
-    /// [`ARTIFACTS_FRESH`].
-    pub fn read_artifacts(&mut self) {
+    /// [`ARTIFACTS_FRESH`]. True when it sent a read, so Touched says it's reading.
+    pub fn read_artifacts(&mut self) -> bool {
         let Some((lead, chief)) = self.touched_lead().map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone())) else {
-            return;
+            return false;
         };
         let read = self.touched.get(&lead).is_none_or(|touched| {
             !touched.reading
@@ -62,14 +65,15 @@ impl State {
                 && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH)
         });
         if !read || !self.dwelt() {
-            return;
+            return false;
         }
-        let Some(socket) = self.model.chief_socket(&chief) else { return };
+        let Some(socket) = self.model.chief_socket(&chief) else { return false };
         self.actions
             .read(Call { socket, method: "lead.artifacts".into(), params: json!({"session_id": lead}) }, Read::Artifacts(lead.clone()));
         let touched = self.touched.entry(lead).or_default();
         touched.asked = Some(self.chosen_at);
         touched.reading = true;
+        true
     }
 
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
@@ -98,6 +102,11 @@ impl State {
     /// Whether `lead`'s last read failed with no reply held.
     pub fn artifacts_failed(&self, lead: &Lead) -> bool {
         self.touched.get(&lead.session_id).is_some_and(|touched| touched.failed)
+    }
+
+    /// Whether a read for `lead` is out.
+    pub fn artifacts_reading(&self, lead: &Lead) -> bool {
+        self.touched.get(&lead.session_id).is_some_and(|touched| touched.reading)
     }
 
     /// The last reply for `lead`.
@@ -261,10 +270,31 @@ mod tests {
     }
 
     #[test]
+    fn touched_says_its_reading_until_the_first_reply() {
+        let mut rt = runtime(tidepool());
+        assert!(!touched(&rt, "lead-tidepool"), "nothing before the read");
+        dwell(&mut rt);
+        assert_eq!(note(&rt).as_deref(), Some(READING));
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
+        assert_eq!(note(&rt), None, "the reply replaces it");
+        rt.frame(ARTIFACTS_FRESH);
+        reselect(&mut rt, tidepool());
+        dwell(&mut rt);
+        assert_eq!(note(&rt), None, "a later read shows the last reply instead");
+    }
+
+    #[test]
+    fn a_failed_first_read_replaces_reading() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", None);
+        assert_eq!(note(&rt).as_deref(), Some(UNREAD));
+    }
+
+    #[test]
     fn a_closed_sheet_lists_the_files_with_their_edits() {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);
-        assert!(!touched(&rt, "lead-tidepool"), "nothing before the reply");
         feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go", "/w/tidepool/sync_test.go"])));
         assert!(touched(&rt, "lead-tidepool"));
         let tidepool = |name: &str| (name.to_string(), "/w/tidepool".to_string());

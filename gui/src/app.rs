@@ -361,7 +361,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     s.follow_selected();
     s.read_brief();
-    s.read_artifacts();
+    changed |= s.read_artifacts();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {
