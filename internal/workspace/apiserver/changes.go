@@ -68,7 +68,8 @@ func (r changeReader) read(ctx context.Context, files, dirs []string, tag string
 			reached = append(reached, top)
 		}
 	}
-	worktrees := r.withSiblingWorktrees(ctx, reached)
+	worktrees, err := r.withSiblingWorktrees(ctx, reached)
+	errs = append(errs, err)
 	out := []api.LeadChange{}
 	logs := repoLogs{}
 	for _, top := range worktrees {
@@ -88,9 +89,11 @@ func (r changeReader) read(ctx context.Context, files, dirs []string, tag string
 
 // withSiblingWorktrees adds every other worktree of each one's repo, sorted,
 // since a lead may have reached a worktree by a path no tool call names.
-func (r changeReader) withSiblingWorktrees(ctx context.Context, worktrees []string) []string {
+// The error joins every repo whose worktrees git couldn't list.
+func (r changeReader) withSiblingWorktrees(ctx context.Context, worktrees []string) ([]string, error) {
 	all := map[string]bool{}
 	repos := map[string]bool{}
+	var errs []error
 	for _, top := range worktrees {
 		all[top] = true
 		repo := r.commonDir(ctx, top)
@@ -98,11 +101,13 @@ func (r changeReader) withSiblingWorktrees(ctx context.Context, worktrees []stri
 			continue
 		}
 		repos[repo] = true
-		for _, linked := range r.linkedWorktrees(ctx, top) {
-			all[linked] = true
+		linked, err := r.linkedWorktrees(ctx, top)
+		errs = append(errs, err)
+		for _, l := range linked {
+			all[l] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(all))
+	return slices.Sorted(maps.Keys(all)), errors.Join(errs...)
 }
 
 // commonDir is the git dir top's worktrees share, else top.

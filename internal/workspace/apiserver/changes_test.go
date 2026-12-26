@@ -566,6 +566,23 @@ func TestWorktreesReportDirectoriesGitCouldntPlace(t *testing.T) {
 	}
 }
 
+func TestAReadReportsSiblingWorktreesGitCouldntList(t *testing.T) {
+	t.Parallel()
+	clone := clonedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "worktree" {
+			return "", errors.New("git worktree: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.read(t.Context(), []string{filepath.Join(clone, "a.go")}, nil, leadTag)
+
+	require.ErrorContains(t, err, "list the worktrees of")
+	require.Len(t, got, 1)
+}
+
 // changes is read without its error, for tests about what it finds.
 func (r changeReader) changes(ctx context.Context, files, dirs []string, tag string) []api.LeadChange {
 	got, _ := r.read(ctx, files, dirs, tag)
