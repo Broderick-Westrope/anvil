@@ -39,6 +39,9 @@ pub struct Timeline {
     pub loaded: bool,
     /// It came back without runs, from a host too old to window the branch.
     pub too_old: bool,
+    /// Whether the lead's sheet followed its stream when the newest read went: a change reads
+    /// the newest window again.
+    pub followed: bool,
     pub reading: bool,
     pub reading_earlier: bool,
     /// The last newest read failed with nothing held.
@@ -55,11 +58,17 @@ impl Timeline {
     }
 
     /// Takes a newest window: held messages older than it (earlier pages) stay before it, and
-    /// any it doesn't hold that are newer (streamed meanwhile) after it.
+    /// any it doesn't hold that are newer (streamed meanwhile) after it. A later window that
+    /// shares no message with what's held, as after a resync that missed more than a window,
+    /// replaces it.
     pub fn take_newest(&mut self, window: BranchWindow) {
         let first = window.messages.first().map(|m| (m.id.clone(), m.created_at));
         let ids: BTreeSet<String> = window.messages.iter().map(|m| m.id.clone()).collect();
-        let held = std::mem::take(&mut self.messages);
+        let mut held = std::mem::take(&mut self.messages);
+        if self.loaded && !ids.is_empty() && !held.iter().any(|m| ids.contains(&m.id)) {
+            held.clear();
+            self.loaded = false;
+        }
         let split = match &first {
             Some((id, at)) => {
                 held.iter().position(|m| &m.id == id).unwrap_or_else(|| held.iter().take_while(|m| m.created_at < *at).count())
@@ -137,8 +146,9 @@ impl State {
 
     /// Keeps the selected lead's timeline: dropped when the selection moves, read once the
     /// selection holds. A lead whose sheet follows its stream reads only once the stream is open,
-    /// from the cursor of its `message.list`, so the window holds everything the stream doesn't.
-    /// True when it changed what's drawn.
+    /// from the cursor of its `message.list`, so the window holds everything the stream doesn't;
+    /// the newest window is read again whenever the sheet starts or stops following (a done lead
+    /// resumed, a working one done). True when it changed what's drawn.
     pub fn read_timeline(&mut self) -> bool {
         let want = self.timeline_lead();
         let mut changed = false;
@@ -146,11 +156,21 @@ impl State {
             changed = self.timeline.take().is_some();
         }
         let Some((lead, chief, followed)) = want else { return changed };
-        if self.timeline.is_some() || !self.dwelt() || (followed && !self.followed.following(&lead)) {
+        if !self.dwelt() || (followed && !self.followed.following(&lead)) {
+            return changed;
+        }
+        if let Some(t) = &self.timeline {
+            if t.reading || t.followed == followed {
+                return changed;
+            }
+            let reading = self.read_window(&lead, &chief, None);
+            let t = self.timeline.as_mut().expect("held");
+            (t.reading, t.followed) = (reading, followed);
             return changed;
         }
         let mut timeline = Timeline::new(&lead);
         timeline.reading = self.read_window(&lead, &chief, None);
+        timeline.followed = followed;
         self.timeline = Some(timeline);
         true
     }
@@ -167,14 +187,20 @@ impl State {
         }
     }
 
-    /// A window came back: the newest (`before` none) or an earlier one.
+    /// A window came back: the newest (`before` none) or an earlier one. A followed lead's
+    /// stream follows on from the newest window's own `seq`, so a message the window holds an
+    /// older copy of comes again after it.
     pub fn timeline_arrived(&mut self, lead: &str, before: Option<String>, window: Option<BranchWindow>) -> bool {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         match (before, window) {
             (None, Some(window)) => {
+                let seq = window.seq.clone();
                 t.reading = false;
                 t.failed = false;
                 t.take_newest(window);
+                t.changed();
+                self.follow_from(lead, &seq);
+                return true;
             }
             (None, None) => {
                 t.reading = false;
@@ -1314,6 +1340,78 @@ mod tests {
             assert!(texts.contains(&super::super::TOO_OLD.to_string()), "{texts:?}");
             assert!(!texts.contains(&"Timeline".to_string()), "no empty Timeline: {texts:?}");
             assert!(!texts.contains(&"Hi".to_string()));
+        }
+
+        fn lint_changed(rt: &mut rune::Runtime<State>, state: &str) {
+            let data = json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint",
+                "label": "Add lint rules for deploy-gate owners", "display_state": state, "last_activity_at": crate::fixture::NOW + 1_000});
+            let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data, ..Default::default() };
+            rt.state.model.apply(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+            rt.frame(1.0 / 60.0);
+        }
+
+        fn cursors(rt: &rune::Runtime<State>) -> Vec<Option<String>> {
+            match &rt.state.sessions {
+                crate::live::Sessions::Capture { since, .. } => since.clone(),
+                crate::live::Sessions::Live { .. } => unreachable!(),
+            }
+        }
+
+        #[test]
+        fn a_done_lead_resumed_while_open_reads_its_newest_window_again_and_follows_from_it() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.state.followed = Default::default();
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "Done")], false),
+                }],
+            );
+            lint_changed(&mut rt, "working");
+            feed(&mut rt, vec![Update::Messages { lead: "lead-lint".into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }]);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "read again once it's followed");
+            let mut resume = message("m2", "lead-lint", 20, "");
+            resume["role"] = json!("user");
+            resume["message_type"] = json!("subagent_injection");
+            resume["parts"] = json!([{"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Go on", "call_id": "call-2"}}]);
+            let mut resumed = window(vec![message("m1", "lead-lint", 10, "Done"), resume], false).unwrap();
+            resumed.seq = "e1.70".into();
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(resumed) }]);
+            assert_eq!(held(&rt), ["m1", "m2"]);
+            assert_eq!(cursors(&rt).last().cloned().flatten().as_deref(), Some("e1.70"), "the stream follows from the window's own seq");
+            lint_changed(&mut rt, "done");
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 3, "and again once it stops");
+        }
+
+        #[test]
+        fn a_resync_whose_window_doesnt_overlap_what_is_held_replaces_it() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "One"), message("m2", "lead-lint", 20, "Two")], false),
+                }],
+            );
+            feed(&mut rt, vec![Update::Session { lead: "lead-lint".into(), news: SessionNews::Snapshot { calls: Vec::new(), again: true } }]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m300", "lead-lint", 3_000, "Later"), message("m301", "lead-lint", 3_010, "Latest")], true),
+                }],
+            );
+            assert_eq!(held(&rt), ["m300", "m301"]);
+            assert!(rt.state.timeline.as_ref().unwrap().has_earlier);
         }
 
         #[test]

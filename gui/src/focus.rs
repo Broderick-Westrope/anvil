@@ -181,6 +181,18 @@ impl State {
         true
     }
 
+    /// Follows `lead`'s stream again from `seq`, when it's followed and `seq` is a cursor.
+    pub(crate) fn follow_from(&mut self, lead: &str, seq: &str) {
+        if seq.is_empty() || !self.followed.following(lead) {
+            return;
+        }
+        let Some(socket) = self.model.socket_for(&Target::Lead(lead.to_string())) else { return };
+        if let Some(follow) = self.followed.follower.take() {
+            self.sessions.close(follow);
+        }
+        self.followed.follower = Some(self.sessions.open(&socket, Stream::Lead(lead.to_string()), Some(seq.to_string())));
+    }
+
     /// News from the stream; true when the sheet shows something new.
     pub fn session_news(&mut self, lead: &str, news: SessionNews) -> bool {
         let timeline = self.timeline_news(lead, &news);

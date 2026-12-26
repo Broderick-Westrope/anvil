@@ -148,7 +148,8 @@ impl Stream {
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
 pub enum Sessions {
     Live { updates: Sender<Update>, waker: Waker },
-    Capture { opened: Vec<String>, closed: Vec<String> },
+    /// `since` holds each opened stream's cursor, in `opened`'s order.
+    Capture { opened: Vec<String>, closed: Vec<String>, since: Vec<Option<String>> },
 }
 
 impl Sessions {
@@ -158,7 +159,10 @@ impl Sessions {
     pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
         let follow = Follow::new(stream.scope());
         match self {
-            Sessions::Capture { opened, .. } => opened.push(stream.scope()),
+            Sessions::Capture { opened, since: cursors, .. } => {
+                opened.push(stream.scope());
+                cursors.push(since);
+            }
             Sessions::Live { updates, waker } => {
                 let mut client = Client::new(socket, actions::client_id()).with_scopes(stream.scopes());
                 client.conn = Some(follow.conn.clone());

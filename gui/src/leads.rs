@@ -278,7 +278,7 @@ mod tests {
 
     fn opened(rt: &rune::Runtime<State>) -> (usize, usize) {
         match &rt.state.sessions {
-            Sessions::Capture { opened, closed } => {
+            Sessions::Capture { opened, closed, .. } => {
                 let lead = |scope: &&String| scope.starts_with("session:lead-");
                 (opened.iter().filter(lead).count(), closed.iter().filter(lead).count())
             }

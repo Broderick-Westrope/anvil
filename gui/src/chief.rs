@@ -497,7 +497,7 @@ mod tests {
 
     fn streams(rt: &rune::Runtime<State>) -> (Vec<String>, usize) {
         match &rt.state.sessions {
-            Sessions::Capture { opened, closed } => (opened.clone(), closed.len()),
+            Sessions::Capture { opened, closed, .. } => (opened.clone(), closed.len()),
             Sessions::Live { .. } => unreachable!(),
         }
     }

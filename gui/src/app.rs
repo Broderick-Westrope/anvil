@@ -187,7 +187,7 @@ impl State {
             usage_asked: None,
             followed: focus::Followed::default(),
             briefs: BTreeMap::new(),
-            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
+            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new(), since: Vec::new() },
             chosen_at: 0.0,
             presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
