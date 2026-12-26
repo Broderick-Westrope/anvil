@@ -60,3 +60,34 @@ func TestDenialInWatchedSessionIsNotUnattended(t *testing.T) {
 		})
 	})
 }
+
+func TestYoloAutoBlocksRulesWithoutAsking(t *testing.T) {
+	t.Parallel()
+	denyRm := append(confirmRules(), config.PermissionRule{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "rm *", Action: config.PermissionDeny}}})
+	tests := map[string]struct {
+		input string
+		rule  string
+	}{
+		"confirm rule": {input: "gh pr comment 7 --body hi", rule: "gh pr comment *"},
+		"deny rule":    {input: "rm -rf /nowhere", rule: "rm *"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newYoloBouncerHarness(t, nil, "", config.YoloAuto, denyRm)
+			r, err := h.svc.Request(testCtx(t), h.req("call", tc.input))
+			require.NoError(t, err)
+			require.False(t, r.Granted)
+			require.True(t, r.Unattended)
+			require.Contains(t, r.Reason, tc.rule)
+		})
+	}
+}
+
+func TestYoloAutoApprovesAsks(t *testing.T) {
+	t.Parallel()
+	h := newYoloBouncerHarness(t, nil, "", config.YoloAuto, confirmRules())
+	r, err := h.svc.Request(testCtx(t), h.req("call", "go test ./..."))
+	require.NoError(t, err)
+	require.True(t, r.Granted)
+}

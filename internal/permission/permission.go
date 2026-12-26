@@ -460,6 +460,11 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 			cache.Set(key, struct{}{})
 			return s.finish(opts, DecisionSourceBouncer, VerdictAllow, "", r.details, ""), true, nil
 		case AssessDeny:
+			if config.YoloLevel(s.yoloLevel.Load()) == config.YoloAuto {
+				res := s.finish(opts, DecisionSourceBouncer, VerdictDeny, "", r.details, "the permission bouncer blocked it ("+a.Reason+")")
+				res.Unattended = true
+				return res, true, nil
+			}
 			r.bouncerDenied = true
 			r.denyReason = a.Reason
 		}
@@ -640,14 +645,22 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		"is_default", result.IsDefault,
 	)
 
+	level := config.YoloLevel(s.yoloLevel.Load())
+	// blocks marks a session where a rule's denial goes back to the agent
+	// without a prompt: nobody is there to ask, or yolo auto never asks.
+	blocks := autoApprove || level == config.YoloAuto
 	confirmRule := result.ConfirmRule
-	if autoApprove && confirmRule != "" {
+	if blocks && confirmRule != "" {
+		reason := fmt.Sprintf("rule %q needs the user's confirmation, and this session has nobody to ask", confirmRule)
+		if !autoApprove {
+			reason = fmt.Sprintf("rule %q needs the user's confirmation, and yolo auto blocks it instead of asking", confirmRule)
+		}
 		return policyResult{
 			resolved:    true,
 			source:      DecisionSourceRule,
 			verdict:     VerdictDeny,
 			matchedRule: confirmRule,
-			reason:      fmt.Sprintf("rule %q needs the user's confirmation, and this session has nobody to ask", confirmRule),
+			reason:      reason,
 			unattended:  true,
 		}
 	}
@@ -668,7 +681,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		source = DecisionSourceSessionRule
 	}
 	yoloDeferred := false
-	if config.YoloLevel(s.yoloLevel.Load()) == config.YoloStandard && action == config.PermissionAsk {
+	if (level == config.YoloStandard || level == config.YoloAuto) && action == config.PermissionAsk {
 		if s.shouldAssess(policyResult{isDefault: result.IsDefault}) {
 			yoloDeferred = true
 		} else {
@@ -687,7 +700,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: result.MatchedRule,
 			reason:      fmt.Sprintf("denied by rule %q", result.MatchedRule),
-			unattended:  autoApprove,
+			unattended:  blocks,
 		}
 	}
 

@@ -1061,3 +1061,16 @@ func TestBouncerCancelledDuringAssessment(t *testing.T) {
 		})
 	}
 }
+
+func TestYoloAutoBlocksABouncerDenyWithoutAsking(t *testing.T) {
+	t.Parallel()
+	fake := &fakeBouncer{outcome: AssessDeny, reason: "destructive=0.95 severity=2.5"}
+	h := newYoloBouncerHarness(t, fake, BouncerEnforce, config.YoloAuto, nil)
+	r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf build"))
+	require.NoError(t, err)
+	require.False(t, r.Granted)
+	require.True(t, r.Unattended)
+	require.Contains(t, r.Reason, "destructive=0.95")
+	require.Empty(t, h.events, "yolo auto must never prompt")
+	require.Equal(t, int32(1), fake.calls.Load())
+}

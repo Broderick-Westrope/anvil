@@ -22,6 +22,10 @@ const (
 	YoloStandard
 	// YoloFull bypasses all permissions entirely.
 	YoloFull
+	// YoloAuto promotes ask → allow like YoloStandard, but never prompts:
+	// a deny or confirm rule blocks the call and the agent carries on
+	// without it.
+	YoloAuto
 )
 
 func (y YoloLevel) String() string {
@@ -32,6 +36,8 @@ func (y YoloLevel) String() string {
 		return "standard"
 	case YoloFull:
 		return "full"
+	case YoloAuto:
+		return "auto"
 	default:
 		return fmt.Sprintf("YoloLevel(%d)", int(y))
 	}
@@ -45,6 +51,7 @@ const (
 	YoloModeOff      YoloMode = "off"
 	YoloModeStandard YoloMode = "standard"
 	YoloModeFull     YoloMode = "full"
+	YoloModeAuto     YoloMode = "auto"
 )
 
 // Level returns the YoloLevel for m. An unset mode is YoloOff.
@@ -56,8 +63,10 @@ func (m YoloMode) Level() (YoloLevel, error) {
 		return YoloStandard, nil
 	case YoloModeFull:
 		return YoloFull, nil
+	case YoloModeAuto:
+		return YoloAuto, nil
 	default:
-		return YoloOff, fmt.Errorf("yolo %q must be one of off, standard, full", string(m))
+		return YoloOff, fmt.Errorf("yolo %q must be one of off, standard, auto, full", string(m))
 	}
 }
 
