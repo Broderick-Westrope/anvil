@@ -489,25 +489,30 @@ func TestWorktreesKeepListingTrackedFilesPastAnIndexGitCouldntRead(t *testing.T)
 	require.Len(t, got, 1)
 }
 
-func TestWorktreesReportAHeadGitCouldntList(t *testing.T) {
+func TestWorktreesKeepListingTrackedFilesPastAHeadGitCouldntList(t *testing.T) {
 	t.Parallel()
-	clone := clonedRepo(t)
-	gone := filepath.Join(clone, "gone")
-	require.NoError(t, os.MkdirAll(gone, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
-	gitIn(t, clone, "add", ".")
-	require.NoError(t, os.RemoveAll(gone))
+	var removed []string
+	for range 2 {
+		clone := clonedRepo(t)
+		gone := filepath.Join(clone, "gone")
+		require.NoError(t, os.MkdirAll(gone, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+		gitIn(t, clone, "add", ".")
+		require.NoError(t, os.RemoveAll(gone))
+		removed = append(removed, filepath.Join(gone, "a.go"))
+	}
+	var lists atomic.Int32
 	git := func(ctx context.Context, dir string, args ...string) (string, error) {
-		if args[0] == "ls-tree" {
+		if args[0] == "ls-tree" && lists.Add(1) == 1 {
 			return "", errors.New("git ls-tree: signal: killed")
 		}
 		return runGit(ctx, dir, args...)
 	}
 
-	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), []string{filepath.Join(gone, "a.go")})
+	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), removed)
 
 	require.ErrorContains(t, err, "list the committed files of")
-	require.Empty(t, got)
+	require.Len(t, got, 1)
 }
 
 func TestWorktreesPlaceAnIndexedFileOfARemovedDirectoryBeforeTheFirstCommit(t *testing.T) {
