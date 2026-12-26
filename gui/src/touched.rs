@@ -62,15 +62,23 @@ impl State {
         }
     }
 
-    /// Whether `lead` can still write: open, so a newer read may hold more.
-    fn live(&self, lead: &str) -> bool {
-        self.model.lead(lead).is_some_and(|lead| lead.display_state != DisplayState::Closed)
+    /// `lead`'s state, when the model holds it open.
+    fn open_state(&self, lead: &str) -> Option<DisplayState> {
+        self.model.lead(lead).map(|lead| lead.display_state)
+    }
+
+    /// Whether `lead`, as last read and as it is now, ran or waited on its jobs, so it may have
+    /// written since: such a lead is read again as it moves on, once more after it stops.
+    fn moves_on(&self, lead: &str, touched: &Touched) -> bool {
+        let active = |state: DisplayState| matches!(state, DisplayState::Working | DisplayState::Waiting);
+        self.open_state(lead).is_some_and(active) || touched.asked_of.is_some_and(|(_, state)| active(state))
     }
 
     /// Reads what the selected lead touched once the selection has held: one read in flight per
     /// lead, and again on a later selection unless a whole reply came within [`ARTIFACTS_FRESH`],
-    /// or, for an open lead, once it has moved on (its activity time or state) since the last
-    /// read, at most every [`LIVE_EVERY`]. True when it sent a read, so Touched says it's reading.
+    /// or, for a lead that works or waits (`moves_on`), once it has moved on (its activity time or
+    /// state) since the last read, at most every [`LIVE_EVERY`]. True when it sent a read, so
+    /// Touched says it's reading.
     pub fn read_artifacts(&mut self) -> bool {
         let Some((lead, chief, now)) = self
             .touched_lead()
@@ -78,11 +86,10 @@ impl State {
         else {
             return false;
         };
-        let live = self.live(&lead);
         let read = self.touched.get(&lead).is_none_or(|touched| {
             let selected = touched.asked != Some(self.chosen_at) && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH);
-            let moved =
-                live && touched.asked_of.is_some_and(|then| then != now) && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
+            let moved = self.moves_on(&lead, touched)
+                && touched.asked_of.is_some_and(|then| then != now) && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
             !touched.reading && (selected || moved)
         });
         if !read || !self.dwelt() {
@@ -100,11 +107,11 @@ impl State {
     }
 
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
-    /// A failure keeps the last reply, and with none held says so. A closed lead writes nothing
-    /// more, so a partial reply leaves a whole one alone; an open lead's files may have grown, so
-    /// its latest reply replaces what's held, as any reply does otherwise.
+    /// A failure keeps the last reply, and with none held says so. A working lead's files may have
+    /// grown, so its latest reply replaces what's held, as any reply does otherwise; for any other
+    /// lead a partial reply leaves a whole one alone.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
-        let live = self.live(lead);
+        let live = self.open_state(lead) == Some(DisplayState::Working);
         let Some(touched) = self.touched.get_mut(lead) else { return false };
         touched.reading = false;
         touched.failed = artifacts.is_none() && touched.artifacts.is_none();
@@ -121,8 +128,8 @@ impl State {
 
     /// When the selected live lead's next read is due, having moved on since its last.
     pub fn artifacts_due(&self) -> Option<f64> {
-        let lead = self.touched_lead().filter(|lead| self.live(&lead.session_id))?;
-        let touched = self.touched.get(&lead.session_id).filter(|touched| !touched.reading)?;
+        let lead = self.touched_lead()?;
+        let touched = self.touched.get(&lead.session_id).filter(|touched| !touched.reading && self.moves_on(&lead.session_id, touched))?;
         let moved = touched.asked_of.is_some_and(|then| then != (lead.last_activity_at, lead.display_state));
         moved.then_some(touched.asked_at? + LIVE_EVERY).filter(|due| *due > self.clock)
     }
@@ -347,6 +354,55 @@ mod tests {
         feed(&mut rt, "lead-gate", None);
         rt.frame(LIVE_EVERY);
         assert_eq!(rt.state.artifacts_due(), None, "read again, so nothing is due");
+    }
+
+    /// Moves `lead` (`handle`) on: `state` and newer activity at `at` ms.
+    fn lead_changed(rt: &mut rune::Runtime<State>, lead: &str, handle: &str, state: &str, at: i64) {
+        let data = json!({"session_id": lead, "chief_session_id": "chief-topics", "handle": handle,
+            "label": "A lead", "display_state": state, "last_activity_at": at});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: format!("lead:{lead}"), data, ..Default::default() };
+        rt.state.model.apply(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn a_done_lead_isnt_read_again_as_its_activity_changes() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        dwell(&mut rt);
+        feed(&mut rt, "lead-lint", Some(files(&["/w/tally/lint.go"])));
+        lead_changed(&mut rt, "lead-lint", "tally-lint", "done", crate::fixture::NOW + 1_000);
+        rt.frame(LIVE_EVERY + 1.0);
+        assert_eq!(reads(&rt).len(), 1, "read once for the selection");
+        assert_eq!(rt.state.artifacts_due(), None);
+    }
+
+    #[test]
+    fn a_working_lead_that_finishes_is_read_once_more() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        lead_changed(&mut rt, "lead-gate", "gate-owners", "done", crate::fixture::NOW + 1_000);
+        rt.frame(LIVE_EVERY);
+        assert_eq!(reads(&rt).len(), 2, "its last files");
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        lead_changed(&mut rt, "lead-gate", "gate-owners", "done", crate::fixture::NOW + 2_000);
+        rt.frame(LIVE_EVERY + 1.0);
+        assert_eq!(reads(&rt).len(), 2, "done now, so not again");
+    }
+
+    #[test]
+    fn a_partial_reply_leaves_a_whole_one_for_a_done_lead() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        dwell(&mut rt);
+        feed(&mut rt, "lead-lint", Some(files(&["/w/tally/lint.go", "/w/tally/rules.go"])));
+        rt.frame(ARTIFACTS_FRESH + 1.0);
+        reselect(&mut rt, Target::Lead("lead-lint".into()));
+        rt.frame(DWELL + 0.05);
+        assert_eq!(reads(&rt).len(), 2);
+        let mut partial = files(&["/w/tally/lint.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-lint", Some(partial));
+        assert_eq!(file_rows(&rt).len(), 2, "the whole reply stays");
     }
 
     #[test]
