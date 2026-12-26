@@ -19,6 +19,10 @@ pub const READING_WHOLE: &str = "Output cut short; reading it whole…";
 /// An opened row's note when its trimmed output couldn't be read whole.
 pub const UNREAD_WHOLE: &str = "Output cut short; the whole of it couldn't be read";
 
+/// The timeline's one line from a host that answers `message.branch_path` without runs, which
+/// every lead has on a host that windows it.
+pub const TOO_OLD: &str = "This host is too old to show the timeline";
+
 /// How many messages a window asks for.
 pub const LIMIT: usize = 200;
 
@@ -33,6 +37,8 @@ pub struct Timeline {
     pub has_earlier: bool,
     /// The newest window has come back.
     pub loaded: bool,
+    /// It came back without runs, from a host too old to window the branch.
+    pub too_old: bool,
     pub reading: bool,
     pub reading_earlier: bool,
     /// The last newest read failed with nothing held.
@@ -68,6 +74,7 @@ impl Timeline {
             self.has_earlier = window.has_earlier;
         }
         self.messages = older.into_iter().chain(window.messages).chain(newer).collect();
+        self.too_old = window.runs.is_empty();
         self.runs = window.runs;
         self.loaded = true;
     }
@@ -1289,6 +1296,24 @@ mod tests {
             let mut rt = runtime(Target::Closed("lead-tidepool".into()));
             rt.frame(DWELL + 0.05);
             assert_eq!(reads(&rt, "message.branch_path"), [(CHIEF.to_string(), json!({"session_id": "lead-tidepool", "limit": 200}))]);
+        }
+
+        #[test]
+        fn a_window_without_runs_says_the_host_is_too_old() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "Hi")], false),
+                }],
+            );
+            let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+            assert!(texts.contains(&super::super::TOO_OLD.to_string()), "{texts:?}");
+            assert!(!texts.contains(&"Timeline".to_string()), "no empty Timeline: {texts:?}");
+            assert!(!texts.contains(&"Hi".to_string()));
         }
 
         #[test]

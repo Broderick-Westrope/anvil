@@ -26,6 +26,9 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let key = format!("timeline-{}", lead.session_id);
     let deps = (lead.session_id.clone(), t.version, s.linking().version, running, questions);
     Some(memo(key.clone(), deps, || {
+        if t.loaded && t.too_old {
+            return col().key(key).w_full().pt(16.0).child(quiet("timeline-note", timeline::TOO_OLD, p));
+        }
         let mut out = col().key(key).w_full().child(section("Timeline", p).key("timeline-head"));
         if !t.loaded {
             let words = if t.failed { "Couldn't be read" } else { "Reading…" };
