@@ -48,6 +48,8 @@ pub struct Touched {
     pub failed: bool,
     /// Whether the files show past the first [`FILES_SHOWN`].
     pub files_open: bool,
+    /// Whether the closed and merged PRs show.
+    pub closed_open: bool,
 }
 
 impl State {
@@ -155,6 +157,18 @@ impl State {
         let Some(lead) = self.touched_lead().map(|lead| lead.session_id.clone()) else { return };
         let touched = self.touched.entry(lead).or_default();
         touched.files_open = !touched.files_open;
+    }
+
+    /// Whether `lead`'s closed and merged PRs show in Touched.
+    pub fn touched_closed_open(&self, lead: &Lead) -> bool {
+        self.touched.get(&lead.session_id).is_some_and(|touched| touched.closed_open)
+    }
+
+    /// "+N closed", or "Hide closed": shows or hides the selected lead's closed and merged PRs.
+    pub fn toggle_touched_closed(&mut self) {
+        let Some(lead) = self.touched_lead().map(|lead| lead.session_id.clone()) else { return };
+        let touched = self.touched.entry(lead).or_default();
+        touched.closed_open = !touched.closed_open;
     }
 
     /// Forgets the Touched state of leads neither the model nor home holds any more.
@@ -415,9 +429,8 @@ mod tests {
         for want in ["4be1c0d", "Retry slow fetches", "sync.go"] {
             assert!(all.iter().any(|t| t == want), "missing {want}: {all:?}");
         }
-        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
-        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/tidepool · Merged"));
-        assert_eq!(chip_under(&rt, "touched-pr-1").as_deref(), Some("example/docs · Open · checks passing"));
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"], "the merged one behind its count");
+        assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/docs · Open · checks passing"));
     }
 
     #[test]
@@ -463,6 +476,52 @@ mod tests {
         feed(&mut rt, "lead-tidepool", Some(artifacts));
         assert_eq!(chip_under(&rt, "read-0").as_deref(), Some("example/tidepool"), "the report's chip");
         assert_eq!(chip_under(&rt, "touched-pr-0").as_deref(), Some("example/tidepool"), "Touched's chip");
+    }
+
+    #[test]
+    fn closed_and_merged_prs_sit_behind_a_count_that_opens_them() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut artifacts = files(&[]);
+        artifacts["changes"] = json!([{"repo": "/w/tidepool", "worktree": "/w/tidepool",
+            "pr": {"number": 88, "url": "https://github.com/example/tidepool/pull/88", "state": "merged"}}]);
+        artifacts["prs"] = json!([
+            {"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "closed"},
+            {"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}
+        ]);
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"]);
+        assert!(texts(&rt).iter().any(|t| t == "+2 closed"), "{:?}", texts(&rt));
+        rt.click("touched-closed");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7", "PR #88", "PR #9"]);
+        rt.click("touched-closed");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"], "a second press shuts them");
+    }
+
+    #[test]
+    fn touched_ends_with_what_the_lead_recorded_as_one_quiet_line() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/tidepool/sync.go"]);
+        artifacts["recorded"] = json!([{"repo": "/w/notes", "worktree": "/w/notes",
+            "files": [{"path": "open.md", "added": 1, "deleted": 0}, {"path": "notes.md", "added": 2, "deleted": 0}]}]);
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-recorded")).expect("the line");
+        assert_eq!(line.text.as_deref(), Some("Recorded 2 files in 1 repo"));
+        let file = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-0")).expect("a file").rect;
+        assert!(line.rect[1] >= file[1] + file[3] - 0.5, "after the files");
+    }
+
+    #[test]
+    fn a_done_leads_touched_leaves_its_records_to_the_review_card() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/tally/lint.go"]);
+        artifacts["recorded"] = json!([{"repo": "/w/notes", "worktree": "/w/notes", "files": [{"path": "open.md"}]}]);
+        feed(&mut rt, "lead-lint", Some(artifacts));
+        assert!(rt.find("touched-recorded").is_none());
     }
 
     #[test]
@@ -530,7 +589,7 @@ mod tests {
         let touched = &rt.state.touched["lead-tidepool"];
         assert_eq!(touched.artifacts, Some(serde_json::from_value(whole(&["/w/tidepool/sync.go"])).unwrap()));
         assert_eq!(touched.replies, replies, "nothing to redraw");
-        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"], "the merged one behind its count");
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
         reselect(&mut rt, tidepool());
@@ -560,7 +619,7 @@ mod tests {
         feed(&mut rt, "lead-tidepool", Some(partial.clone()));
         let got = rt.state.touched["lead-tidepool"].artifacts.clone().unwrap();
         assert_eq!(got, serde_json::from_value::<LeadArtifacts>(partial).unwrap());
-        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"], "the merged one behind its count");
     }
 
     #[test]
