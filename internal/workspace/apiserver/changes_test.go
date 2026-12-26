@@ -332,8 +332,9 @@ func TestChangedFilesSkipLinesAndFilesTheyCantRead(t *testing.T) {
 		return "", errors.New("unexpected git " + args[0])
 	}
 
-	got := changeReader{git: git}.files(t.Context(), top, []string{"kept.go", "gone.go", "new.go"}, ownCommits{})
+	got, err := changeReader{git: git}.files(t.Context(), top, []string{"kept.go", "gone.go", "new.go"}, ownCommits{})
 
+	require.NoError(t, err)
 	require.Equal(t, []api.ChangedFile{{Path: "kept.go", Added: 1, Deleted: 2}, {Path: "new.go", Added: 2}}, got)
 }
 

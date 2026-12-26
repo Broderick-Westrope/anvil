@@ -475,3 +475,24 @@ func TestALeadsArtifactsSkipAPRNumberTooLargeToRead(t *testing.T) {
 
 	require.Equal(t, []api.PullRequest{{Number: 7, URL: "https://github.com/tally/ferry/pull/7"}}, got.PRs)
 }
+
+func TestALeadsArtifactsArePartialWhenGitCannotDiffAChange(t *testing.T) {
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "diff" {
+			return "", errors.New("git diff: signal: killed")
+		}
+		return apiserver.RunGit(ctx, dir, args...)
+	}
+	h := startChiefWith(t, git, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	dir := resolvedTempDir(t)
+	file := repoWithFile(t, dir, "feat/y", "a.go")
+	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "seed").CombinedOutput()
+	require.NoError(t, err, string(out))
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 1000})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.True(t, got.Partial, "the change's files may be short")
+}

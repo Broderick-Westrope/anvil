@@ -79,7 +79,9 @@ func (r changeReader) read(ctx context.Context, files, dirs []string, tag string
 		if len(paths) == 0 && len(commits.list) == 0 {
 			continue
 		}
-		out = append(out, r.change(ctx, top, paths, commits))
+		c, err := r.change(ctx, top, paths, commits)
+		errs = append(errs, err)
+		out = append(out, c)
 	}
 	return out, errors.Join(errs...)
 }
@@ -223,7 +225,9 @@ func resolvedPath(path string) string {
 	}
 }
 
-func (r changeReader) change(ctx context.Context, top string, paths []string, commits ownCommits) api.LeadChange {
+// change reads top's change; the error joins every read git failed, after
+// which the change may be short.
+func (r changeReader) change(ctx context.Context, top string, paths []string, commits ownCommits) (api.LeadChange, error) {
 	c := api.LeadChange{Worktree: top, Repo: top, Commits: commits.list, CommitsBase: commits.base, CommitsHead: commits.head}
 	if common := r.commonDir(ctx, top); common != top {
 		c.Repo = filepath.Dir(common)
@@ -240,17 +244,23 @@ func (r changeReader) change(ctx context.Context, top string, paths []string, co
 	if c.PR != nil && c.PR.Base != "" {
 		c.Base = c.PR.Base
 	}
+	var errs []error
 	if c.Base != "" {
 		if mb, err := r.git(ctx, top, "merge-base", "HEAD", "origin/"+c.Base); err == nil {
-			c.Ahead = countOf(r.git(ctx, top, "rev-list", "--count", mb+"..HEAD"))
-			c.Unpushed = countOf(r.git(ctx, top, "rev-list", "--count", "HEAD", "--not", "--remotes"))
+			var aheadErr, unpushedErr error
+			c.Ahead, aheadErr = countOf(r.git(ctx, top, "rev-list", "--count", mb+"..HEAD"))
+			c.Unpushed, unpushedErr = countOf(r.git(ctx, top, "rev-list", "--count", "HEAD", "--not", "--remotes"))
+			errs = append(errs, aheadErr, unpushedErr)
 		}
 	}
-	if status, err := r.git(ctx, top, "status", "--porcelain"); err == nil && status != "" {
+	status, err := r.git(ctx, top, "status", "--porcelain")
+	errs = append(errs, err)
+	if status != "" {
 		c.Uncommitted = len(strings.Split(status, "\n"))
 	}
-	c.Files = r.files(ctx, top, paths, commits)
-	return c
+	c.Files, err = r.files(ctx, top, paths, commits)
+	errs = append(errs, err)
+	return c, errors.Join(errs...)
 }
 
 func (r changeReader) defaultBranch(ctx context.Context, top string) (remote, local string) {
@@ -287,18 +297,21 @@ func (r changeReader) routeKey(ctx context.Context, worktree string) (branch str
 	return head, head == localDefault, nil
 }
 
-func countOf(out string, err error) *int {
+func countOf(out string, err error) (*int, error) {
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	n, err := strconv.Atoi(out)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read a count: %w", err)
 	}
-	return &n
+	return &n, nil
 }
 
-func (r changeReader) files(ctx context.Context, top string, paths []string, commits ownCommits) []api.ChangedFile {
+// files counts the lines of top's changed files; the error joins every
+// read git failed, leaving out what it would have counted. A diff against
+// an unborn HEAD isn't a failure: there is nothing tracked to compare.
+func (r changeReader) files(ctx context.Context, top string, paths []string, commits ownCommits) ([]api.ChangedFile, error) {
 	counted := map[string]api.ChangedFile{}
 	add := func(numstat string) {
 		for line := range strings.SplitSeq(numstat, "\x00") {
@@ -312,27 +325,34 @@ func (r changeReader) files(ctx context.Context, top string, paths []string, com
 			counted[fields[2]] = api.ChangedFile{Path: fields[2], Added: f.Added + added, Deleted: f.Deleted + deleted}
 		}
 	}
+	var errs []error
 	switch {
 	case commits.onlyLeads:
-		if out, err := r.git(ctx, top, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", commits.base, commits.head); err == nil {
-			add(out)
-		}
+		out, err := r.git(ctx, top, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", commits.base, commits.head)
+		errs = append(errs, err)
+		add(out)
 	case len(commits.list) > 0:
 		args := []string{"log", "--no-walk=unsorted", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "--format="}
 		for _, c := range commits.list {
 			args = append(args, c.SHA)
 		}
-		if out, err := r.git(ctx, top, args...); err == nil {
-			add(out)
-		}
+		out, err := r.git(ctx, top, args...)
+		errs = append(errs, err)
+		add(out)
 	}
 	if len(paths) > 0 {
 		args := append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "HEAD", "--"}, paths...)
-		if out, err := r.git(ctx, top, args...); err == nil {
-			add(out)
+		out, err := r.git(ctx, top, args...)
+		if err != nil {
+			if _, headErr := r.git(ctx, top, "rev-parse", "--verify", "--quiet", "HEAD"); headErr == nil {
+				errs = append(errs, err)
+			}
 		}
+		add(out)
 		untrackedArgs := append([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, paths...)
-		if out, err := r.git(ctx, top, untrackedArgs...); err == nil {
+		out, err = r.git(ctx, top, untrackedArgs...)
+		errs = append(errs, err)
+		if err == nil {
 			for path := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
 				lines, err := countLines(filepath.Join(top, path))
 				if err != nil {
@@ -348,7 +368,7 @@ func (r changeReader) files(ctx context.Context, top string, paths []string, com
 		out = append(out, f)
 	}
 	slices.SortFunc(out, func(a, b api.ChangedFile) int { return strings.Compare(a.Path, b.Path) })
-	return out
+	return out, errors.Join(errs...)
 }
 
 // noPullRequest reports whether gh's err says the branch has no pull
