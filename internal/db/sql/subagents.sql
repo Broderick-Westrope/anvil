@@ -34,6 +34,11 @@ SELECT result FROM subagent_calls
 WHERE session_id = ? AND result != ''
 ORDER BY created_at, rowid;
 
+-- name: ListSubagentCalls :many
+SELECT * FROM subagent_calls
+WHERE session_id = ?
+ORDER BY created_at, rowid;
+
 -- name: AddSessionCost :execrows
 UPDATE sessions SET cost = cost + sqlc.arg(delta) WHERE id = sqlc.arg(id);
 

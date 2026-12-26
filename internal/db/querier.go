@@ -110,6 +110,7 @@ type Querier interface {
 	ListSessionResumeMarkers(ctx context.Context, sessionID string) ([]ResumeMarker, error)
 	ListSessionsByWorkingDir(ctx context.Context, workingDir string) ([]Session, error)
 	ListSubagentCallResults(ctx context.Context, sessionID string) ([]string, error)
+	ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error)
 	ListUndeliveredBackgroundJobEvents(ctx context.Context) ([]ListUndeliveredBackgroundJobEventsRow, error)
 	ListUndeliveredQuestions(ctx context.Context, chiefSessionID string) ([]ListUndeliveredQuestionsRow, error)
 	// Backs prompt history, which steps back one entry at a time.

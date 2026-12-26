@@ -368,6 +368,49 @@ func (q *Queries) ListSubagentCallResults(ctx context.Context, sessionID string)
 	return items, nil
 }
 
+const listSubagentCalls = `-- name: ListSubagentCalls :many
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at FROM subagent_calls
+WHERE session_id = ?
+ORDER BY created_at, rowid
+`
+
+func (q *Queries) ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error) {
+	rows, err := q.query(ctx, q.listSubagentCallsStmt, listSubagentCalls, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubagentCall{}
+	for rows.Next() {
+		var i SubagentCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Kind,
+			&i.Cost,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Background,
+			&i.State,
+			&i.InstanceID,
+			&i.Pid,
+			&i.InstanceStartToken,
+			&i.Result,
+			&i.NotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markChildCostRolledUp = `-- name: MarkChildCostRolledUp :exec
 UPDATE sessions SET cost_rolled_up = cost WHERE id = ?
 `

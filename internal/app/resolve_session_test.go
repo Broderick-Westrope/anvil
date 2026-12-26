@@ -227,6 +227,10 @@ func (m *mockSessionService) GetSubagentCall(context.Context, string) (session.S
 	return session.SubagentCall{}, sql.ErrNoRows
 }
 
+func (m *mockSessionService) ListSubagentCalls(context.Context, string) ([]session.SubagentCall, error) {
+	return nil, nil
+}
+
 func (m *mockSessionService) ListSubagentCallResults(context.Context, string) ([]string, error) {
 	return nil, nil
 }

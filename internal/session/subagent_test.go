@@ -393,3 +393,54 @@ func TestListSubagentCallResultsReturnsASessionsEndedCallsOldestFirst(t *testing
 	require.NoError(t, err)
 	require.Equal(t, []string{"earliest", "later, first in", "later, second in"}, got)
 }
+
+func TestListSubagentCallsReturnsASessionsCallsOldestFirst(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(t.Context(), dataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Release(dataDir) })
+	svc := session.NewService(db.New(conn), conn)
+	parent, err := svc.Create(t.Context(), "parent", "/tmp")
+	require.NoError(t, err)
+	child := newChild(t, svc, parent.ID, "m1$$c1")
+	other := newChild(t, svc, parent.ID, "m9$$c9")
+	calls := []struct {
+		id, sessionID string
+		kind          session.SubagentCallKind
+		createdAt     int64
+		finished      bool
+	}{
+		{id: "m1$$c1", sessionID: child.ID, kind: session.SubagentCallNew, createdAt: 200, finished: true},
+		{id: "m2$$c2", sessionID: child.ID, kind: session.SubagentCallResume, createdAt: 300},
+		{id: "m3$$c3", sessionID: child.ID, kind: session.SubagentCallResume, createdAt: 200},
+		{id: "m9$$c9", sessionID: other.ID, kind: session.SubagentCallNew, createdAt: 10},
+	}
+	for _, c := range calls {
+		require.NoError(t, svc.CreateSubagentCall(t.Context(), session.SubagentCall{
+			ID: c.id, SessionID: c.sessionID, Kind: c.kind, Background: true, State: session.SubagentCallRunning, InstanceID: "i1",
+		}))
+		_, err := conn.ExecContext(t.Context(), "UPDATE subagent_calls SET created_at = ?, cost = 0.5 WHERE id = ?", c.createdAt, c.id)
+		require.NoError(t, err)
+		if c.finished {
+			_, err := conn.ExecContext(t.Context(), "UPDATE subagent_calls SET state = 'completed', finished_at = 250 WHERE id = ?", c.id)
+			require.NoError(t, err)
+		}
+	}
+
+	got, err := svc.ListSubagentCalls(t.Context(), child.ID)
+
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.Equal(t, []string{"m1$$c1", "m3$$c3", "m2$$c2"}, []string{got[0].ID, got[1].ID, got[2].ID})
+	first := got[0]
+	require.Equal(t, child.ID, first.SessionID)
+	require.Equal(t, session.SubagentCallNew, first.Kind)
+	require.Equal(t, session.SubagentCallCompleted, first.State)
+	require.Equal(t, int64(200), first.CreatedAt)
+	require.Equal(t, int64(250), first.FinishedAt)
+	require.InDelta(t, 0.5, first.Cost, 1e-9)
+	require.Equal(t, session.SubagentCallResume, got[2].Kind)
+	require.Equal(t, session.SubagentCallRunning, got[2].State)
+	require.Zero(t, got[2].FinishedAt)
+}
