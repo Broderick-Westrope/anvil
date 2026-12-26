@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn the_pane_follows_the_chief_and_reads_the_branch_its_leaf_ends() {
-        let mut rt = runtime(Some(Target::Question(41)));
+        let mut rt = runtime(Some(Target::Permission("perm-1".into())));
         assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0), "followed whatever is selected: the rail counts");
         assert!(calls(&rt, "message.branch_path").is_empty(), "the leaf isn't known yet");
 

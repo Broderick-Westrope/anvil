@@ -445,6 +445,16 @@ impl State {
         }
     }
 
+    /// The lead whose page the selection shows: an open or closed lead's, or the asker's of a
+    /// lead's question, whose sheet is that lead's page with the question on it.
+    pub(crate) fn page_lead(&self) -> Option<&Lead> {
+        match self.selected.as_ref()? {
+            target @ (Target::Lead(_) | Target::Closed(_)) => self.lead_of(target),
+            Target::Question(id) => self.model.question(*id).filter(|q| !q.is_ask()).and_then(|q| self.model.lead(&q.lead_id)),
+            Target::Permission(_) | Target::Handled(_) => None,
+        }
+    }
+
     /// What is on screen and unseen: the selected sheet's lead, or, while the conversation shows
     /// (home, or the chief over a sheet), its unseen "Since you last looked" lines in view.
     fn on_screen(&self) -> Vec<Activity> {

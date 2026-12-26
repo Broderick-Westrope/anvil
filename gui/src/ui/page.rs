@@ -5,7 +5,7 @@
 use rune::{El, Icon, Span, Tx, col, el, icon, memo, rich, row, text};
 
 use super::fit::prose;
-use super::sheet::{shows_cost, title};
+use super::sheet::{keyed_title, shows_cost};
 use crate::api::{DisplayState, Lead};
 use crate::app::State;
 use crate::model;
@@ -16,12 +16,22 @@ use crate::theme::{self, Palette, sans};
 /// with Touched in a column `beside` them, else between the header and the card.
 pub fn page(s: &State, lead: &Lead, closed: bool, beside: bool, p: &Palette) -> El {
     let card = if closed { super::lead::closed(s, lead, p) } else { super::lead::view(s, lead, p) };
+    layout(s, lead, header(s, lead, "focus", p), card, beside, p)
+}
+
+/// `lead`'s page around `card`, its question's: the header over it, keyed `lead-…` so the card
+/// keeps its own `focus-…` keys, then the timeline, and Touched as on its page.
+pub fn around(s: &State, lead: &Lead, card: El, beside: bool, p: &Palette) -> El {
+    layout(s, lead, header(s, lead, "lead", p), card, beside, p)
+}
+
+fn layout(s: &State, lead: &Lead, header: El, card: El, beside: bool, p: &Palette) -> El {
     let touched = super::touched::touched(s, lead, p);
     let timeline = super::timeline::timeline(s, lead, p);
     if !beside {
-        return col().key("lead-page").w_full().child(header(s, lead, p)).children(touched).child(card).children(timeline);
+        return col().key("lead-page").w_full().child(header).children(touched).child(card).children(timeline);
     }
-    let main = col().key("lead-main").grow(1.0).min_w(0.0).child(header(s, lead, p)).child(card).children(timeline);
+    let main = col().key("lead-main").grow(1.0).min_w(0.0).child(header).child(card).children(timeline);
     let side = col().key("lead-side").w(theme::SIDE_WIDTH).shrink_by(0.0).children(touched);
     row().key("lead-page").w_full().items_start().gap(theme::SIDE_GAP).child(main).child(side)
 }
@@ -52,13 +62,14 @@ fn runs_words(runs: usize) -> String {
 
 /// The page's header: the state's glyph and word, the handle, how many runs once the timeline
 /// has been read, and the cost on the right; the label; then what Brodie asked, whole, which
-/// slides the chief in at the message that holds it, or the brief when the host doesn't say.
-fn header(s: &State, lead: &Lead, p: &Palette) -> El {
+/// slides the chief in at the message that holds it, or the brief when the host doesn't say. Its
+/// parts are keyed `<prefix>-kind`, `-handle`, `-runs`, `-title` and `-asked`.
+fn header(s: &State, lead: &Lead, prefix: &'static str, p: &Palette) -> El {
     let runs = s.timeline.as_ref().filter(|t| t.lead == lead.session_id && t.loaded && !t.runs.is_empty()).map(|t| t.runs.len());
     let asked = model::asked_full(lead);
     let line = asked.clone().unwrap_or_else(|| s.asked_or_brief_line(lead));
     let deps = (
-        lead.session_id.clone(),
+        (lead.session_id.clone(), prefix),
         lead.display_state.as_str(),
         lead.closed_by.clone(),
         lead.result.clone(),
@@ -75,7 +86,7 @@ fn header(s: &State, lead: &Lead, p: &Palette) -> El {
         let (glyph, word) = state_word(s, lead);
         let handle = model::lead_handle(lead);
         let mut kind = row()
-            .key("focus-kind")
+            .key(format!("{prefix}-kind"))
             .w_full()
             .items_center()
             .gap(6.0)
@@ -91,10 +102,10 @@ fn header(s: &State, lead: &Lead, p: &Palette) -> El {
                 .truncate()
         };
         if !handle.is_empty() {
-            kind = kind.child(dotted(handle, "focus-handle"));
+            kind = kind.child(dotted(handle, &format!("{prefix}-handle")));
         }
         if let Some(runs) = runs {
-            kind = kind.child(dotted(runs_words(runs), "focus-runs"));
+            kind = kind.child(dotted(runs_words(runs), &format!("{prefix}-runs")));
         }
         if shows_cost(lead.cost) {
             let cost = format!("${:.2}", lead.cost);
@@ -102,11 +113,12 @@ fn header(s: &State, lead: &Lead, p: &Palette) -> El {
                 .child(el().grow(1.0))
                 .child(rich(cost.clone(), vec![Span::new(1, cost.len()).color(p.ink).bold()]).font(sans(13.0, 400.0)).color(p.ink3));
         }
-        let mut out = col().key("lead-header").w_full().child(kind).child(title(model::label(lead), p));
+        let title = keyed_title(model::label(lead), format!("{prefix}-title"), p);
+        let mut out = col().key("lead-header").w_full().child(kind).child(title);
         if line.is_empty() {
             return out;
         }
-        let words = text(line.clone()).key("focus-asked").font(sans(13.0, 400.0)).color(p.ink3);
+        let words = text(line.clone()).key(format!("{prefix}-asked")).font(sans(13.0, 400.0)).color(p.ink3);
         out = out.child(if asked.is_some() {
             let id = lead.session_id.clone();
             prose(words.group_color(p.ink2))
@@ -349,9 +361,47 @@ mod tests {
     }
 
     #[test]
-    fn a_question_cards_handle_opens_its_leads_page() {
+    fn a_link_to_an_asking_lead_opens_its_question_which_is_its_page() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        rt.update(|s: &mut State, _: &mut Tx| s.open_lead("lead-retry"));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        for key in ["lead-header", "focus-question", "dock-accept"] {
+            assert!(rt.find(key).is_some(), "no {key}");
+        }
+    }
+
+    #[test]
+    fn a_leads_question_shows_its_page_around_the_card_and_its_dock() {
         let mut rt = runtime(Target::Question(41));
-        opens_the_page_of(&mut rt, "focus-handle", "lead-retry");
+        rt.update(|s: &mut State, _: &mut Tx| s.timeline = Some(crate::fixture::timeline_of("lead-retry")));
+        rt.frame(1.0 / 60.0);
+        let (header, card, timeline) = (rect(&rt, "lead-header"), rect(&rt, "focus-question"), rect(&rt, "timeline-lead-retry"));
+        assert!(card[1] >= header[1] + header[3] - 0.5, "the card {card:?} under the header {header:?}");
+        assert!(timeline[1] >= card[1] + card[3] - 0.5, "the timeline {timeline:?} under the card {card:?}");
+        assert!(rt.find("lead-side").is_some(), "Touched's column beside them");
+        assert!(rt.find("dock-accept").is_some(), "the answer dock stays");
+        assert_eq!(texts_in(&rt, "lead-header")[..2], ["Working".to_string(), "· @pipeline-retry".to_string()]);
+    }
+
+    #[test]
+    fn a_leads_question_reads_its_timeline_and_what_it_touched() {
+        let mut rt = runtime(Target::Question(41));
+        rt.state.timeline = None;
+        rt.state.touched.clear();
+        rt.frame(DWELL + 0.05);
+        let reads: Vec<(String, serde_json::Value)> =
+            rt.state.actions.reads().iter().map(|c| (c.method.clone(), c.params.clone())).collect();
+        assert!(reads.contains(&("message.branch_path".into(), json!({"session_id": "lead-retry", "limit": 200}))), "{reads:?}");
+        assert!(reads.contains(&("lead.artifacts".into(), json!({"session_id": "lead-retry"}))), "{reads:?}");
+    }
+
+    #[test]
+    fn a_chiefs_ask_has_no_lead_page() {
+        let rt = scene("ask");
+        assert!(matches!(rt.state.selected, Some(Target::Question(_))));
+        assert!(rt.find("focus-ask").is_some());
+        assert!(rt.find("lead-header").is_none());
     }
 
     #[test]

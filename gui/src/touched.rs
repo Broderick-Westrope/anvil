@@ -7,7 +7,6 @@ use serde_json::json;
 use crate::actions::{Call, Read};
 use crate::api::{DisplayState, Lead, LeadArtifacts, PullRequest};
 use crate::app::State;
-use crate::model::Target;
 
 /// Files the Touched section shows before its "+N more".
 pub const FILES_SHOWN: usize = 8;
@@ -53,13 +52,10 @@ pub struct Touched {
 }
 
 impl State {
-    /// The selected lead, open or closed: every lead's page has a Touched section.
+    /// The selected lead, open or closed, or the asker of the selected question: every lead's
+    /// page has a Touched section.
     fn touched_lead(&self) -> Option<&Lead> {
-        match self.selected.as_ref()? {
-            Target::Closed(id) => self.home.lead(id),
-            Target::Lead(id) => self.model.lead(id),
-            _ => None,
-        }
+        self.page_lead()
     }
 
     /// `lead`'s state, when the model holds it open.
@@ -256,7 +252,7 @@ mod tests {
     }
 
     fn reselect(rt: &mut rune::Runtime<State>, target: Target) {
-        rt.state.select(Some(Target::Question(41)));
+        rt.state.select(Some(Target::Permission("perm-1".into())));
         rt.frame(DWELL + 0.05);
         rt.state.select(Some(target));
         rt.frame(1.0 / 60.0);

@@ -18,9 +18,12 @@ use crate::today;
 
 /// The focus pane, `width` view points wide: the selected row's sheet and its dock, or home.
 pub fn focus_pane(s: &State, toast_spacer: Option<El>, width: f32, p: &Palette) -> El {
-    let side = matches!(s.selected, Some(Target::Lead(_) | Target::Closed(_))) && width >= theme::SIDE_COLUMN_PANE;
+    let side = s.page_lead().is_some() && width >= theme::SIDE_COLUMN_PANE;
     let body = match &s.selected {
-        Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
+        Some(Target::Question(id)) => s.model.question(*id).map(|q| match s.page_lead() {
+            Some(lead) => super::page::around(s, lead, question_view(s, q, p), side, p),
+            None => question_view(s, q, p),
+        }),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
         Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::page::page(s, lead, false, side, p)),
         Some(Target::Handled(id)) => s.handled.question(*id).map(|q| super::chief::handled_view(s, q, p)),
@@ -128,7 +131,11 @@ pub(super) fn shows_cost(cost: f64) -> bool {
 }
 
 pub(super) fn title(content: String, p: &Palette) -> El {
-    prose(text(content).key("focus-title").selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink)).pb(8.0)
+    keyed_title(content, "focus-title".to_string(), p)
+}
+
+pub(super) fn keyed_title(content: String, key: String, p: &Palette) -> El {
+    prose(text(content).key(key).selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink)).pb(8.0)
 }
 
 pub(super) fn subtitle(content: String, p: &Palette) -> El {

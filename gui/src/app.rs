@@ -2344,6 +2344,7 @@ mod tests {
             w.kind == rune::OverflowKind::UnbreakableWord
                 && w.overflow_pt < INLINE_CODE_OVERSHOOT
                 && (w.path.ends_with("focus-scroll-question-57/#0/focus-question/focus-message/focus-message-body/b0")
+                    || w.path.ends_with("focus-scroll-question-57/#0/lead-page/focus-question/focus-message/focus-message-body/b0")
                     || w.path
                         .ends_with("focus-scroll-handled-20/#0/focus-handled/handled-answer/#!handled-answer%2Ftext/handled-answer-md/b0"))
         };

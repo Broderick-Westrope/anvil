@@ -9,7 +9,6 @@ use serde_json::json;
 use crate::actions::{Call, Read};
 use crate::api::{BranchWindow, Injection, Message, Part, Question, Run, ToolCall, ToolResult};
 use crate::app::State;
-use crate::model::Target;
 use crate::readable;
 use crate::transcript::SessionNews;
 
@@ -122,14 +121,10 @@ impl Timeline {
 }
 
 impl State {
-    /// The selected lead whose sheet shows a timeline (an open lead or a closed one), its chief,
-    /// and whether its sheet follows its session's stream.
+    /// The selected lead whose sheet shows a timeline (an open lead, a closed one, or one whose
+    /// question is selected), its chief, and whether its sheet follows its session's stream.
     fn timeline_lead(&self) -> Option<(String, String, bool)> {
-        let lead = match self.selected.as_ref()? {
-            Target::Lead(id) => self.model.lead(id)?,
-            Target::Closed(id) => self.home.lead(id)?,
-            _ => return None,
-        };
+        let lead = self.page_lead()?;
         let followed = self.followed_lead().is_some_and(|(id, _)| id == lead.session_id);
         Some((lead.session_id.clone(), lead.chief_session_id.clone(), followed))
     }

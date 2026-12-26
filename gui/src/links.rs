@@ -304,10 +304,18 @@ impl State {
         }
     }
 
-    /// Opens a lead's page: an open lead's, kept while the model holds it even when the lead has
-    /// no row of its own (one that asks or needs permission shows as that row), else a closed
-    /// one's that home holds, from its list or the last month's.
+    /// Opens a lead's page: an asking lead's question row, whose sheet is its page with the
+    /// question on it; an open lead's, kept while the model holds it even when the lead has no
+    /// row of its own (one that needs permission shows as that row); else a closed one's that
+    /// home holds, from its list or the last month's.
     pub fn open_lead(&mut self, id: &str) {
+        let asks = self.groups().into_iter().flat_map(|g| g.items).map(|item| item.target).find(|target| {
+            matches!(target, Target::Question(_)) && self.lead_of(target).is_some_and(|lead| lead.session_id == id)
+        });
+        if let Some(question) = asks {
+            self.open_row(question);
+            return;
+        }
         let target = if self.model.lead(id).is_some() {
             Target::Lead(id.to_string())
         } else if self.home.lead(id).is_some() {
