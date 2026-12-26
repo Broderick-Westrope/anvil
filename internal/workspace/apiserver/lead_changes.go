@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -246,7 +245,7 @@ func (w *workWalk) write(call message.ToolCall, dir string, createdAt int64, suc
 	if json.Unmarshal([]byte(call.Input), &in) != nil || in.FilePath == "" {
 		return
 	}
-	path := filepath.Clean(resolveDir(dir, in.FilePath))
+	path := resolveDir(dir, in.FilePath)
 	if _, ok := w.files[path]; !ok {
 		w.files[path] = struct{}{}
 		w.work.files = append(w.work.files, path)
