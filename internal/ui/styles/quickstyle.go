@@ -690,6 +690,8 @@ func quickStyle(o quickStyleOpts) Styles {
 	s.Editor.PromptYoloBlurred = blurredBadge.SetString(" ! ")
 	s.Editor.PromptFullYoloFocused = badge.Foreground(o.fgMostSubtle).Background(o.destructive).SetString("!!!")
 	s.Editor.PromptFullYoloBlurred = blurredBadge.SetString("!!!")
+	s.Editor.PromptAutoYoloFocused = badge.Foreground(o.fgMostSubtle).Background(o.busy).SetString(" A ")
+	s.Editor.PromptAutoYoloBlurred = blurredBadge.SetString(" A ")
 	dots := lipgloss.NewStyle().MarginRight(1).SetString(":::")
 	s.Editor.PromptBouncerDotsFocused = dots.Foreground(o.infoMoreSubtle)
 	s.Editor.PromptYoloDotsFocused = dots.Foreground(o.warningSubtle)

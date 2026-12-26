@@ -348,7 +348,7 @@ func init() {
 	_ = serveCmd.Flags().MarkHidden("window-yolo")
 	serveCmd.Flags().String("window-bouncer", "", "The bouncer mode the attached windows set, which a restarting host carries until they leave")
 	_ = serveCmd.Flags().MarkHidden("window-bouncer")
-	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
+	serveCmd.Flags().StringP("yolo", "y", "", "Permission bypass level for the host: --yolo (standard), --yolo=auto, --yolo=full, or --yolo=false; overrides the yolo config default")
 	serveCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 }
 

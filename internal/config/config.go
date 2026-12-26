@@ -1044,7 +1044,7 @@ type Config struct {
 	// the permissions keys are tool-name globs.
 	Bouncer *Bouncer `json:"bouncer,omitempty" jsonschema:"description=Classifier that answers permission prompts. Only read from user-level config files"`
 
-	Yolo YoloMode `json:"yolo,omitempty" jsonschema:"description=Yolo level new sessions start at when --yolo is not passed. Only read from user-level config files,enum=off,enum=standard,enum=full,default=off"`
+	Yolo YoloMode `json:"yolo,omitempty" jsonschema:"description=Yolo level new sessions start at when --yolo is not passed. Only read from user-level config files,enum=off,enum=standard,enum=auto,enum=full,default=off"`
 
 	Secrets *Secrets `json:"secrets,omitempty" jsonschema:"description=Masking of credentials in everything sent to models. Only read from user-level config files"`
 

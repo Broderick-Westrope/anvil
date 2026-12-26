@@ -317,6 +317,7 @@
           "enum": [
             "off",
             "standard",
+            "auto",
             "full"
           ],
           "description": "Yolo level new sessions start at when --yolo is not passed. Only read from user-level config files",

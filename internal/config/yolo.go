@@ -116,7 +116,8 @@ func (c *Config) applyTrustedYolo(trusted YoloMode) {
 }
 
 // ParseYoloLevel parses a string flag value into a YoloLevel.
-// "" or "false" → YoloOff, "true" → YoloStandard, "full" → YoloFull.
+// "" or "false" → YoloOff, "true" → YoloStandard, "auto" → YoloAuto,
+// "full" → YoloFull.
 func ParseYoloLevel(s string) (YoloLevel, error) {
 	switch s {
 	case "", "false":
@@ -125,7 +126,9 @@ func ParseYoloLevel(s string) (YoloLevel, error) {
 		return YoloStandard, nil
 	case "full":
 		return YoloFull, nil
+	case "auto":
+		return YoloAuto, nil
 	default:
-		return YoloOff, fmt.Errorf("invalid yolo level: %q (valid values: true, false, full)", s)
+		return YoloOff, fmt.Errorf("invalid yolo level: %q (valid values: true, false, auto, full)", s)
 	}
 }

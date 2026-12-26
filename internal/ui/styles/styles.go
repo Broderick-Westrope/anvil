@@ -129,6 +129,8 @@ type Styles struct {
 		PromptYoloBlurred     lipgloss.Style
 		PromptFullYoloFocused lipgloss.Style // Full yolo (!!!)
 		PromptFullYoloBlurred lipgloss.Style
+		PromptAutoYoloFocused lipgloss.Style // Auto yolo (A)
+		PromptAutoYoloBlurred lipgloss.Style
 
 		// Dots on lines without a badge, tinted by the riskiest active mode.
 		PromptBouncerDotsFocused  lipgloss.Style

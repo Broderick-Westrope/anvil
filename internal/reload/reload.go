@@ -64,6 +64,8 @@ func Args(o Options) []string {
 		args = append(args, "--yolo")
 	case config.YoloFull:
 		args = append(args, "--yolo=full")
+	case config.YoloAuto:
+		args = append(args, "--yolo=auto")
 	}
 	return args
 }

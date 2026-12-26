@@ -75,6 +75,8 @@ func (m *UI) badgesFor(pm promptModes) []promptBadge {
 	switch pm.yolo {
 	case config.YoloStandard:
 		badges = append(badges, promptBadge{t.PromptYoloFocused, t.PromptYoloBlurred})
+	case config.YoloAuto:
+		badges = append(badges, promptBadge{t.PromptAutoYoloFocused, t.PromptAutoYoloBlurred})
 	case config.YoloFull:
 		badges = append(badges, promptBadge{t.PromptFullYoloFocused, t.PromptFullYoloBlurred})
 	}
@@ -98,7 +100,7 @@ func (m *UI) modePromptFunc(info textarea.PromptInfo) string {
 	switch m.promptModes.yolo {
 	case config.YoloFull:
 		return t.PromptFullYoloDotsFocused.Render()
-	case config.YoloStandard:
+	case config.YoloStandard, config.YoloAuto:
 		return t.PromptYoloDotsFocused.Render()
 	default:
 		return t.PromptBouncerDotsFocused.Render()
@@ -129,6 +131,8 @@ func (pm promptModes) modePlaceholder() string {
 		return "Full yolo: no permission checks"
 	case config.YoloStandard:
 		return "Yolo mode!"
+	case config.YoloAuto:
+		return "Yolo auto: rules block instead of asking"
 	default:
 		return ""
 	}
