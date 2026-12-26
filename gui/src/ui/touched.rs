@@ -14,7 +14,8 @@ use crate::reading::{self, ReadItem, Reading};
 use crate::theme::{Palette, mono, sans};
 
 /// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
-/// report's chips don't already show, then its own commits, then the files, under a quiet line
+/// report's chips don't already show, the merged and closed ones behind a count only when open
+/// ones show too, then its own commits, then the files, under a quiet line
 /// when the reply is partial. Before the first reply a quiet line says it's reading or that the
 /// read failed, with none before the first read; empty when a whole reply holds nothing to show.
 /// Memoised like `reported`, whose chips it reads.
@@ -52,10 +53,13 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
                 || on_card.iter().any(|shown| shown.url.trim_end_matches('/').eq_ignore_ascii_case(url))
         };
         let prs = crate::touched::prs(artifacts);
-        let (shut, live): (Vec<&PullRequest>, Vec<&PullRequest>) = prs
+        let (mut shut, mut live): (Vec<&PullRequest>, Vec<&PullRequest>) = prs
             .iter()
             .filter(|pr| !in_report(pr) && !reading::pr_links(&pr.url).is_empty())
             .partition(|pr| matches!(ChangeLook::of_pr(pr), ChangeLook::Merged | ChangeLook::Closed));
+        if live.is_empty() {
+            live = std::mem::take(&mut shut);
+        }
         let shown = live.iter().chain(if closed_open { shut.as_slice() } else { &[] });
         let items: Vec<ReadItem> =
             shown.filter_map(|pr| reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| ReadItem::Pr(link))).collect();

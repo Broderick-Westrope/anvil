@@ -479,6 +479,18 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_lead_whose_only_pr_merged_shows_it_without_a_count() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut artifacts = files(&[]);
+        artifacts["changes"] = json!([{"repo": "/w/tidepool", "worktree": "/w/tidepool",
+            "pr": {"number": 88, "url": "https://github.com/example/tidepool/pull/88", "state": "merged"}}]);
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88"]);
+        assert!(rt.find("touched-closed").is_none(), "no count with nothing open beside it");
+    }
+
+    #[test]
     fn closed_and_merged_prs_sit_behind_a_count_that_opens_them() {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);
