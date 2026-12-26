@@ -46,10 +46,13 @@ type Message struct {
 	UpdatedAt       int64           `json:"updated_at"`
 }
 
-// Messages is a list of messages consistent as of Seq.
+// Messages is a list of messages consistent as of Seq. HasEarlier
+// reports, for a window of a branch, that the branch holds messages before
+// it.
 type Messages struct {
-	Messages []Message `json:"messages"`
-	Seq      string    `json:"seq"`
+	Messages   []Message `json:"messages"`
+	Seq        string    `json:"seq"`
+	HasEarlier bool      `json:"has_earlier,omitempty"`
 }
 
 // ClientCount is the result of client.count: how many clients have an

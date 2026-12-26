@@ -52,3 +52,67 @@ func TestMessageGetOfAMissingMessageIsNotFound(t *testing.T) {
 
 	requireReason(t, err, api.ReasonNotFound)
 }
+
+// chatTurn appends a turn to the session: a person's message, a bash call,
+// its result and the reply.
+func chatTurn(t *testing.T, h *harness, sessionID, callID, output string) []message.Message {
+	t.Helper()
+	return []message.Message{
+		appendMessage(t, h, sessionID, message.User, message.TextContent{Text: "do " + callID}),
+		appendMessage(t, h, sessionID, message.Assistant,
+			message.ToolCall{ID: callID, Name: "bash", Input: "{}", Finished: true},
+			message.Finish{Reason: message.FinishReasonToolUse}),
+		appendMessage(t, h, sessionID, message.Tool, message.ToolResult{ToolCallID: callID, Name: "bash", Content: output}),
+		appendMessage(t, h, sessionID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn}),
+	}
+}
+
+func ids(msgs []message.Message) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func wireIDs(msgs []api.Message) []string {
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func branchWindow(t *testing.T, h *harness, params map[string]any) api.Messages {
+	t.Helper()
+	var got api.Messages
+	_, err := h.client("gui").Call(t.Context(), "message.branch_path", params, &got)
+	require.NoError(t, err)
+	return got
+}
+
+func TestABranchWindowIsTheNewestMessagesOfTheCurrentBranch(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+	chatTurn(t, h, sess.ID, "c2", "two")
+	last := chatTurn(t, h, sess.ID, "c3", "three")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4})
+
+	require.Equal(t, ids(last), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+	require.NotEmpty(t, got.Seq)
+}
+
+func TestABranchWindowHoldingTheWholeBranchHasNothingEarlier(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	first := chatTurn(t, h, sess.ID, "c1", "one")
+	second := chatTurn(t, h, sess.ID, "c2", "two")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 8})
+
+	require.Equal(t, append(ids(first), ids(second)...), wireIDs(got.Messages))
+	require.False(t, got.HasEarlier)
+}

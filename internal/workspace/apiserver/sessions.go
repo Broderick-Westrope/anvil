@@ -32,6 +32,12 @@ type (
 		SessionID string `json:"session_id"`
 		LeafID    string `json:"leaf_id"`
 	}
+	branchPathParams struct {
+		SessionID string `json:"session_id"`
+		LeafID    string `json:"leaf_id"`
+		Before    string `json:"before"`
+		Limit     int    `json:"limit"`
+	}
 	leafResult struct {
 		LeafID string `json:"leaf_id"`
 	}
@@ -87,11 +93,16 @@ func (s *Server) messageListUser(ctx context.Context, _ *callContext, p listUser
 	return apiconv.Messages(msgs)
 }
 
-func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafParams) (api.Messages, error) {
+func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branchPathParams) (api.Messages, error) {
 	if err := s.app.Messages.FlushAll(ctx); err != nil {
 		return api.Messages{}, err
 	}
 	head := s.j.Head()
+	if p.Limit > 0 {
+		window, err := s.branchWindow(ctx, p)
+		window.Seq = s.j.Cursor(head)
+		return window, err
+	}
 	msgs, err := s.ws.GetBranchPath(ctx, p.LeafID)
 	if err != nil {
 		return api.Messages{}, err
@@ -101,6 +112,37 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafPa
 		return api.Messages{}, err
 	}
 	return api.Messages{Messages: wire, Seq: s.j.Cursor(head)}, nil
+}
+
+// maxBranchWindow caps how many messages one window of a branch holds.
+const maxBranchWindow = 500
+
+// branchWindow is the newest p.Limit messages of the session's branch
+// ending at p.LeafID (by default its current leaf), or of those before
+// p.Before when set.
+func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Messages, error) {
+	leaf := p.LeafID
+	if leaf == "" {
+		sess, err := s.ws.GetSession(ctx, p.SessionID)
+		if err != nil {
+			return api.Messages{}, err
+		}
+		leaf = sess.LeafMessageID
+	}
+	limit := min(p.Limit, maxBranchWindow)
+	msgs, err := s.app.Messages.GetBranchPathTail(ctx, leaf, int64(limit)+1)
+	if err != nil {
+		return api.Messages{}, err
+	}
+	hasEarlier := len(msgs) > limit
+	if hasEarlier {
+		msgs = msgs[1:]
+	}
+	wire, err := apiconv.Messages(msgs)
+	if err != nil {
+		return api.Messages{}, err
+	}
+	return api.Messages{Messages: wire, HasEarlier: hasEarlier}, nil
 }
 
 func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {
