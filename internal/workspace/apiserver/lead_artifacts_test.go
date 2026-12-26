@@ -363,3 +363,16 @@ func TestALeadsArtifactsKeepWalkingPastASpecialistTheyCannotRead(t *testing.T) {
 	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 5, LastAt: 5, Edits: 1}}, got.Files)
 	require.True(t, got.Partial)
 }
+
+func TestALeadsTouchedFileIsOneRowHoweverItsPathIsSpelled(t *testing.T) {
+	h := startChiefReadingChanges(t, false)
+	_, leadID := chiefWithLead(t, h)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "c.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: dir + "/b/../c.go", startedAt: 3})
+	createFileCall(t, h, leadID, fileCall{id: "w2", tool: tools.EditToolName, path: file, startedAt: 5})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 3, LastAt: 5, Edits: 2}}, got.Files)
+}
