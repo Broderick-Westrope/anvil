@@ -313,3 +313,53 @@ func TestAWholeBranchReadKeepsLongToolOutputs(t *testing.T) {
 	require.Len(t, toolOutput(t, got.Messages[2]), len(long))
 	require.False(t, got.Messages[2].Trimmed)
 }
+
+func TestABranchWindowTrimsEachLongToolOutputOfAMessage(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+	appendMessage(t, h, sess.ID, message.Assistant,
+		message.ToolCall{ID: "c1", Name: "bash", Input: "{}", Finished: true},
+		message.ToolCall{ID: "c2", Name: "bash", Input: "{}", Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse})
+	appendMessage(t, h, sess.ID, message.Tool,
+		message.ToolResult{ToolCallID: "c1", Name: "bash", Content: "short"},
+		message.ToolResult{ToolCallID: "c2", Name: "bash", Content: strings.Repeat("x", 5000)})
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3})
+
+	require.Len(t, got.Messages, 3)
+	msg, err := apiconv.FromMessage(got.Messages[2])
+	require.NoError(t, err)
+	results := msg.ToolResults()
+	require.Len(t, results, 2)
+	require.Equal(t, "short", results[0].Content)
+	require.Len(t, results[1].Content, 4096)
+	require.True(t, got.Messages[2].Trimmed)
+}
+
+func TestABranchWindowHoldsAtMostFiveHundredMessages(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	for range 502 {
+		appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+	}
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 1000})
+
+	require.Len(t, got.Messages, 500)
+	require.True(t, got.HasEarlier)
+}
+
+func TestABranchWindowEndsAtTheLeafAsked(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	chatTurn(t, h, sess.ID, "c1", "one")
+	second := chatTurn(t, h, sess.ID, "c2", "two")
+	chatTurn(t, h, sess.ID, "c3", "three")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "leaf_id": second[3].ID, "limit": 4})
+
+	require.Equal(t, ids(second), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+}
