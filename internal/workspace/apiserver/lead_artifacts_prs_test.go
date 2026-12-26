@@ -496,3 +496,16 @@ func TestALeadsArtifactsArePartialWhenGitCannotDiffAChange(t *testing.T) {
 	require.Len(t, got.Changes, 1)
 	require.True(t, got.Partial, "the change's files may be short")
 }
+
+func TestALeadsArtifactsStopLookingPRsUpOnceTheDeadlinePasses(t *testing.T) {
+	var calls atomic.Int32
+	h := startChiefWith(t, apiserver.RunGit, blocking(&calls), time.Second)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/3 https://github.com/tally/ferry/pull/4 https://github.com/tally/ferry/pull/5", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, int32(1), calls.Load())
+	require.Len(t, got.PRs, 3)
+	require.True(t, got.Partial)
+}

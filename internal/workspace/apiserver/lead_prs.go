@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -38,23 +37,24 @@ const prLookups = 8
 // pullRequests lists each pull request mentions name once whatever its
 // case, first named first with its URL as first named, and reads the
 // prLookups last mentioned with gh run in dir, the last mentioned first so
-// a deadline leaves the oldest unread, keeping one gh didn't read as it is.
+// a deadline leaves the oldest unread, stopping once ctx ends and keeping
+// one gh didn't read as it is.
 // The error joins why gh couldn't look a pull request up, leaving out one
 // it found doesn't exist.
 func (r changeReader) pullRequests(ctx context.Context, dir string, mentions []api.PullRequest) ([]api.PullRequest, error) {
 	out := []api.PullRequest{}
-	at := func(pr api.PullRequest) int {
-		return slices.IndexFunc(out, func(o api.PullRequest) bool { return strings.EqualFold(o.URL, pr.URL) })
-	}
+	at := map[string]int{}
 	for _, m := range mentions {
-		if at(m) < 0 {
+		key := strings.ToLower(m.URL)
+		if _, ok := at[key]; !ok {
+			at[key] = len(out)
 			out = append(out, m)
 		}
 	}
 	looked := map[int]struct{}{}
 	var errs []error
-	for i := len(mentions) - 1; i >= 0 && len(looked) < prLookups; i-- {
-		j := at(mentions[i])
+	for i := len(mentions) - 1; i >= 0 && len(looked) < prLookups && ctx.Err() == nil; i-- {
+		j := at[strings.ToLower(mentions[i].URL)]
 		if _, ok := looked[j]; ok {
 			continue
 		}
