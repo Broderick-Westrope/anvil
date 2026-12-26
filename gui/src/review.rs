@@ -379,10 +379,10 @@ impl State {
         review.recorded_open = !review.recorded_open;
     }
 
-    /// Forgets the review state of leads neither the model nor home holds any more.
+    /// Forgets the review state of leads the model no longer holds.
     pub fn prune_reviews(&mut self) {
-        let (model, home) = (&self.model, &self.home);
-        self.reviews.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
+        let model = &self.model;
+        self.reviews.retain(|lead, _| model.lead(lead).is_some());
     }
 
     /// The change `id`, selecting it, or the selected one.
