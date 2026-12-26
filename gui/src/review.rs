@@ -19,20 +19,6 @@ pub struct Review {
     pub open: BTreeMap<String, bool>,
     /// Whether the Recorded line shows its files.
     pub recorded_open: bool,
-    /// The lead's last `lead.artifacts` reply, shown while a later read is out.
-    pub artifacts: Option<crate::api::LeadArtifacts>,
-    /// The selection (its `chosen_at`) the last `lead.artifacts` read went for, and whether that
-    /// read is still out.
-    pub artifacts_asked: Option<f64>,
-    pub artifacts_reading: bool,
-    /// When the last whole (not partial) `lead.artifacts` reply came, on the window clock.
-    pub artifacts_whole_at: Option<f64>,
-    /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
-    pub artifacts_replies: u64,
-    /// Whether the last `lead.artifacts` read failed with no reply held.
-    pub artifacts_failed: bool,
-    /// Whether the Touched files show past the first `touched::FILES_SHOWN`.
-    pub files_open: bool,
 }
 
 /// A change's ID among its lead's: its worktree, without slashes so it can sit in an element

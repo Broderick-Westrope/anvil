@@ -377,5 +377,5 @@ pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
         .key("focus-closed")
         .w_full()
         .child(super::review::reported(s, lead, "closed-result", word, word, &prs, p))
-        .children(super::review::touched(s, lead, p))
+        .children(super::touched::touched(s, lead, p))
 }

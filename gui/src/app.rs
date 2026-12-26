@@ -138,6 +138,8 @@ pub struct State {
     pub handled: chief::HandledFold,
     /// Each done lead's selected change and the changes Brodie opened or shut, by lead.
     pub reviews: BTreeMap<String, crate::review::Review>,
+    /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
+    pub touched: BTreeMap<String, crate::touched::Touched>,
     pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
@@ -214,6 +216,7 @@ impl State {
             revealed: None,
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
+            touched: BTreeMap::new(),
             compactions_open: BTreeSet::new(),
             overlays: Overlays::default(),
             notifier: Notifier::default(),
@@ -243,7 +246,7 @@ impl State {
         s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         for (lead, artifacts) in fixture::artifacts() {
-            s.reviews.insert(lead, crate::review::Review { artifacts: Some(artifacts), ..Default::default() });
+            s.touched.insert(lead, crate::touched::Touched { artifacts: Some(artifacts), ..Default::default() });
         }
         s.unread.mark = Some(fixture::chief_read());
         s.index_links();
@@ -333,6 +336,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.meet_asks();
     s.notify_new();
     s.prune_reviews();
+    s.prune_touched();
     s.prune_briefs();
     if s.data_dir.is_some() {
         let now = now_ms();

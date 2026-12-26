@@ -100,7 +100,7 @@ pub(super) fn reported(
 }
 
 /// `path`'s folder with home written `~`.
-fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
+pub(super) fn folder(path: &std::path::Path, home: &std::path::Path) -> String {
     tilde(path.parent().unwrap_or(path), home)
 }
 
@@ -157,7 +157,7 @@ fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palett
     }
 }
 
-fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
+pub(super) fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
     let mut chips = row().key(group).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
         let key = format!("{group}-{at}");
@@ -272,125 +272,6 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
     out.child(list)
 }
 
-/// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
-/// report's chips don't already show, then its own commits, then the files, under a quiet line
-/// when the reply is partial. None until a reply comes or the first read fails, which a quiet
-/// line says, and empty when a whole reply holds nothing to show. Memoised like `reported`, whose
-/// chips it reads.
-pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
-    let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
-    if artifacts.is_none() && !failed {
-        return None;
-    }
-    let open = s.touched_files_open(lead);
-    let key = format!("touched-{}", lead.session_id);
-    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, failed);
-    Some(memo(key.clone(), deps, || {
-        let head = super::sheet::section("Touched", p).key("touched-head");
-        let note = |words: &str| text(words.to_string()).key("touched-note").font(sans(13.0, 400.0)).color(p.ink3).pb(4.0);
-        let Some(artifacts) = artifacts else {
-            return col().key(key).w_full().child(head).child(note(crate::touched::UNREAD));
-        };
-        let home = &s.linking().home_dir;
-        let reading = Reading::of(lead.result.trim(), home);
-        let in_report = |pr: &PullRequest| {
-            let url = pr.url.trim_end_matches('/');
-            reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
-        };
-        let prs = crate::touched::prs(artifacts);
-        let items: Vec<ReadItem> = prs
-            .iter()
-            .filter(|pr| !in_report(pr))
-            .map(|pr| {
-                let link = reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| link);
-                ReadItem::Pr(link.unwrap_or_else(|| {
-                    let change = artifacts.changes.iter().find(|change| change.pr.as_ref().is_some_and(|own| own.url == pr.url));
-                    reading::PrLink { url: pr.url.clone(), repo: change.map_or("", review::repo_name).to_string(), number: pr.number }
-                }))
-            })
-            .collect();
-        let mut parts = Vec::new();
-        if artifacts.partial {
-            parts.push(note(crate::touched::PARTIAL));
-        }
-        if !items.is_empty() {
-            parts.push(read_chips("touched-pr", &items, &prs, home, p));
-        }
-        for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
-            parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
-        }
-        if !artifacts.files.is_empty() {
-            parts.push(touched_files(&artifacts.files, open, home, p));
-        }
-        if parts.is_empty() {
-            return col().key(key);
-        }
-        col().key(key).w_full().child(head).children(parts)
-    }))
-}
-
-/// The files the lead wrote or edited, newest first, each its name then its folder, muted and
-/// clipped, as the report's chips show a document, and opening by the `paths` rules: the first
-/// `touched::FILES_SHOWN`, then "+N more" for the rest. A file that isn't there any more, as when
-/// its worktree was removed, stays listed, muted, and doesn't open.
-fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path::Path, p: &Palette) -> El {
-    let shown = if open { files.len() } else { files.len().min(crate::touched::FILES_SHOWN) };
-    let mut list = col().key("touched-files").w_full().mt(8.0);
-    for (at, file) in files.iter().take(shown).enumerate() {
-        let key = format!("touched-file-{at}");
-        let path = std::path::PathBuf::from(&file.path);
-        let there = paths::existing(&file.path, home).is_some();
-        let name = text(paths::file_name(&path)).key(format!("{key}/name")).font(mono(12.5).lh(18.75)).truncate();
-        let mut line = row()
-            .key(key.clone())
-            .w_full()
-            .py(3.0)
-            .gap(16.0)
-            .items_center()
-            .child(
-                row()
-                    .key(format!("{key}/where"))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(8.0)
-                    .items_baseline()
-                    .child(if there { name.color(p.ink2).group_color(p.ink) } else { name.color(p.ink3) })
-                    .child(clipped(text(folder(&path, home)).key(format!("{key}/folder")).font(sans(12.0, 400.0).lh(18.75)).color(p.ink3))),
-            )
-            .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3));
-        if there {
-            let label = format!("Open {}", file.path);
-            line = line
-                .label(label.clone())
-                .help(label)
-                .hover_group()
-                .focusable(true)
-                .press_on_return()
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
-        } else {
-            line = line.label(file.path.clone()).help(format!("{} isn't there any more", file.path));
-        }
-        list = list.child(copy::on_right_click(line, vec![CopyItem::new("path", file.path.clone())]));
-    }
-    let hidden = files.len().saturating_sub(crate::touched::FILES_SHOWN);
-    if hidden > 0 {
-        let words = if open { "Show fewer".to_string() } else { format!("+{hidden} more") };
-        list = list.child(
-            row()
-                .key("touched-more")
-                .label(if open { "Show fewer files" } else { "Show every file" })
-                .min_h(28.0)
-                .items_center()
-                .hover_group()
-                .focusable(true)
-                .press_on_return()
-                .child(text(words).key("touched-more/words").font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
-                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_touched_files())),
-        );
-    }
-    list
-}
-
 fn state_ink(look: ChangeLook, p: &Palette) -> Color {
     match look {
         ChangeLook::Open => p.ink2,
@@ -501,7 +382,7 @@ fn change_group(change: &LeadChange, id: String, open: bool, selected: bool, p: 
 
 /// The commits the lead made here, oldest first: the short hash, the subject, and the up glyph on
 /// one not pushed. Under the change's header, so they sit under its PR when it has one.
-fn commit_list(change: &LeadChange, key: &str, indent: f32, p: &Palette) -> El {
+pub(super) fn commit_list(change: &LeadChange, key: &str, indent: f32, p: &Palette) -> El {
     let part = |name: &str| format!("{key}/{name}");
     let mut list = col().key(part("commits")).w_full().pl(indent).mt(8.0);
     for (at, commit) in change.commits.iter().enumerate() {

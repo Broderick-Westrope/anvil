@@ -1,6 +1,6 @@
 //! What a closed lead touched across every run, for its sheet's Touched section and its report's
-//! PR chips: `lead.artifacts` read from its chief's host once the selection holds, kept on the
-//! lead's `review::Review`. A done lead's review card already shows its changes, so it isn't read.
+//! PR chips: `lead.artifacts` read from its chief's host once the selection holds, kept per lead
+//! on `State::touched`. A done lead's review card already shows its changes, so it isn't read.
 
 use serde_json::json;
 
@@ -22,6 +22,24 @@ pub const PARTIAL: &str = "May be incomplete";
 /// Touched's quiet line when the first read failed: a later selection reads again.
 pub const UNREAD: &str = "Couldn't be read";
 
+/// One lead's `lead.artifacts` reads and how its Touched section shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Touched {
+    /// The last reply, shown while a later read is out.
+    pub artifacts: Option<LeadArtifacts>,
+    /// The selection (its `chosen_at`) the last read went for, and whether that read is still out.
+    pub asked: Option<f64>,
+    pub reading: bool,
+    /// When the last whole (not partial) reply came, on the window clock.
+    pub whole_at: Option<f64>,
+    /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
+    pub replies: u64,
+    /// Whether the last read failed with no reply held.
+    pub failed: bool,
+    /// Whether the files show past the first [`FILES_SHOWN`].
+    pub files_open: bool,
+}
+
 impl State {
     /// The selected lead whose sheet has a Touched section: a closed one.
     fn touched_lead(&self) -> Option<&Lead> {
@@ -38,11 +56,10 @@ impl State {
         let Some((lead, chief)) = self.touched_lead().map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone())) else {
             return;
         };
-        let review = self.reviews.get(&lead);
-        let read = review.is_none_or(|review| {
-            !review.artifacts_reading
-                && review.artifacts_asked != Some(self.chosen_at)
-                && review.artifacts_whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH)
+        let read = self.touched.get(&lead).is_none_or(|touched| {
+            !touched.reading
+                && touched.asked != Some(self.chosen_at)
+                && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH)
         });
         if !read || !self.dwelt() {
             return;
@@ -50,54 +67,60 @@ impl State {
         let Some(socket) = self.model.chief_socket(&chief) else { return };
         self.actions
             .read(Call { socket, method: "lead.artifacts".into(), params: json!({"session_id": lead}) }, Read::Artifacts(lead.clone()));
-        let review = self.reviews.entry(lead).or_default();
-        review.artifacts_asked = Some(self.chosen_at);
-        review.artifacts_reading = true;
+        let touched = self.touched.entry(lead).or_default();
+        touched.asked = Some(self.chosen_at);
+        touched.reading = true;
     }
 
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
     /// A failure keeps the last reply, and with none held says so. A closed lead writes nothing
     /// more, so a partial reply leaves a whole one alone; otherwise the latest reply replaces it.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
-        let Some(review) = self.reviews.get_mut(lead) else { return false };
-        review.artifacts_reading = false;
-        review.artifacts_failed = artifacts.is_none() && review.artifacts.is_none();
+        let Some(touched) = self.touched.get_mut(lead) else { return false };
+        touched.reading = false;
+        touched.failed = artifacts.is_none() && touched.artifacts.is_none();
         let Some(reply) = artifacts else { return true };
         if !reply.partial {
-            review.artifacts_whole_at = Some(self.clock);
-        } else if review.artifacts.as_ref().is_some_and(|last| !last.partial) {
+            touched.whole_at = Some(self.clock);
+        } else if touched.artifacts.as_ref().is_some_and(|last| !last.partial) {
             return true;
         }
-        review.artifacts = Some(reply);
-        review.artifacts_replies += 1;
+        touched.artifacts = Some(reply);
+        touched.replies += 1;
         true
     }
 
     /// How many replies have changed `lead`'s artifacts, for the memos that draw them.
     pub fn artifacts_replies(&self, lead: &Lead) -> u64 {
-        self.reviews.get(&lead.session_id).map_or(0, |review| review.artifacts_replies)
+        self.touched.get(&lead.session_id).map_or(0, |touched| touched.replies)
     }
 
     /// Whether `lead`'s last read failed with no reply held.
     pub fn artifacts_failed(&self, lead: &Lead) -> bool {
-        self.reviews.get(&lead.session_id).is_some_and(|review| review.artifacts_failed)
+        self.touched.get(&lead.session_id).is_some_and(|touched| touched.failed)
     }
 
     /// The last reply for `lead`.
     pub fn artifacts(&self, lead: &Lead) -> Option<&LeadArtifacts> {
-        self.reviews.get(&lead.session_id)?.artifacts.as_ref()
+        self.touched.get(&lead.session_id)?.artifacts.as_ref()
     }
 
     /// Whether `lead`'s Touched files show past the first [`FILES_SHOWN`].
     pub fn touched_files_open(&self, lead: &Lead) -> bool {
-        self.reviews.get(&lead.session_id).is_some_and(|review| review.files_open)
+        self.touched.get(&lead.session_id).is_some_and(|touched| touched.files_open)
     }
 
     /// "+N more", or "Show fewer": opens or shuts the selected lead's files.
     pub fn toggle_touched_files(&mut self) {
         let Some(lead) = self.touched_lead().map(|lead| lead.session_id.clone()) else { return };
-        let review = self.reviews.entry(lead).or_default();
-        review.files_open = !review.files_open;
+        let touched = self.touched.entry(lead).or_default();
+        touched.files_open = !touched.files_open;
+    }
+
+    /// Forgets the Touched state of leads neither the model nor home holds any more.
+    pub fn prune_touched(&mut self) {
+        let (model, home) = (&self.model, &self.home);
+        self.touched.retain(|lead, _| model.lead(lead).is_some() || home.lead(lead).is_some());
     }
 }
 
@@ -131,7 +154,7 @@ mod tests {
     fn runtime(target: Target) -> rune::Runtime<State> {
         let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 2400.0), Env::new(true, 2.0));
         rt.window_focus(true);
-        rt.state.reviews.clear();
+        rt.state.touched.clear();
         rt.state.select(Some(target));
         rt.frame(0.0);
         rt
@@ -222,7 +245,7 @@ mod tests {
         rt.frame(1.0);
         assert!(reads(&rt).is_empty(), "the review card already shows its changes");
         rt.update(|s: &mut State, _: &mut rune::Tx| {
-            s.reviews.entry("lead-lint".into()).or_default().artifacts =
+            s.touched.entry("lead-lint".into()).or_default().artifacts =
                 Some(serde_json::from_value(files(&["/w/tally/lint.go"])).unwrap());
         });
         rt.frame(1.0 / 60.0);
@@ -371,14 +394,14 @@ mod tests {
     fn a_partial_reply_leaves_a_whole_one_untouched() {
         let mut rt = runtime(tidepool());
         whole_then_read_again(&mut rt, &["/w/tidepool/sync.go"]);
-        let replies = rt.state.reviews["lead-tidepool"].artifacts_replies;
+        let replies = rt.state.touched["lead-tidepool"].replies;
         let mut partial = files(&["/w/tidepool/later.go", "/w/tidepool/sync.go"]);
         partial["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         partial["partial"] = json!(true);
         feed(&mut rt, "lead-tidepool", Some(partial));
-        let review = &rt.state.reviews["lead-tidepool"];
-        assert_eq!(review.artifacts, Some(serde_json::from_value(whole(&["/w/tidepool/sync.go"])).unwrap()));
-        assert_eq!(review.artifacts_replies, replies, "nothing to redraw");
+        let touched = &rt.state.touched["lead-tidepool"];
+        assert_eq!(touched.artifacts, Some(serde_json::from_value(whole(&["/w/tidepool/sync.go"])).unwrap()));
+        assert_eq!(touched.replies, replies, "nothing to redraw");
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
         rt.frame(1.0);
         assert_eq!(reads(&rt).len(), 2, "not again while the selection holds");
@@ -394,7 +417,7 @@ mod tests {
         let mut partial = files(&["/w/tidepool/later.go"]);
         partial["partial"] = json!(true);
         feed(&mut rt, "lead-tidepool", Some(partial));
-        let kept = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
+        let kept = rt.state.touched["lead-tidepool"].artifacts.clone().unwrap();
         let paths: Vec<_> = kept.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, ["/w/tidepool/later.go", "/w/tidepool/sync.go"]);
         assert_eq!(file_rows(&rt).len(), 2);
@@ -407,7 +430,7 @@ mod tests {
         let mut partial = whole(&["/w/tidepool/sync.go"]);
         partial["partial"] = json!(true);
         feed(&mut rt, "lead-tidepool", Some(partial.clone()));
-        let got = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
+        let got = rt.state.touched["lead-tidepool"].artifacts.clone().unwrap();
         assert_eq!(got, serde_json::from_value::<LeadArtifacts>(partial).unwrap());
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #88", "PR #7"]);
     }
@@ -422,14 +445,14 @@ mod tests {
         reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a partial reply is read again on the next selection");
-        let replies = rt.state.reviews["lead-tidepool"].artifacts_replies;
+        let replies = rt.state.touched["lead-tidepool"].replies;
         let mut second = files(&["/w/tidepool/later.go"]);
         second["prs"] = json!([{"number": 9, "url": "https://github.com/example/docs/pull/9", "state": "open"}]);
         second["partial"] = json!(true);
         feed(&mut rt, "lead-tidepool", Some(second.clone()));
-        let review = &rt.state.reviews["lead-tidepool"];
-        assert_eq!(review.artifacts, Some(serde_json::from_value(second).unwrap()));
-        assert_eq!(review.artifacts_replies, replies + 1);
+        let touched = &rt.state.touched["lead-tidepool"];
+        assert_eq!(touched.artifacts, Some(serde_json::from_value(second).unwrap()));
+        assert_eq!(touched.replies, replies + 1);
         assert_eq!(chip_names(&rt, "touched-pr"), ["PR #9"]);
         assert_eq!(file_rows(&rt).len(), 1);
     }
@@ -443,7 +466,7 @@ mod tests {
         reselect(&mut rt, tidepool());
         dwell(&mut rt);
         feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/later.go"])));
-        let got = rt.state.reviews["lead-tidepool"].artifacts.clone().unwrap();
+        let got = rt.state.touched["lead-tidepool"].artifacts.clone().unwrap();
         assert_eq!(got, serde_json::from_value::<LeadArtifacts>(files(&["/w/tidepool/later.go"])).unwrap());
         assert!(chip_names(&rt, "touched-pr").is_empty());
     }
@@ -601,9 +624,9 @@ mod tests {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);
         feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
-        rt.state.reviews.insert("lead-gone".into(), crate::review::Review::default());
+        rt.state.touched.insert("lead-gone".into(), Touched::default());
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.reviews.contains_key("lead-gone"));
-        assert!(rt.state.reviews.contains_key("lead-tidepool"), "home holds it");
+        assert!(!rt.state.touched.contains_key("lead-gone"));
+        assert!(rt.state.touched.contains_key("lead-tidepool"), "home holds it");
     }
 }
