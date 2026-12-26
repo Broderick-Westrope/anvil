@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -129,8 +130,23 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		}
 		leaf = sess.LeafMessageID
 	}
+	end := leaf
+	if p.Before != "" {
+		branch, err := s.app.Messages.GetBranchPathIDs(ctx, leaf)
+		if err != nil {
+			return api.Messages{}, err
+		}
+		if !slices.Contains(branch, p.Before) {
+			return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "message " + p.Before + " isn't on the branch"}
+		}
+		before, err := s.app.Messages.Get(ctx, p.Before)
+		if err != nil {
+			return api.Messages{}, err
+		}
+		end = before.ParentMessageID
+	}
 	limit := min(p.Limit, maxBranchWindow)
-	msgs, err := s.app.Messages.GetBranchPathTail(ctx, leaf, int64(limit)+1)
+	msgs, err := s.app.Messages.GetBranchPathTail(ctx, end, int64(limit)+1)
 	if err != nil {
 		return api.Messages{}, err
 	}

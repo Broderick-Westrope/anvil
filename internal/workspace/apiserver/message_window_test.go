@@ -116,3 +116,45 @@ func TestABranchWindowHoldingTheWholeBranchHasNothingEarlier(t *testing.T) {
 	require.Equal(t, append(ids(first), ids(second)...), wireIDs(got.Messages))
 	require.False(t, got.HasEarlier)
 }
+
+func TestPagingABranchWindowBackReturnsThePreviousWindow(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	first := chatTurn(t, h, sess.ID, "c1", "one")
+	second := chatTurn(t, h, sess.ID, "c2", "two")
+	third := chatTurn(t, h, sess.ID, "c3", "three")
+	newest := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4})
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4, "before": newest.Messages[0].ID})
+	oldest := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4, "before": got.Messages[0].ID})
+
+	require.Equal(t, ids(third), wireIDs(newest.Messages))
+	require.Equal(t, ids(second), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+	require.Equal(t, ids(first), wireIDs(oldest.Messages))
+	require.False(t, oldest.HasEarlier)
+}
+
+func TestPagingBeforeTheFirstMessageReturnsNothing(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	first := chatTurn(t, h, sess.ID, "c1", "one")
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4, "before": first[0].ID})
+
+	require.Empty(t, got.Messages)
+	require.False(t, got.HasEarlier)
+}
+
+func TestPagingBeforeAMessageOffTheBranchIsABadRequest(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	sess := createSession(t, c)
+	other := createSession(t, c)
+	chatTurn(t, h, sess.ID, "c1", "one")
+	elsewhere := chatTurn(t, h, other.ID, "c2", "two")
+
+	_, err := c.Call(t.Context(), "message.branch_path", map[string]any{"session_id": sess.ID, "limit": 4, "before": elsewhere[1].ID}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
