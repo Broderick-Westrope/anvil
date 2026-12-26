@@ -6,6 +6,7 @@ import (
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/Broderick-Westrope/anvil/internal/session"
 	"github.com/Broderick-Westrope/anvil/internal/workspace/apiconv"
 	"github.com/stretchr/testify/require"
 )
@@ -237,4 +238,37 @@ func TestABranchWindowPassesOverMetadataWhenFindingATurnStart(t *testing.T) {
 	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 8})
 
 	require.Equal(t, ids(last), wireIDs(got.Messages))
+}
+
+func TestAResumedLeadsWindowCarriesBothRuns(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	require.NoError(t, h.f.Sessions.CreateSubagentCall(h.f.Context, session.SubagentCall{
+		ID: "msg-2$$call-2", SessionID: leadID, Kind: session.SubagentCallResume, Background: true, State: session.SubagentCallRunning,
+	}))
+	for id, createdAt := range map[string]int64{leadID + "-start": 100, "msg-1$$call-1": 200, "msg-2$$call-2": 300} {
+		_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET created_at = ?, cost = 0.25 WHERE id = ?", createdAt, id)
+		require.NoError(t, err)
+	}
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE subagent_calls SET finished_at = 250 WHERE id = ?", "msg-1$$call-1")
+	require.NoError(t, err)
+	chatTurn(t, h, leadID, "c1", "one")
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 4})
+
+	require.Len(t, got.Runs, 3)
+	require.Equal(t, []string{leadID + "-start", "msg-1$$call-1", "msg-2$$call-2"}, []string{got.Runs[0].CallID, got.Runs[1].CallID, got.Runs[2].CallID})
+	require.Equal(t, api.LeadRun{CallID: "msg-1$$call-1", Kind: "new", State: "completed", CreatedAt: 200, FinishedAt: 250, Cost: 0.25}, got.Runs[1])
+	require.Equal(t, api.LeadRun{CallID: "msg-2$$call-2", Kind: "resume", State: "running", CreatedAt: 300, Cost: 0.25}, got.Runs[2])
+}
+
+func TestAWholeBranchReadCarriesNoRuns(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	turn := chatTurn(t, h, leadID, "c1", "one")
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "leaf_id": turn[3].ID})
+
+	require.Len(t, got.Messages, 4)
+	require.Empty(t, got.Runs)
 }

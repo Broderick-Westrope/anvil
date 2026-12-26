@@ -158,7 +158,18 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if err != nil {
 		return api.Messages{}, err
 	}
-	return api.Messages{Messages: wire, HasEarlier: hasEarlier}, nil
+	calls, err := s.app.Sessions.ListSubagentCalls(ctx, p.SessionID)
+	if err != nil {
+		return api.Messages{}, err
+	}
+	var runs []api.LeadRun
+	for _, call := range calls {
+		runs = append(runs, api.LeadRun{
+			CallID: call.ID, Kind: string(call.Kind), State: string(call.State),
+			CreatedAt: call.CreatedAt, FinishedAt: call.FinishedAt, Cost: call.Cost,
+		})
+	}
+	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs}, nil
 }
 
 func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {

@@ -46,13 +46,26 @@ type Message struct {
 	UpdatedAt       int64           `json:"updated_at"`
 }
 
-// Messages is a list of messages consistent as of Seq. HasEarlier
-// reports, for a window of a branch, that the branch holds messages before
-// it.
+// Messages is a list of messages consistent as of Seq. A window of a
+// branch also says whether the branch holds messages before it, and lists
+// the runs of its session (the task calls that ran in it), oldest first.
 type Messages struct {
 	Messages   []Message `json:"messages"`
 	Seq        string    `json:"seq"`
 	HasEarlier bool      `json:"has_earlier,omitempty"`
+	Runs       []LeadRun `json:"runs,omitempty"`
+}
+
+// LeadRun is one task call that ran in a session: Kind is "new" or
+// "resume", and CreatedAt and FinishedAt are Unix seconds, FinishedAt 0
+// while it runs.
+type LeadRun struct {
+	CallID     string  `json:"call_id"`
+	Kind       string  `json:"kind"`
+	State      string  `json:"state"`
+	CreatedAt  int64   `json:"created_at"`
+	FinishedAt int64   `json:"finished_at"`
+	Cost       float64 `json:"cost"`
 }
 
 // ClientCount is the result of client.count: how many clients have an
