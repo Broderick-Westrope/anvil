@@ -193,8 +193,9 @@ report it as blocked. That instruction is all that stands between a
 determined agent and a way around a `deny` glob (`tee` where you denied
 `>`, say). A hook's plain deny doesn't end the turn either, so for anything
 that matters, write the hook to match the whole class of commands, not just
-one spelling, or have it halt. In a session with someone at the prompt, a
-denial still ends the turn.
+one spelling, or have it halt. `agentic_fetch`'s sub-agent counts as
+unattended even under the TUI, since nobody can answer it; otherwise, in a
+session with someone at the prompt, a denial still ends the turn.
 
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
