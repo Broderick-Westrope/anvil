@@ -153,7 +153,7 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	}
 	hasEarlier := len(msgs) > limit
 	if hasEarlier {
-		msgs = startAtTurn(msgs[0], msgs[1:])
+		msgs = windowStart(msgs[0], msgs[1:])
 	}
 	wire := []api.Message{}
 	for _, msg := range msgs {
@@ -229,17 +229,24 @@ func (s *Server) sessionCarryResults(ctx context.Context, _ *callContext, p idRe
 	return leafResult{LeafID: leaf}, nil
 }
 
-// startAtTurn drops window's leading messages up to its first turn start,
-// prev being the message before it, so a window never opens mid-turn, as
-// on a tool result without its call. A window holding no turn start is
-// kept whole. Metadata entries are passed over, as the TUI shows none.
-func startAtTurn(prev message.Message, window []message.Message) []message.Message {
-	for i, msg := range window {
+// windowStart drops window's leading messages, prev being the message
+// before it, so the window opens where it can be read: at its first turn
+// start when that lies in its oldest half, and otherwise past any tool
+// results and metadata entries whose call or context is on the page
+// before. A window holding nothing else is kept whole. Metadata entries
+// are passed over when finding a turn start, as the TUI shows none.
+func windowStart(prev message.Message, window []message.Message) []message.Message {
+	for i, msg := range window[:(len(window)+1)/2] {
 		if message.StartsTurn(prev, msg) {
 			return window[i:]
 		}
 		if msg.Role != message.System {
 			prev = msg
+		}
+	}
+	for i, msg := range window {
+		if msg.Role != message.Tool && msg.Role != message.System {
+			return window[i:]
 		}
 	}
 	return window

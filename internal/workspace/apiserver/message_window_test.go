@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -209,9 +210,80 @@ func TestABranchWindowWithNoTurnStartIsKeptAsRead(t *testing.T) {
 			appendMessage(t, h, sess.ID, message.Tool, message.ToolResult{ToolCallID: id, Name: "bash", Content: "ok"}))
 	}
 
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 4})
+
+	require.Equal(t, ids(run[len(run)-4:]), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+}
+
+// longRun appends one turn of n bash calls to the session: a person's
+// message, then each call and its result.
+func longRun(t *testing.T, h *harness, sessionID string, n int) []message.Message {
+	t.Helper()
+	run := []message.Message{appendMessage(t, h, sessionID, message.User, message.TextContent{Text: "go"})}
+	for i := range n {
+		id := fmt.Sprintf("c%d", i)
+		run = append(run,
+			appendMessage(t, h, sessionID, message.Assistant,
+				message.ToolCall{ID: id, Name: "bash", Input: "{}", Finished: true}, message.Finish{Reason: message.FinishReasonToolUse}),
+			appendMessage(t, h, sessionID, message.Tool, message.ToolResult{ToolCallID: id, Name: "bash", Content: "ok"}))
+	}
+	return run
+}
+
+func TestABranchWindowNeverStartsOnAToolResult(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	run := longRun(t, h, sess.ID, 3)
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3})
+	earlier := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3, "before": got.Messages[0].ID})
+
+	require.Equal(t, ids(run[len(run)-2:]), wireIDs(got.Messages))
+	require.True(t, got.HasEarlier)
+	require.Equal(t, ids(run[3:5]), wireIDs(earlier.Messages))
+}
+
+func TestABranchWindowDropsLeadingMetadata(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	longRun(t, h, sess.ID, 3)
+	_, err := h.f.Messages.AppendToLeaf(h.f.Context, sess.ID, message.CreateMessageParams{
+		Role: message.System, MessageType: message.MessageTypeModelChange,
+	})
+	require.NoError(t, err)
+	reply := appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
+
 	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3})
 
-	require.Equal(t, ids(run[len(run)-3:]), wireIDs(got.Messages))
+	require.Equal(t, []string{reply.ID}, wireIDs(got.Messages))
+}
+
+func TestABranchWindowOfOnlyToolResultsIsKeptAsRead(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	run := longRun(t, h, sess.ID, 2)
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 1})
+
+	require.Equal(t, ids(run[len(run)-1:]), wireIDs(got.Messages))
+}
+
+func TestALeadResumedOneMessageAgoKeepsAFullWindow(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	run := longRun(t, h, sess.ID, 4)
+	run = append(run, appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn}))
+	resume, err := h.f.Messages.AppendToLeaf(h.f.Context, sess.ID, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeSubagentInjection,
+		Parts: message.InjectionParts([]message.InjectionContent{{Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: "carry on"}}),
+	})
+	require.NoError(t, err)
+	run = append(run, resume, appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "on it"}))
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 7})
+
+	require.Equal(t, ids(run[len(run)-7:]), wireIDs(got.Messages))
 	require.True(t, got.HasEarlier)
 }
 
@@ -233,11 +305,12 @@ func TestABranchWindowPassesOverMetadataWhenFindingATurnStart(t *testing.T) {
 	})
 	require.NoError(t, err)
 	appendMessage(t, h, sess.ID, message.Assistant, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
-	last := chatTurn(t, h, sess.ID, "c3", "three")
+	third := chatTurn(t, h, sess.ID, "c3", "three")
+	fourth := chatTurn(t, h, sess.ID, "c4", "four")
 
-	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 8})
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 12})
 
-	require.Equal(t, ids(last), wireIDs(got.Messages))
+	require.Equal(t, append(ids(third), ids(fourth)...), wireIDs(got.Messages))
 }
 
 func TestAResumedLeadsWindowCarriesBothRuns(t *testing.T) {
