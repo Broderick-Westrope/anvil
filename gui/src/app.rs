@@ -140,6 +140,8 @@ pub struct State {
     pub reviews: BTreeMap<String, crate::review::Review>,
     /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
     pub touched: BTreeMap<String, crate::touched::Touched>,
+    /// The selected lead's timeline, dropped when the selection moves.
+    pub timeline: Option<crate::timeline::Timeline>,
     pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
@@ -217,6 +219,7 @@ impl State {
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             touched: BTreeMap::new(),
+            timeline: None,
             compactions_open: BTreeSet::new(),
             overlays: Overlays::default(),
             notifier: Notifier::default(),
@@ -269,6 +272,8 @@ impl State {
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Brief { lead, line } => self.brief_arrived(lead, line),
                 Update::Artifacts { lead, artifacts } => self.artifacts_arrived(&lead, artifacts),
+                Update::Timeline { lead, before, window } => self.timeline_arrived(&lead, before, window),
+                Update::Whole { lead, id, message } => self.whole_arrived(&lead, &id, message),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -362,6 +367,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.follow_selected();
     s.read_brief();
     changed |= s.read_artifacts();
+    changed |= s.read_timeline();
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {

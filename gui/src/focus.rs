@@ -55,6 +55,11 @@ impl Followed {
         self.transcript.as_mut().filter(|t| t.lead == lead)
     }
 
+    /// Whether `lead`'s stream is open.
+    pub fn following(&self, lead: &str) -> bool {
+        self.of(lead).is_some() && self.follower.is_some()
+    }
+
     /// Lets the session go: closes its stream and drops its transcript.
     fn close(&mut self, sessions: &mut Sessions) {
         if let Some(follow) = self.follower.take() {
@@ -76,7 +81,7 @@ impl State {
     }
 
     /// The selected lead whose sheet shows its session: working, waiting, idle or stopped.
-    fn followed_lead(&self) -> Option<(String, String)> {
+    pub(crate) fn followed_lead(&self) -> Option<(String, String)> {
         let Some(Target::Lead(id)) = &self.selected else { return None };
         let lead = self.model.lead(id)?;
         matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted)
@@ -176,9 +181,10 @@ impl State {
 
     /// News from the stream; true when the sheet shows something new.
     pub fn session_news(&mut self, lead: &str, news: SessionNews) -> bool {
-        let Some(t) = self.followed.of_mut(lead) else { return false };
+        let timeline = self.timeline_news(lead, &news);
+        let Some(t) = self.followed.of_mut(lead) else { return timeline };
         let applied = t.apply(news);
-        let mut visible = applied.visible;
+        let mut visible = applied.visible | timeline;
         if let Some(call) = applied.lead_call {
             let before = self.receipts.clone();
             transcript::deliver(&mut self.receipts, &call);

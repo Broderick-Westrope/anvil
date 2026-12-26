@@ -2,10 +2,257 @@
 //! `message.branch_path`, folded into turns as the TUI's turn fold does (`../GLOSSARY.md`
 //! § Turn Fold, Go's `internal/ui/chat/turn_fold.go`), each run opened by a marker.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::api::{Injection, Message, Part, Question, Run, ToolCall, ToolResult};
+use serde_json::json;
+
+use crate::actions::{Call, Read};
+use crate::api::{BranchWindow, Injection, Message, Part, Question, Run, ToolCall, ToolResult};
+use crate::app::State;
+use crate::model::Target;
 use crate::readable;
+use crate::transcript::SessionNews;
+
+/// How many messages a window asks for.
+pub const LIMIT: usize = 200;
+
+/// The selected lead's timeline as read so far: its messages, oldest first, and its runs; the
+/// reads out; which folds and rows Brodie opened; and `version`, bumped on every change, the
+/// drawing's memo key.
+#[derive(Clone, Debug, Default)]
+pub struct Timeline {
+    pub lead: String,
+    pub messages: Vec<Message>,
+    pub runs: Vec<Run>,
+    pub has_earlier: bool,
+    /// The newest window has come back.
+    pub loaded: bool,
+    pub reading: bool,
+    pub reading_earlier: bool,
+    /// The last newest read failed with nothing held.
+    pub failed: bool,
+    pub open: BTreeSet<String>,
+    /// Trimmed messages being read whole, by ID.
+    pub fetching: BTreeSet<String>,
+    pub version: u64,
+}
+
+impl Timeline {
+    pub fn new(lead: &str) -> Timeline {
+        Timeline { lead: lead.to_string(), ..Timeline::default() }
+    }
+
+    /// Takes a newest window: held messages older than it (earlier pages) stay before it, and
+    /// any it doesn't hold that are newer (streamed meanwhile) after it.
+    pub fn take_newest(&mut self, window: BranchWindow) {
+        let first = window.messages.first().map(|m| (m.id.clone(), m.created_at));
+        let ids: BTreeSet<String> = window.messages.iter().map(|m| m.id.clone()).collect();
+        let held = std::mem::take(&mut self.messages);
+        let split = match &first {
+            Some((id, at)) => {
+                held.iter().position(|m| &m.id == id).unwrap_or_else(|| held.iter().take_while(|m| m.created_at < *at).count())
+            }
+            None => held.len(),
+        };
+        let (mut older, mut newer) = (Vec::new(), Vec::new());
+        for (at, message) in held.into_iter().enumerate().filter(|(_, m)| !ids.contains(&m.id)) {
+            if at < split { older.push(message) } else { newer.push(message) }
+        }
+        if !self.loaded || older.is_empty() {
+            self.has_earlier = window.has_earlier;
+        }
+        self.messages = older.into_iter().chain(window.messages).chain(newer).collect();
+        self.runs = window.runs;
+        self.loaded = true;
+    }
+
+    /// Takes an earlier window, read from before the oldest held message.
+    pub fn take_earlier(&mut self, window: BranchWindow) {
+        let held: BTreeSet<String> = self.messages.iter().map(|m| m.id.clone()).collect();
+        let mut earlier: Vec<Message> = window.messages.into_iter().filter(|m| !held.contains(&m.id)).collect();
+        earlier.append(&mut self.messages);
+        self.messages = earlier;
+        self.has_earlier = window.has_earlier;
+        if !window.runs.is_empty() {
+            self.runs = window.runs;
+        }
+    }
+
+    /// A message created or updated: replaces the held copy, or comes last. True when it changed
+    /// what's held.
+    pub fn put(&mut self, message: Message) -> bool {
+        match self.messages.iter_mut().find(|m| m.id == message.id) {
+            Some(held) if *held == message => false,
+            Some(held) => {
+                *held = message;
+                true
+            }
+            None => {
+                self.messages.push(message);
+                true
+            }
+        }
+    }
+
+    fn changed(&mut self) {
+        self.version += 1;
+    }
+}
+
+impl State {
+    /// The selected lead whose sheet shows a timeline (an open lead or a closed one), its chief,
+    /// and whether its sheet follows its session's stream.
+    fn timeline_lead(&self) -> Option<(String, String, bool)> {
+        let lead = match self.selected.as_ref()? {
+            Target::Lead(id) => self.model.lead(id)?,
+            Target::Closed(id) => self.home.lead(id)?,
+            _ => return None,
+        };
+        let followed = self.followed_lead().is_some_and(|(id, _)| id == lead.session_id);
+        Some((lead.session_id.clone(), lead.chief_session_id.clone(), followed))
+    }
+
+    fn read_window(&mut self, lead: &str, chief: &str, before: Option<String>) -> bool {
+        let Some(socket) = self.model.chief_socket(chief) else { return false };
+        let mut params = json!({"session_id": lead, "limit": LIMIT});
+        if let Some(before) = &before {
+            params["before"] = json!(before);
+        }
+        self.actions.read(Call { socket, method: "message.branch_path".into(), params }, Read::Timeline { lead: lead.to_string(), before });
+        true
+    }
+
+    /// Keeps the selected lead's timeline: dropped when the selection moves, read once the
+    /// selection holds. A lead whose sheet follows its stream reads only once the stream is open,
+    /// from the cursor of its `message.list`, so the window holds everything the stream doesn't.
+    /// True when it changed what's drawn.
+    pub fn read_timeline(&mut self) -> bool {
+        let want = self.timeline_lead();
+        let mut changed = false;
+        if self.timeline.as_ref().map(|t| &t.lead) != want.as_ref().map(|(lead, ..)| lead) {
+            changed = self.timeline.take().is_some();
+        }
+        let Some((lead, chief, followed)) = want else { return changed };
+        if self.timeline.is_some() || !self.dwelt() || (followed && !self.followed.following(&lead)) {
+            return changed;
+        }
+        let mut timeline = Timeline::new(&lead);
+        timeline.reading = self.read_window(&lead, &chief, None);
+        self.timeline = Some(timeline);
+        true
+    }
+
+    /// "Show earlier": reads the window before the oldest held message, one read at a time.
+    pub fn show_earlier(&mut self) {
+        let Some((lead, chief, _)) = self.timeline_lead() else { return };
+        let Some(t) = self.timeline.as_ref().filter(|t| t.lead == lead && t.has_earlier && !t.reading_earlier) else { return };
+        let Some(oldest) = t.messages.first().map(|m| m.id.clone()) else { return };
+        if self.read_window(&lead, &chief, Some(oldest)) {
+            let t = self.timeline.as_mut().expect("held");
+            t.reading_earlier = true;
+            t.changed();
+        }
+    }
+
+    /// A window came back: the newest (`before` none) or an earlier one.
+    pub fn timeline_arrived(&mut self, lead: &str, before: Option<String>, window: Option<BranchWindow>) -> bool {
+        let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
+        match (before, window) {
+            (None, Some(window)) => {
+                t.reading = false;
+                t.failed = false;
+                t.take_newest(window);
+            }
+            (None, None) => {
+                t.reading = false;
+                t.failed = !t.loaded;
+            }
+            (Some(_), window) => {
+                t.reading_earlier = false;
+                if let Some(window) = window {
+                    t.take_earlier(window);
+                }
+            }
+        }
+        t.changed();
+        true
+    }
+
+    /// The selected lead's stream brought news: a message created, updated or deleted; a resync
+    /// reads the newest window again.
+    pub(crate) fn timeline_news(&mut self, lead: &str, news: &SessionNews) -> bool {
+        let reread = matches!(news, SessionNews::Snapshot { again: true, .. });
+        let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
+        let changed = match news {
+            SessionNews::Message(_, message) => t.put((**message).clone()),
+            SessionNews::Deleted(id) => {
+                let before = t.messages.len();
+                t.messages.retain(|m| &m.id != id);
+                before != t.messages.len()
+            }
+            SessionNews::Snapshot { .. } | SessionNews::Call(_) => false,
+        };
+        if changed {
+            t.changed();
+        }
+        if reread && !t.reading {
+            let chief = self.timeline_lead().map(|(_, chief, _)| chief).unwrap_or_default();
+            let reading = self.read_window(lead, &chief, None);
+            if let Some(t) = self.timeline.as_mut() {
+                t.reading = reading;
+            }
+        }
+        changed
+    }
+
+    /// Opens or shuts a turn's fold or the brief, by its key.
+    pub fn toggle_fold(&mut self, key: &str) {
+        let Some(t) = self.timeline.as_mut() else { return };
+        if !t.open.remove(key) {
+            t.open.insert(key.to_string());
+        }
+        t.changed();
+    }
+
+    /// Opens or shuts a tool row. Opening one whose result `message.branch_path` trimmed reads
+    /// that message whole with `message.get`, once.
+    pub fn toggle_tool(&mut self, call_id: &str) {
+        let key = tool_key(call_id);
+        self.toggle_fold(&key);
+        let Some(t) = self.timeline.as_ref().filter(|t| t.open.contains(&key)) else { return };
+        let holder = t
+            .messages
+            .iter()
+            .find(|m| m.trimmed && m.parts.iter().any(|part| matches!(part, Part::ToolResult(r) if r.tool_call_id == call_id)));
+        let Some(id) = holder.map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id)) else { return };
+        let lead = t.lead.clone();
+        let Some((_, chief, _)) = self.timeline_lead() else { return };
+        let Some(socket) = self.model.chief_socket(&chief) else { return };
+        self.actions.read(Call { socket, method: "message.get".into(), params: json!({"id": id}) }, Read::Whole { lead, id: id.clone() });
+        if let Some(t) = self.timeline.as_mut() {
+            t.fetching.insert(id);
+        }
+    }
+
+    /// `message.get` came back: the whole message replaces the trimmed one.
+    pub fn whole_arrived(&mut self, lead: &str, id: &str, message: Option<Message>) -> bool {
+        let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
+        t.fetching.remove(id);
+        if let Some(mut message) = message
+            && let Some(held) = t.messages.iter_mut().find(|m| m.id == id)
+        {
+            message.trimmed = false;
+            *held = message;
+        }
+        t.changed();
+        true
+    }
+}
+
+/// The key a tool row opens under.
+pub fn tool_key(call_id: &str) -> String {
+    format!("tool:{call_id}")
+}
 
 /// Who wrote a prompt the timeline shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -867,5 +1114,185 @@ mod tests {
         assert_eq!(detail(&Tool { running: true, ..tool_of(&call, None) })[1], ("Output", Section::Note("Running…".into())));
         assert_eq!(detail(&tool_of(&call, None))[1], ("Output", Section::Note("No result".into())));
         assert_eq!(detail(&tool_of(&call, None))[0], ("Input", Section::Code("{\n  \"pattern\": \"**/*.go\"\n}".into())));
+    }
+    mod reads {
+        use rune::{App, Env};
+        use serde_json::{Value, json};
+
+        use crate::app::{State, spec};
+        use crate::focus::DWELL;
+        use crate::model::{Target, Update};
+        use crate::transcript::{SessionNews, slim};
+
+        fn runtime(target: Target) -> rune::Runtime<State> {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 2400.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.state.timeline = None;
+            rt.state.select(Some(target));
+            rt.frame(0.0);
+            rt
+        }
+
+        fn reads(rt: &rune::Runtime<State>, method: &str) -> Vec<(String, Value)> {
+            rt.state.actions.reads().iter().filter(|c| c.method == method).map(|c| (c.socket.clone(), c.params.clone())).collect()
+        }
+
+        fn feed(rt: &mut rune::Runtime<State>, updates: Vec<Update>) {
+            let (tx, inbox) = std::sync::mpsc::channel();
+            rt.state.inbox = Some(inbox);
+            for update in updates {
+                tx.send(update).unwrap();
+            }
+            rt.frame(1.0 / 60.0);
+            rt.frame(1.0 / 60.0);
+        }
+
+        fn message(id: &str, session: &str, secs: i64, words: &str) -> Value {
+            json!({"id": id, "role": "assistant", "session_id": session, "message_type": "message", "created_at": secs, "updated_at": secs,
+                "parts": [{"type": "text", "data": {"text": words}}, {"type": "finish", "data": {"reason": "end_turn"}}]})
+        }
+
+        fn window(messages: Vec<Value>, has_earlier: bool) -> Option<crate::api::BranchWindow> {
+            Some(serde_json::from_value(json!({"messages": messages, "seq": "e1.50", "has_earlier": has_earlier})).unwrap())
+        }
+
+        fn held(rt: &rune::Runtime<State>) -> Vec<String> {
+            rt.state.timeline.as_ref().map(|t| t.messages.iter().map(|m| m.id.clone()).collect()).unwrap_or_default()
+        }
+
+        const CHIEF: &str = "/tmp/anvil-fixture/chief.sock";
+
+        #[test]
+        fn a_lead_reads_its_newest_window_once_the_selection_holds() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            assert!(reads(&rt, "message.branch_path").is_empty(), "nothing before the selection holds");
+            rt.frame(DWELL + 0.05);
+            assert_eq!(reads(&rt, "message.branch_path"), [(CHIEF.to_string(), json!({"session_id": "lead-lint", "limit": 200}))]);
+            rt.frame(1.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "one read for the selection");
+        }
+
+        #[test]
+        fn a_closed_lead_reads_its_timeline_too() {
+            let mut rt = runtime(Target::Closed("lead-tidepool".into()));
+            rt.frame(DWELL + 0.05);
+            assert_eq!(reads(&rt, "message.branch_path"), [(CHIEF.to_string(), json!({"session_id": "lead-tidepool", "limit": 200}))]);
+        }
+
+        #[test]
+        fn moving_away_drops_the_timeline() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "Hi")], false),
+                }],
+            );
+            assert_eq!(held(&rt), ["m1"]);
+            rt.state.select(Some(Target::Question(41)));
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.timeline.is_none());
+        }
+
+        #[test]
+        fn show_earlier_reads_before_the_oldest_held_message_and_prepends() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m3", "lead-lint", 30, "Three"), message("m4", "lead-lint", 40, "Four")], true),
+                }],
+            );
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.show_earlier());
+            assert_eq!(
+                reads(&rt, "message.branch_path")[1],
+                (CHIEF.to_string(), json!({"session_id": "lead-lint", "limit": 200, "before": "m3"}))
+            );
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.show_earlier());
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "one earlier read at a time");
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: Some("m3".into()),
+                    window: window(vec![message("m1", "lead-lint", 10, "One"), message("m2", "lead-lint", 20, "Two")], false),
+                }],
+            );
+            assert_eq!(held(&rt), ["m1", "m2", "m3", "m4"]);
+            assert!(!rt.state.timeline.as_ref().unwrap().has_earlier);
+        }
+
+        #[test]
+        fn a_working_lead_reads_once_its_stream_opens_and_takes_its_streamed_messages() {
+            let mut rt = runtime(Target::Lead("lead-gate".into()));
+            rt.state.followed = Default::default();
+            rt.frame(DWELL + 0.05);
+            assert_eq!(reads(&rt, "message.list").len(), 1);
+            assert!(reads(&rt, "message.branch_path").is_empty(), "the window waits for the stream, so nothing falls between them");
+            feed(&mut rt, vec![Update::Messages { lead: "lead-gate".into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }]);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-gate".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-gate", 10, "Mapping")], false),
+                }],
+            );
+            let posted = |value: Value| {
+                let message: crate::api::Message = serde_json::from_value(value).unwrap();
+                Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&message), Box::new(message)) }
+            };
+            feed(
+                &mut rt,
+                vec![
+                    posted(message("m2", "lead-gate", 20, "Writing owners.yaml")),
+                    posted(message("m1", "lead-gate", 10, "Mapped the gates")),
+                ],
+            );
+            assert_eq!(held(&rt), ["m1", "m2"]);
+            let first = &rt.state.timeline.as_ref().unwrap().messages[0];
+            assert_eq!(first.parts[0], crate::api::Part::Text("Mapped the gates".into()), "an update replaces the held copy");
+            feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Deleted("m2".into()) }]);
+            assert_eq!(held(&rt), ["m1"]);
+        }
+
+        #[test]
+        fn opening_a_trimmed_row_reads_its_message_whole_once() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let call = json!({"id": "m1", "role": "assistant", "session_id": "lead-lint", "created_at": 10, "parts": [
+                {"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{\"command\":\"go test\"}", "finished": true}}]});
+            let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "trimmed": true, "parts": [
+                {"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok (cut)"}}]});
+            feed(
+                &mut rt,
+                vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![call, result.clone()], false) }],
+            );
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            assert_eq!(reads(&rt, "message.get"), [(CHIEF.to_string(), json!({"id": "m2"}))]);
+            let mut whole = result;
+            whole["trimmed"] = json!(false);
+            whole["parts"][0]["data"]["content"] = json!("ok, every line");
+            feed(
+                &mut rt,
+                vec![Update::Whole { lead: "lead-lint".into(), id: "m2".into(), message: Some(serde_json::from_value(whole).unwrap()) }],
+            );
+            let held = &rt.state.timeline.as_ref().unwrap().messages[1];
+            assert!(!held.trimmed);
+            assert!(matches!(&held.parts[0], crate::api::Part::ToolResult(r) if r.content == "ok, every line"));
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.toggle_tool("c1");
+                s.toggle_tool("c1");
+            });
+            assert_eq!(reads(&rt, "message.get").len(), 1, "a whole message isn't read again");
+        }
     }
 }
