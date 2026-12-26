@@ -30,7 +30,7 @@ type changeReader struct {
 func newChangeReader() changeReader { return changeReader{git: runGit, gh: runGH} }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return run(ctx, dir, "git", append(slices.Clone(gitsafe.Config), args...)...)
+	return run(ctx, dir, "git", append(append(slices.Clone(gitsafe.Config), "--literal-pathspecs"), args...)...)
 }
 
 func runGH(ctx context.Context, dir string, args ...string) (string, error) {
