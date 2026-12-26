@@ -273,14 +273,24 @@ fn recorded(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 /// What a closed lead touched across every run, from `lead.artifacts`: the PRs in `prs` the
-/// report's chips don't already show, then its own commits, then the files. None until a reply
-/// comes, and empty when it holds nothing to show. Memoised like `reported`, whose chips it reads.
+/// report's chips don't already show, then its own commits, then the files, under a quiet line
+/// when the reply is partial. None until a reply comes or the first read fails, which a quiet
+/// line says, and empty when a whole reply holds nothing to show. Memoised like `reported`, whose
+/// chips it reads.
 pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) -> Option<El> {
-    let artifacts = s.artifacts(lead)?;
+    let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
+    if artifacts.is_none() && !failed {
+        return None;
+    }
     let open = s.touched_files_open(lead);
     let key = format!("touched-{}", lead.session_id);
-    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open);
+    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, failed);
     Some(memo(key.clone(), deps, || {
+        let head = super::sheet::section("Touched", p).key("touched-head");
+        let note = |words: &str| text(words.to_string()).key("touched-note").font(sans(13.0, 400.0)).color(p.ink3).pb(4.0);
+        let Some(artifacts) = artifacts else {
+            return col().key(key).w_full().child(head).child(note(crate::touched::UNREAD));
+        };
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
         let in_report = |pr: &PullRequest| {
@@ -299,6 +309,9 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
             })
             .collect();
         let mut parts = Vec::new();
+        if artifacts.partial {
+            parts.push(note(crate::touched::PARTIAL));
+        }
         if !items.is_empty() {
             parts.push(read_chips("touched-pr", &items, prs, home, p));
         }
@@ -311,7 +324,7 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
         if parts.is_empty() {
             return col().key(key);
         }
-        col().key(key).w_full().child(super::sheet::section("Touched", p).key("touched-head")).children(parts)
+        col().key(key).w_full().child(head).children(parts)
     }))
 }
 

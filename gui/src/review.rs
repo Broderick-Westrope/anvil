@@ -29,6 +29,8 @@ pub struct Review {
     pub artifacts_whole_at: Option<f64>,
     /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
     pub artifacts_replies: u64,
+    /// Whether the last `lead.artifacts` read failed with no reply held.
+    pub artifacts_failed: bool,
     /// Whether the Touched files show past the first `touched::FILES_SHOWN`.
     pub files_open: bool,
 }

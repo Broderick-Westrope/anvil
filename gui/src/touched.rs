@@ -16,6 +16,12 @@ pub const FILES_SHOWN: usize = 8;
 /// clock: the read costs the host git and `gh`.
 pub const ARTIFACTS_FRESH: f64 = 60.0;
 
+/// Touched's quiet line under a partial reply.
+pub const PARTIAL: &str = "May be incomplete";
+
+/// Touched's quiet line when the first read failed: a later selection reads again.
+pub const UNREAD: &str = "Couldn't be read";
+
 impl State {
     /// The selected lead whose sheet has a Touched section: a closed one.
     fn touched_lead(&self) -> Option<&Lead> {
@@ -50,12 +56,13 @@ impl State {
     }
 
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
-    /// A failure keeps the last reply. A closed lead writes nothing more, so a partial reply
+    /// A failure keeps the last reply, and with none held says so. A closed lead writes nothing more, so a partial reply
     /// leaves a whole one alone, and over a partial one keeps its `changes`, `recorded` and `prs`
     /// where the new reply's are empty and adds its files to the new reply's.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let Some(review) = self.reviews.get_mut(lead) else { return false };
         review.artifacts_reading = false;
+        review.artifacts_failed = artifacts.is_none() && review.artifacts.is_none();
         let Some(mut reply) = artifacts else { return true };
         if !reply.partial {
             review.artifacts_whole_at = Some(self.clock);
@@ -82,6 +89,11 @@ impl State {
     /// How many replies have changed `lead`'s artifacts, for the memos that draw them.
     pub fn artifacts_replies(&self, lead: &Lead) -> u64 {
         self.reviews.get(&lead.session_id).map_or(0, |review| review.artifacts_replies)
+    }
+
+    /// Whether `lead`'s last read failed with no reply held.
+    pub fn artifacts_failed(&self, lead: &Lead) -> bool {
+        self.reviews.get(&lead.session_id).is_some_and(|review| review.artifacts_failed)
     }
 
     /// The last reply for `lead`.
@@ -203,6 +215,11 @@ mod tests {
     /// Whether `lead`'s sheet draws a Touched section.
     fn touched(rt: &rune::Runtime<State>, lead: &str) -> bool {
         rt.find(&format!("touched-{lead}")).is_some()
+    }
+
+    /// The quiet line under Touched, if one shows.
+    fn note(rt: &rune::Runtime<State>) -> Option<String> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-note")).and_then(|e| e.text)
     }
 
     fn tidepool() -> Target {
@@ -498,16 +515,57 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_first_read_leaves_the_section_out() {
+    fn a_failed_first_read_says_so_and_is_read_again_on_a_later_selection() {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);
         feed(&mut rt, "lead-tidepool", None);
-        assert!(!touched(&rt, "lead-tidepool"));
+        assert!(touched(&rt, "lead-tidepool"));
+        assert_eq!(note(&rt).as_deref(), Some(UNREAD));
+        assert!(file_rows(&rt).is_empty());
         reselect(&mut rt, tidepool());
         dwell(&mut rt);
         assert_eq!(reads(&rt).len(), 2, "a failed read is read again on the next selection");
         feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
-        assert!(touched(&rt, "lead-tidepool"), "the next reply shows");
+        assert_eq!(file_rows(&rt).len(), 1, "the next reply shows");
+        assert_eq!(note(&rt), None, "and the note goes");
+    }
+
+    #[test]
+    fn a_failed_read_over_a_reply_shows_the_reply_without_a_note() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
+        rt.frame(ARTIFACTS_FRESH);
+        reselect(&mut rt, tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", None);
+        assert_eq!(file_rows(&rt).len(), 1);
+        assert_eq!(note(&rt), None);
+    }
+
+    #[test]
+    fn a_partial_reply_says_it_may_be_incomplete() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut partial = files(&["/w/tidepool/sync.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-tidepool", Some(partial));
+        assert_eq!(note(&rt).as_deref(), Some(PARTIAL));
+        assert_eq!(file_rows(&rt).len(), 1);
+        rt.frame(1.0);
+        reselect(&mut rt, tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(files(&["/w/tidepool/sync.go"])));
+        assert_eq!(note(&rt), None, "a whole reply has no note");
+    }
+
+    #[test]
+    fn a_partial_reply_with_nothing_in_it_still_says_so() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(json!({"partial": true})));
+        assert!(touched(&rt, "lead-tidepool"));
+        assert_eq!(note(&rt).as_deref(), Some(PARTIAL));
     }
 
     #[test]
