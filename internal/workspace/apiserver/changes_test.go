@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -422,10 +423,39 @@ func TestAFileInASubdirectoryTheLeadRemovedIsADeletion(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(clone, "pkg")))
 	r := changeReader{git: runGit, gh: noPR}
 
-	got := r.changes(t.Context(), []string{filepath.Join(old, "b.go"), filepath.Join(old, "untracked.go")}, nil, leadTag)
+	require.NoError(t, os.WriteFile(filepath.Join(clone, "a.go"), []byte("package b\n"), 0o644))
+
+	got := r.changes(t.Context(), []string{filepath.Join(old, "untracked.go"), filepath.Join(old, "b.go"), filepath.Join(clone, "a.go")}, nil, leadTag)
 
 	require.Len(t, got, 1)
-	require.Equal(t, []api.ChangedFile{{Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+	require.Equal(t, []api.ChangedFile{{Path: "a.go", Added: 1, Deleted: 1}, {Path: "pkg/old/b.go", Deleted: 1}}, got[0].Files)
+}
+
+func TestWorktreesKeepListingTrackedFilesPastAnIndexGitCouldntRead(t *testing.T) {
+	t.Parallel()
+	var removed []string
+	for range 2 {
+		clone := clonedRepo(t)
+		gone := filepath.Join(clone, "gone")
+		require.NoError(t, os.MkdirAll(gone, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(gone, "a.go"), []byte("package gone\n"), 0o644))
+		gitIn(t, clone, "add", ".")
+		gitIn(t, clone, "commit", "-q", "-m", "add gone")
+		require.NoError(t, os.RemoveAll(gone))
+		removed = append(removed, filepath.Join(gone, "a.go"))
+	}
+	var lists atomic.Int32
+	git := func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "ls-files" && lists.Add(1) == 1 {
+			return "", errors.New("git ls-files: signal: killed")
+		}
+		return runGit(ctx, dir, args...)
+	}
+
+	got, err := changeReader{git: git, gh: noPR}.worktrees(t.Context(), removed)
+
+	require.ErrorContains(t, err, "list the tracked files of")
+	require.Len(t, got, 1)
 }
 
 func TestAWrittenFileNamedLikePathspecMagicSelectsOnlyItself(t *testing.T) {
