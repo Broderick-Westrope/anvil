@@ -1283,7 +1283,8 @@ mod headless {
     fn home_lines_count_as_seen_after_a_second_and_stay_until_the_next_coming_back() {
         let mut rt = runtime(None);
         assert!(texts(&rt).iter().any(|t| t == "Since you last looked"));
-        for want in ["@tidepool-sync", "finished; the chief closed it", "Fix tidepool sync dropping repos on slow fetches", "18m", "@dad-hero"]
+        for want in
+            ["@tidepool-sync", "finished; the chief closed it", "Fix tidepool sync dropping repos on slow fetches", "18m", "@dad-hero"]
         {
             assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
         }
@@ -1441,8 +1442,10 @@ mod headless {
         let mut rt = runtime(None);
         click(&mut rt, "home-lead-tidepool/settle");
         assert_eq!(marks(&rt), ["lead-tidepool"]);
-        rt.state
-            .viewed_arrived(("lead-tidepool".into(), activity_at(rt.state.home.lead("lead-tidepool").unwrap())), Some("unavailable".into()));
+        rt.state.viewed_arrived(
+            ("lead-tidepool".into(), activity_at(rt.state.home.lead("lead-tidepool").unwrap())),
+            Some("unavailable".into()),
+        );
         step(&mut rt, RETRY + 1.0);
         step(&mut rt, SEEN + 0.1);
         assert_eq!(marks(&rt).iter().filter(|m| *m == "lead-tidepool").count(), 2, "sent again after the retry wait");
