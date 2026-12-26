@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{Lead, LeadArtifacts, PullRequest};
+use crate::api::{DisplayState, Lead, LeadArtifacts, PullRequest};
 use crate::app::State;
 use crate::model::Target;
 
@@ -15,6 +15,9 @@ pub const FILES_SHOWN: usize = 8;
 /// How long after a whole reply a later selection doesn't read again, in seconds of the window
 /// clock: the read costs the host git and `gh`.
 pub const ARTIFACTS_FRESH: f64 = 60.0;
+
+/// How often, at most, a live lead is read again as it moves on, in seconds of the window clock.
+pub const LIVE_EVERY: f64 = 30.0;
 
 /// Touched's quiet line while the first read is out.
 pub const READING: &str = "Reading…";
@@ -33,6 +36,10 @@ pub struct Touched {
     /// The selection (its `chosen_at`) the last read went for, and whether that read is still out.
     pub asked: Option<f64>,
     pub reading: bool,
+    /// When the last read went, on the window clock, and the lead's activity time and state
+    /// then: a live lead that has moved on since is read again.
+    pub asked_at: Option<f64>,
+    pub asked_of: Option<(i64, DisplayState)>,
     /// When the last whole (not partial) reply came, on the window clock.
     pub whole_at: Option<f64>,
     /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
@@ -44,25 +51,37 @@ pub struct Touched {
 }
 
 impl State {
-    /// The selected lead whose sheet has a Touched section: a closed one.
+    /// The selected lead, open or closed: every lead's page has a Touched section.
     fn touched_lead(&self) -> Option<&Lead> {
         match self.selected.as_ref()? {
             Target::Closed(id) => self.home.lead(id),
+            Target::Lead(id) => self.model.lead(id),
             _ => None,
         }
     }
 
-    /// Reads what the selected closed lead touched once the selection has held: one read in
-    /// flight per lead, and again on a later selection unless a whole reply came within
-    /// [`ARTIFACTS_FRESH`]. True when it sent a read, so Touched says it's reading.
+    /// Whether `lead` can still write: open, so a newer read may hold more.
+    fn live(&self, lead: &str) -> bool {
+        self.model.lead(lead).is_some_and(|lead| lead.display_state != DisplayState::Closed)
+    }
+
+    /// Reads what the selected lead touched once the selection has held: one read in flight per
+    /// lead, and again on a later selection unless a whole reply came within [`ARTIFACTS_FRESH`],
+    /// or, for an open lead, once it has moved on (its activity time or state) since the last
+    /// read, at most every [`LIVE_EVERY`]. True when it sent a read, so Touched says it's reading.
     pub fn read_artifacts(&mut self) -> bool {
-        let Some((lead, chief)) = self.touched_lead().map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone())) else {
+        let Some((lead, chief, now)) = self
+            .touched_lead()
+            .map(|lead| (lead.session_id.clone(), lead.chief_session_id.clone(), (lead.last_activity_at, lead.display_state)))
+        else {
             return false;
         };
+        let live = self.live(&lead);
         let read = self.touched.get(&lead).is_none_or(|touched| {
-            !touched.reading
-                && touched.asked != Some(self.chosen_at)
-                && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH)
+            let selected = touched.asked != Some(self.chosen_at) && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH);
+            let moved =
+                live && touched.asked_of.is_some_and(|then| then != now) && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
+            !touched.reading && (selected || moved)
         });
         if !read || !self.dwelt() {
             return false;
@@ -72,26 +91,38 @@ impl State {
             .read(Call { socket, method: "lead.artifacts".into(), params: json!({"session_id": lead}) }, Read::Artifacts(lead.clone()));
         let touched = self.touched.entry(lead).or_default();
         touched.asked = Some(self.chosen_at);
+        touched.asked_at = Some(self.clock);
+        touched.asked_of = Some(now);
         touched.reading = true;
         true
     }
 
     /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
     /// A failure keeps the last reply, and with none held says so. A closed lead writes nothing
-    /// more, so a partial reply leaves a whole one alone; otherwise the latest reply replaces it.
+    /// more, so a partial reply leaves a whole one alone; an open lead's files may have grown, so
+    /// its latest reply replaces what's held, as any reply does otherwise.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
+        let live = self.live(lead);
         let Some(touched) = self.touched.get_mut(lead) else { return false };
         touched.reading = false;
         touched.failed = artifacts.is_none() && touched.artifacts.is_none();
         let Some(reply) = artifacts else { return true };
         if !reply.partial {
             touched.whole_at = Some(self.clock);
-        } else if touched.artifacts.as_ref().is_some_and(|last| !last.partial) {
+        } else if !live && touched.artifacts.as_ref().is_some_and(|last| !last.partial) {
             return true;
         }
         touched.artifacts = Some(reply);
         touched.replies += 1;
         true
+    }
+
+    /// When the selected live lead's next read is due, having moved on since its last.
+    pub fn artifacts_due(&self) -> Option<f64> {
+        let lead = self.touched_lead().filter(|lead| self.live(&lead.session_id))?;
+        let touched = self.touched.get(&lead.session_id).filter(|touched| !touched.reading)?;
+        let moved = touched.asked_of.is_some_and(|then| then != (lead.last_activity_at, lead.display_state));
+        moved.then_some(touched.asked_at? + LIVE_EVERY).filter(|due| *due > self.clock)
     }
 
     /// How many replies have changed `lead`'s artifacts, for the memos that draw them.
@@ -247,26 +278,93 @@ mod tests {
         assert_eq!(reads(&rt).len(), 1, "one read in flight");
     }
 
-    #[test]
-    fn a_done_lead_reads_nothing_and_its_sheet_has_no_touched_section() {
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
-        dwell(&mut rt);
-        rt.frame(1.0);
-        assert!(reads(&rt).is_empty(), "the review card already shows its changes");
-        rt.update(|s: &mut State, _: &mut rune::Tx| {
-            s.touched.entry("lead-lint".into()).or_default().artifacts =
-                Some(serde_json::from_value(files(&["/w/tally/lint.go"])).unwrap());
-        });
+    fn gate() -> Target {
+        Target::Lead("lead-gate".into())
+    }
+
+    /// Moves the working `lead-gate` on: newer activity at `at` ms.
+    fn gate_active_at(rt: &mut rune::Runtime<State>, at: i64) {
+        let lead = json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
+            "label": "Map deploy-gate owners from CODEOWNERS", "display_state": "working", "last_activity_at": at});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-gate".into(), data: lead, ..Default::default() };
+        rt.state.model.apply(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
         rt.frame(1.0 / 60.0);
-        assert!(!touched(&rt, "lead-lint"));
-        assert!(file_rows(&rt).is_empty());
     }
 
     #[test]
-    fn a_working_lead_reads_nothing() {
-        let mut rt = runtime(Target::Lead("lead-gate".into()));
+    fn an_open_lead_reads_what_it_touched_once_the_selection_holds() {
+        let mut rt = runtime(gate());
+        assert!(reads(&rt).is_empty(), "nothing read before the selection holds");
         dwell(&mut rt);
-        assert!(reads(&rt).is_empty());
+        assert_eq!(reads(&rt), [("/tmp/anvil-fixture/chief.sock".to_string(), json!({"session_id": "lead-gate"}))]);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        assert!(touched(&rt, "lead-gate"));
+        assert_eq!(file_rows(&rt).len(), 1);
+    }
+
+    #[test]
+    fn a_live_lead_is_read_again_when_it_moves_on_at_most_every_thirty_seconds() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 1);
+        gate_active_at(&mut rt, crate::fixture::NOW + 1_000);
+        assert_eq!(reads(&rt).len(), 1, "not while a read is out");
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        rt.frame(1.0);
+        assert_eq!(reads(&rt).len(), 1, "not within thirty seconds of the last read");
+        rt.frame(LIVE_EVERY);
+        assert_eq!(reads(&rt).len(), 2, "once thirty seconds have passed, since it moved on during the read");
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        rt.frame(LIVE_EVERY + 1.0);
+        assert_eq!(reads(&rt).len(), 2, "not when nothing changed");
+        gate_active_at(&mut rt, crate::fixture::NOW + 60_000);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(reads(&rt).len(), 3, "a change after the thirty seconds reads at once");
+    }
+
+    #[test]
+    fn a_live_lead_that_moves_on_within_thirty_seconds_wakes_the_window_for_the_next_read() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        gate_active_at(&mut rt, crate::fixture::NOW + 1_000);
+        let asked = rt.state.touched["lead-gate"].asked_at.expect("asked");
+        assert_eq!(rt.state.artifacts_due(), Some(asked + LIVE_EVERY));
+        feed(&mut rt, "lead-gate", None);
+        rt.frame(LIVE_EVERY);
+        assert_eq!(rt.state.artifacts_due(), None, "read again, so nothing is due");
+    }
+
+    #[test]
+    fn a_newer_partial_reply_replaces_a_whole_one_for_an_open_lead() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        gate_active_at(&mut rt, crate::fixture::NOW + 1_000);
+        rt.frame(LIVE_EVERY);
+        assert_eq!(reads(&rt).len(), 2);
+        let mut partial = files(&["/w/gate/later.go", "/w/gate/owners.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-gate", Some(partial.clone()));
+        assert_eq!(rt.state.touched["lead-gate"].artifacts, Some(serde_json::from_value(partial).unwrap()), "its files may have grown");
+        assert_eq!(file_rows(&rt).len(), 2);
+    }
+
+    #[test]
+    fn a_done_lead_shows_its_files_but_not_the_prs_its_review_card_shows() {
+        let mut rt = runtime(Target::Lead("lead-lint".into()));
+        dwell(&mut rt);
+        assert_eq!(reads(&rt).len(), 1, "a done lead is read too");
+        let mut artifacts = files(&["/w/tally/lint.go"]);
+        artifacts["changes"] = json!([{"repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/tally-lint",
+            "pr": {"number": 412, "url": "https://github.com/example/tally/pull/412", "state": "open"},
+            "commits": [{"sha": "4be1c0d9a2f37e6b8c5d0a1f2e3b4c5d6e7f8091", "subject": "Add the gate-owner lint rule as a warning", "pushed": true}]}]);
+        artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}]);
+        feed(&mut rt, "lead-lint", Some(artifacts));
+        assert!(touched(&rt, "lead-lint"));
+        assert_eq!(file_rows(&rt).len(), 1, "files still show");
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #7"], "the change's PR is on the review card");
+        assert!(rt.find("touched-change-0/commits").is_none(), "and so are its commits");
     }
 
     #[test]

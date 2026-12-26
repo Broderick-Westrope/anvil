@@ -367,6 +367,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.follow_selected();
     s.read_brief();
     changed |= s.read_artifacts();
+    if let Some(due) = s.artifacts_due() {
+        tx.wake_at(due);
+    }
     changed |= s.read_timeline();
     s.follow_chief();
     s.drop_stale_offer();

@@ -5,7 +5,7 @@ use rune::{El, Tx, col, memo, row, text};
 
 use super::fit::clipped;
 use super::review::{commit_list, folder, read_chips};
-use crate::api::{Lead, PullRequest, TouchedFile};
+use crate::api::{DisplayState, Lead, PullRequest, TouchedFile};
 use crate::app::State;
 use crate::copy::{self, CopyItem};
 use crate::paths;
@@ -24,7 +24,8 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     }
     let open = s.touched_files_open(lead);
     let key = format!("touched-{}", lead.session_id);
-    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, failed);
+    let on_card: Vec<String> = lead.changes.iter().filter_map(|change| change.pr.as_ref().map(|pr| pr.url.clone())).collect();
+    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, failed, lead.display_state.as_str(), on_card);
     Some(memo(key.clone(), deps, || {
         let head = super::sheet::section("Touched", p).key("touched-head");
         let note = |words: &str| text(words.to_string()).key("touched-note").font(sans(13.0, 400.0)).color(p.ink3).pb(4.0);
@@ -34,9 +35,11 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         };
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
+        let on_card = reading::change_prs(&lead.changes);
         let in_report = |pr: &PullRequest| {
             let url = pr.url.trim_end_matches('/');
             reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
+                || on_card.iter().any(|shown| shown.url.trim_end_matches('/').eq_ignore_ascii_case(url))
         };
         let prs = crate::touched::prs(artifacts);
         let items: Vec<ReadItem> = prs
@@ -51,7 +54,8 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         if !items.is_empty() {
             parts.push(read_chips("touched-pr", &items, &prs, true, home, p));
         }
-        for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
+        let reviewed = lead.display_state == DisplayState::Done;
+        for (index, change) in artifacts.changes.iter().filter(|change| !reviewed && !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
         }
         if !artifacts.files.is_empty() {

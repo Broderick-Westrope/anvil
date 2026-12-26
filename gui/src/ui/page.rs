@@ -21,7 +21,7 @@ pub fn page(s: &State, lead: &Lead, closed: bool, p: &Palette) -> El {
         .w_full()
         .child(header(s, lead, p))
         .child(card)
-        .children(closed.then(|| super::touched::touched(s, lead, p)).flatten())
+        .children(super::touched::touched(s, lead, p))
         .children(super::timeline::timeline(s, lead, p))
 }
 
