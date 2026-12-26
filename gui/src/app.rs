@@ -2351,4 +2351,86 @@ mod tests {
     }
 
     at_each_size!(long_words_wrap_or_truncate_inside_their_boxes);
+
+    /// Toasts stand on the bar Brodie acts from next and cover nothing he reads: not the sheet's
+    /// scroll area (its title and headings) or the chief's messages, as far as either shows, nor
+    /// the queue's rows and group headings, the dock or a composer. Cases: a held answer with a
+    /// notice on a sheet, on a handled sheet (no dock), under the chief's overlay (and with a
+    /// seven-line draft), under the palette, and on home.
+    fn toasts_cover_no_title_heading_or_bar(size: (f32, f32), zoom: f32) {
+        type Case = (&'static str, fn(&mut State));
+        let cases: [Case; 6] = [
+            ("sheet", answer_held),
+            ("handled", |s| {
+                answer_held(s);
+                s.handled.open = true;
+                s.select(Some(Target::Handled(33)));
+            }),
+            ("sheet-chief", |s| {
+                answer_held(s);
+                s.chief_open = true;
+            }),
+            ("sheet-chief-draft", |s| {
+                answer_held(s);
+                s.chief_open = true;
+                s.composer = TextEdit::new("one\ntwo\nthree\nfour\nfive\nsix\nseven");
+            }),
+            ("sheet-palette", |s| {
+                answer_held(s);
+                s.toggle_palette();
+            }),
+            ("home", |s| {
+                answer_held(s);
+                s.select(None);
+            }),
+        ];
+        let clip = |a: [f32; 4], b: [f32; 4]| {
+            let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
+            [x, y, (a[0] + a[2]).min(b[0] + b[2]) - x, (a[1] + a[3]).min(b[1] + b[3]) - y]
+        };
+        let overlaps = |a: [f32; 4], b: [f32; 4]| {
+            let both = clip(a, b);
+            both[2] > 0.5 && both[3] > 0.5
+        };
+        let mut covered = Vec::new();
+        for (name, setup) in cases {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.update(|s: &mut State, _: &mut Tx| {
+                fixture::stretched(|| setup(s));
+                s.sizes.zoom = zoom;
+                s.actions.say("Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890", s.clock);
+            });
+            rt.frame(0.0);
+            rt.frame(1.0);
+            assert_eq!(rt.zoom(), crate::sizing::effective_zoom(zoom, size.0));
+            if name == "handled" {
+                assert_eq!(rt.state.selected, Some(Target::Handled(33)), "the handled sheet shows");
+            }
+            let elements = rt.elements();
+            let key = |e: &rune::ElementInfo| e.key.clone().unwrap_or_default();
+            let chief = elements.iter().find(|e| key(e) == "chief-pane" && !e.exiting).map(|e| e.rect);
+            let shown = |e: &rune::ElementInfo| match chief {
+                Some(chief) if key(e).starts_with("focus-") => [e.rect[0], e.rect[1], e.rect[2].min(chief[0] - e.rect[0]), e.rect[3]],
+                _ => e.rect,
+            };
+            let read = |k: &str| ["queue", "dock", "chief-compose", "chief-msgs"].contains(&k) || k.starts_with("focus-scroll");
+            let cards: Vec<_> = elements.iter().filter(|e| matches!(e.key.as_deref(), Some("toast" | "toast-notice"))).collect();
+            assert_eq!(cards.len(), 2, "{name}: every toast shows");
+            for card in &cards {
+                for other in elements.iter().filter(|e| !e.exiting && read(&key(e))) {
+                    let k = key(other);
+                    if overlaps(card.rect, shown(other)) {
+                        covered.push(format!("{name} at {size:?} x{zoom}: {:?} {:?} covers {k} {:?}", card.key, card.rect, shown(other)));
+                    }
+                }
+                if card.rect[1] < 0.0 || card.rect[1] + card.rect[3] > size.1 / rt.zoom() + 0.5 {
+                    covered.push(format!("{name} at {size:?} x{zoom}: {:?} {:?} leaves the window", card.key, card.rect));
+                }
+            }
+        }
+        assert!(covered.is_empty(), "{covered:#?}");
+    }
+
+    at_each_size!(toasts_cover_no_title_heading_or_bar);
 }
