@@ -142,7 +142,8 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	work, err := s.leadWork(readCtx, p.SessionID)
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
 	reports, reportsErr := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
-	if err = errors.Join(err, reportsErr); err != nil {
+	err = errors.Join(err, reportsErr)
+	if err != nil {
 		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
 		out.Partial = true
 	}
