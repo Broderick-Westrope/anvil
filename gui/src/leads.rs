@@ -389,9 +389,10 @@ mod tests {
             .map(|n| json!({"id": format!("x{n}"), "role": "assistant", "session_id": "lead-gate", "created_at": 1,
                 "parts": [{"type": "tool_call", "data": {"id": format!("xc{n}"), "name": "bash", "input": json!({"command": "true", "description": format!("Extra step {n}")}).to_string(), "finished": true}}]}))
             .collect();
-        let news = more
-            .into_iter()
-            .map(|m| Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&serde_json::from_value(m).unwrap())) });
+        let news = more.into_iter().map(|m| {
+            let message: crate::api::Message = serde_json::from_value(m).unwrap();
+            Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&message), Box::new(message)) }
+        });
         feed(&mut rt, news.collect());
         assert!(!texts(&rt).iter().any(|t| t == "Find **/CODEOWNERS"), "the oldest line is past the latest five");
         assert!(texts(&rt).iter().any(|t| t == "Show all 11"));
