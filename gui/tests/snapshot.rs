@@ -62,6 +62,7 @@ fn every_scene_renders_a_full_window() {
         "home-compaction",
         "home-quiet",
         "home-closed-sheet",
+        "lead-timeline",
         "today",
         "today-sheet",
         "away-selected",

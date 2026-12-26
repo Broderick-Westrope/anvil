@@ -724,6 +724,15 @@ pub fn spec() -> AppSpec<State> {
                     Some(crate::unread::Mark { chief: "chief-topics".into(), id: "before".into(), at: before, read_at: before });
             }),
             ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-tidepool".into())))),
+            ("lead-timeline", |s| {
+                scene(s, Some(Target::Lead("lead-lint".into())));
+                let mut timeline = fixture::lint_timeline();
+                timeline.open.extend(["turn:m1", "turn:m15", "brief:m1"].map(String::from));
+                timeline.open.extend(["c-edit", "c-test", "c-review", "c-count", "c-glob"].map(crate::timeline::tool_key));
+                s.timeline = Some(timeline);
+                let at = ui::sheet_scroll_key(&Target::Lead("lead-lint".into()));
+                s.sheet_scroll.borrow_mut().insert(at, 1700.0);
+            }),
             ("away-selected", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 s.presence.input_at = fixture::NOW - home::IDLE;
@@ -1001,6 +1010,7 @@ mod tests {
             ("ask-plain", Target::Question(62)),
             ("permission-followup", Target::Permission("perm-1".into())),
             ("today-sheet", Target::Lead("lead-lint".into())),
+            ("lead-timeline", Target::Lead("lead-lint".into())),
         ];
         let spec = spec();
         for (name, target) in want {

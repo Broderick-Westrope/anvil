@@ -13,6 +13,12 @@ use crate::model::Target;
 use crate::readable;
 use crate::transcript::SessionNews;
 
+/// An opened row's note while its trimmed output is read whole.
+pub const READING_WHOLE: &str = "Output cut short; reading it whole…";
+
+/// An opened row's note when its trimmed output couldn't be read whole.
+pub const UNREAD_WHOLE: &str = "Output cut short; the whole of it couldn't be read";
+
 /// How many messages a window asks for.
 pub const LIMIT: usize = 200;
 
@@ -1293,6 +1299,107 @@ mod tests {
                 s.toggle_tool("c1");
             });
             assert_eq!(reads(&rt, "message.get").len(), 1, "a whole message isn't read again");
+        }
+    }
+    mod draws {
+        use rune::{App, Env};
+
+        use crate::app::{State, spec};
+        use crate::model::Target;
+
+        fn runtime(target: Target) -> rune::Runtime<State> {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 4000.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.state.select(Some(target));
+            rt.state.timeline = Some(crate::fixture::lint_timeline());
+            rt.frame(0.0);
+            rt.frame(1.0 / 60.0);
+            rt
+        }
+
+        fn texts(rt: &rune::Runtime<State>) -> Vec<String> {
+            rt.elements().into_iter().filter_map(|e| e.text).collect()
+        }
+
+        fn press(rt: &mut rune::Runtime<State>, key: &str) {
+            rt.click(key);
+            rt.frame(1.0 / 60.0);
+        }
+
+        fn lint() -> Target {
+            Target::Lead("lead-lint".into())
+        }
+
+        #[test]
+        fn a_done_sheet_ends_with_the_timeline_and_its_run_markers() {
+            let rt = runtime(lint());
+            assert!(rt.find("timeline-lead-lint").is_some());
+            let all = texts(&rt);
+            let time = |minutes: i64| crate::ui::clock(crate::fixture::NOW - minutes * 60_000);
+            assert!(all.contains(&format!("Run 1 · {}", time(120))), "{all:?}");
+            assert!(all.contains(&format!("Run 2 · resumed by the chief · {}", time(40))), "{all:?}");
+            assert!(all.iter().any(|t| t.starts_with("Brodie wants `gate-owner` to be an error")), "the resume's first line");
+            assert!(all.iter().any(|t| t.starts_with("Four gates lack an owner now")), "the latest text shows: {all:?}");
+        }
+
+        #[test]
+        fn a_folded_turn_opens_its_rows_in_place_and_a_row_opens_to_its_detail() {
+            let mut rt = runtime(lint());
+            assert!(rt.find("tl-fold-m1").is_some());
+            assert!(rt.find("tl-tool-c-test").is_none(), "folded behind the summary");
+            press(&mut rt, "tl-fold-m1");
+            assert!(rt.find("tl-tool-c-test").is_some());
+            let all = texts(&rt);
+            assert!(all.contains(&"q12 answered: Start it as a warning; promote it on 15 Jan.".to_string()), "{all:?}");
+            assert!(all.contains(&"You".to_string()), "Brodie's steer is his");
+            press(&mut rt, "tl-tool-c-test");
+            assert!(rt.find("tl-tool-c-test/detail").is_some());
+            assert!(texts(&rt).iter().any(|t| t.contains("rules_test.go:41")));
+        }
+
+        #[test]
+        fn the_summary_line_counts_what_it_folds() {
+            let rt = runtime(lint());
+            let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tl-fold-m1/parts")).and_then(|e| e.text);
+            assert_eq!(
+                line.as_deref().map(|l| l.split(" · ").take(3).collect::<Vec<_>>().join(" · ")),
+                Some("4 tools · 1 agent · 1 failed".into())
+            );
+        }
+
+        #[test]
+        fn opening_a_trimmed_row_reads_it_whole() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m15");
+            press(&mut rt, "tl-tool-c-count");
+            let reads: Vec<_> = rt.state.actions.reads().iter().filter(|c| c.method == "message.get").map(|c| c.params.clone()).collect();
+            assert_eq!(reads, [serde_json::json!({"id": "m17"})]);
+            assert!(texts(&rt).contains(&super::super::READING_WHOLE.to_string()));
+        }
+
+        #[test]
+        fn show_earlier_shows_while_older_messages_exist() {
+            let mut rt = runtime(lint());
+            assert!(rt.find("timeline-earlier").is_none());
+            rt.state.timeline.as_mut().unwrap().has_earlier = true;
+            rt.state.timeline.as_mut().unwrap().version += 1;
+            rt.frame(1.0 / 60.0);
+            press(&mut rt, "timeline-earlier");
+            let reads: Vec<_> =
+                rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
+            assert_eq!(reads, [serde_json::json!({"session_id": "lead-lint", "limit": 200, "before": "m1"})]);
+        }
+
+        #[test]
+        fn a_closed_sheet_shows_its_timeline() {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 4000.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.state.select(Some(Target::Closed("lead-tidepool".into())));
+            let mut timeline = crate::fixture::lint_timeline();
+            timeline.lead = "lead-tidepool".into();
+            rt.state.timeline = Some(timeline);
+            rt.frame(0.0);
+            assert!(rt.find("timeline-lead-tidepool").is_some());
         }
     }
 }

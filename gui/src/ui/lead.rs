@@ -14,8 +14,9 @@ use crate::theme::{self, Palette, mono, sans, serif};
 use crate::time::clock;
 use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
+/// A lead's sheet by its state, with its timeline at the foot.
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
-    match lead.display_state {
+    let sheet = match lead.display_state {
         DisplayState::Error => failed(s, lead, p),
         DisplayState::Done => super::review::done(s, lead, p),
         DisplayState::Working
@@ -24,7 +25,8 @@ pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
         | DisplayState::Idle
         | DisplayState::Closed
         | DisplayState::Unknown => running(s, lead, p),
-    }
+    };
+    sheet.children(super::timeline::timeline(s, lead, p))
 }
 
 fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
@@ -378,4 +380,5 @@ pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
         .w_full()
         .child(super::review::reported(s, lead, "closed-result", word, word, &prs, p))
         .children(super::touched::touched(s, lead, p))
+        .children(super::timeline::timeline(s, lead, p))
 }

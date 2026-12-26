@@ -14,6 +14,7 @@ mod review;
 mod settings;
 mod sheet;
 mod shell;
+mod timeline;
 mod today;
 mod touched;
 
