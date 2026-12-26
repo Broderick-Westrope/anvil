@@ -550,7 +550,7 @@ pub fn lint_timeline() -> crate::timeline::Timeline {
     let mut trimmed =
         message("m17", "tool", "message", 39, vec![result("c-count", "bash", "4\n(cut: 4 KB of gate names follow)", false, 39)]);
     trimmed["trimmed"] = json!(true);
-    let window = json!({"seq": "e1.60", "has_earlier": false, "runs": [
+    let mut window = json!({"seq": "e1.60", "has_earlier": false, "runs": [
         {"call_id": "call-lint-1", "kind": "new", "state": "completed", "created_at": secs(120), "finished_at": secs(62), "cost": 1.80},
         {"call_id": "call-lint-2", "kind": "resume", "state": "completed", "created_at": secs(40), "finished_at": secs(36), "cost": 0.61}
     ], "messages": [
@@ -573,6 +573,9 @@ pub fn lint_timeline() -> crate::timeline::Timeline {
         trimmed,
         message("m18", "assistant", "message", 36, vec![text("Four gates lack an owner now, so `gate-owner` is an error from today."), finish("end_turn")]),
     ]});
+    for (at, message) in window["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
+        message["call_id"] = json!(if at < 14 { "call-lint-1" } else { "call-lint-2" });
+    }
     let window: crate::api::BranchWindow = serde_json::from_value(stretch(window)).expect("fixture timeline");
     let mut timeline = crate::timeline::Timeline::new("lead-lint");
     timeline.take_newest(window);

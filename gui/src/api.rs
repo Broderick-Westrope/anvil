@@ -444,8 +444,11 @@ pub struct Message {
     pub parts: Vec<Part>,
     pub created_at: i64,
     pub updated_at: i64,
-    /// `message.branch_path` cut a tool result in it short; `message.get` reads it whole.
+    /// `message.branch_path` cut it short (a tool result's output, data or metadata, or a tool
+    /// call's large input, left `{}`); `message.get` reads it whole.
     pub trimmed: bool,
+    /// The run (task call) it belongs to, in a `message.branch_path` window; empty elsewhere.
+    pub call_id: String,
 }
 
 /// The parts of a message this client reads; any other type decodes as `Other`.

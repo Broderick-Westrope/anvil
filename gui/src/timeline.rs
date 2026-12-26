@@ -300,19 +300,23 @@ pub fn who(source: &str) -> Who {
 }
 
 /// Where a run starts: its number from 1, who resumed it (none for the first), when (Unix ms) and
-/// the first line of what it was started or resumed with.
+/// the first line of what it was started or resumed with; or, `continued`, a run whose start lies
+/// before the window held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub run: usize,
     pub by: Option<Who>,
     pub at: i64,
     pub line: String,
+    pub continued: bool,
 }
 
 impl Marker {
-    /// "Run 2 · resumed by the chief · 14:02", with `time` the marker's time as shown.
+    /// "Run 2 · resumed by the chief · 14:02", with `time` the marker's time as shown, or "Run 2
+    /// (continued)".
     pub fn heading(&self, time: &str) -> String {
         match self.by {
+            _ if self.continued => format!("Run {} (continued)", self.run),
             Some(by) => format!("Run {} · resumed by {} · {time}", self.run, by.by()),
             None => format!("Run {} · {time}", self.run),
         }
@@ -510,12 +514,33 @@ fn text_of(message: &Message) -> String {
     texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The run `message` opens, by its place in `runs` (oldest first), and its injection: a resume
-/// whose call is a run after the first.
-fn opens_run<'a>(message: &'a Message, runs: &[Run]) -> Option<(usize, &'a Injection)> {
-    injections(message)
-        .filter(|inj| inj.kind == "resume")
-        .find_map(|inj| runs.iter().position(|run| run.call_id == inj.call_id).filter(|at| *at > 0).map(|at| (at, inj)))
+/// Whether `messages[at]` belongs to another run than the message before it, by `call_id`.
+fn new_run(messages: &[Message], at: usize) -> bool {
+    let call = messages[at].call_id.as_str();
+    !call.is_empty() && (at == 0 || messages[at - 1].call_id != call)
+}
+
+/// The marker over the turn starting at `messages[start]`: run 1 at the brief when the window
+/// starts the session (`whole`), and wherever `call_id` moves to another of `runs` (oldest
+/// first), resumed by whoever a resume prompt there names, else continued from before the
+/// window when it's the window's first message.
+fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Option<Marker> {
+    let opener = &messages[start];
+    if start == 0 && whole && role(opener) == Role::Human {
+        let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
+        return Some(Marker { run: 1, by: None, at, line: readable::first_line(&text_of(opener)), continued: false });
+    }
+    if !new_run(messages, start) {
+        return None;
+    }
+    let run = runs.iter().position(|run| run.call_id == opener.call_id)?;
+    let at = if runs[run].created_at > 0 { runs[run].created_at } else { opener.created_at } * 1000;
+    let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
+    Some(match injections(opener).find(|inj| inj.kind == "resume") {
+        Some(inj) => Marker { by: Some(who(&inj.source)), line: readable::first_line(&inj.text), ..marker },
+        None if start == 0 => Marker { continued: true, ..marker },
+        None => Marker { line: readable::first_line(&text_of(opener)), ..marker },
+    })
 }
 
 /// Splits `messages` (oldest first) into turns. `whole` says they start at the session's first
@@ -534,7 +559,7 @@ pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bo
         .collect();
     let mut bounds: Vec<usize> = Vec::new();
     for (at, message) in messages.iter().enumerate() {
-        if at == 0 || starts_turn(&messages[at - 1], message) || opens_run(message, &runs).is_some() {
+        if at == 0 || starts_turn(&messages[at - 1], message) || new_run(messages, at) {
             bounds.push(at);
         }
     }
@@ -545,7 +570,8 @@ pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bo
         .map(|(n, &start)| {
             let end = bounds.get(n + 1).copied().unwrap_or(messages.len());
             let last = n + 1 == count;
-            turn(&messages[start..end], start == 0 && whole, &runs, &results, last, running)
+            let marker = marker(messages, start, whole, &runs);
+            turn(&messages[start..end], start == 0 && whole, marker, &results, last, running)
         })
         .collect()
 }
@@ -553,7 +579,7 @@ pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bo
 fn turn<'a>(
     messages: &'a [Message],
     first: bool,
-    runs: &[Run],
+    marker: Option<Marker>,
     results: &BTreeMap<&str, (&'a ToolResult, &'a Message)>,
     last: bool,
     running: bool,
@@ -610,17 +636,6 @@ fn turn<'a>(
             head_len = items.len();
         }
     }
-    let marker = if first && role(opener) == Role::Human {
-        let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
-        Some(Marker { run: 1, by: None, at, line: readable::first_line(&text_of(opener)) })
-    } else {
-        opens_run(opener, runs).map(|(at, inj)| Marker {
-            run: at + 1,
-            by: Some(who(&inj.source)),
-            at: if runs[at].created_at > 0 { runs[at].created_at } else { opener.created_at } * 1000,
-            line: readable::first_line(&inj.text),
-        })
-    };
     let key = opener.id.as_str();
     let duration_ms = duration(messages);
     let unloaded = matches!(role(opener), Role::Assistant | Role::Tool | Role::Other);
@@ -822,7 +837,7 @@ mod tests {
     }
 
     fn injection(source: &str, kind: &str, t: &str, call_id: &str) -> Message {
-        msg(
+        let mut message = msg(
             &format!("inj-{call_id}-{kind}"),
             "user",
             "subagent_injection",
@@ -831,7 +846,14 @@ mod tests {
                 text(&format!("<injected_message source=\"{source}\">{t}</injected_message>")),
                 json!({"type": "injection", "data": {"source": source, "kind": kind, "text": t, "call_id": call_id}}),
             ],
-        )
+        );
+        message.call_id = call_id.to_string();
+        message
+    }
+
+    /// `messages`, each marked as run `call_id`'s.
+    fn in_run(messages: Vec<Message>, call_id: &str) -> Vec<Message> {
+        messages.into_iter().map(|m| Message { call_id: call_id.to_string(), ..m }).collect()
     }
 
     fn brief() -> Message {
@@ -952,7 +974,7 @@ mod tests {
 
     #[test]
     fn a_steer_mid_run_stays_in_its_turn_and_is_labelled_brodies() {
-        let mut messages = finished_run();
+        let mut messages = in_run(finished_run(), "call-1");
         messages.insert(3, injection("human", "steer", "Skip the vendored gates", "call-1"));
         let turns = turns(&messages, &[], true, false);
         assert_eq!(turns.len(), 1);
@@ -972,23 +994,63 @@ mod tests {
 
     #[test]
     fn the_brief_opens_run_1_and_a_matching_resume_opens_the_next() {
-        let mut messages = finished_run();
+        let mut messages = in_run(finished_run(), "call-1");
         messages.push(injection("orchestrator", "resume", "Promote the rule to an error\nonce the backlog is under five", "call-2"));
         messages.push(msg("m7", "assistant", "message", 2_010, vec![text("Promoted."), finish("end_turn")]));
         let runs = [run("call-1", 1_000), run("call-2", 2_005)];
         let turns = turns(&messages, &runs, true, false);
         assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].marker, Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into() }));
+        assert_eq!(turns[0].marker, Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into(), continued: false }));
         assert_eq!(
             turns[1].marker,
-            Some(Marker { run: 2, by: Some(Who::Chief), at: 2_005_000, line: "Promote the rule to an error".into() })
+            Some(Marker { run: 2, by: Some(Who::Chief), at: 2_005_000, line: "Promote the rule to an error".into(), continued: false })
         );
         assert_eq!(texts(&turns[1].head), ["The chief: Promote the rule to an error\nonce the backlog is under five"]);
     }
 
     #[test]
+    fn a_window_that_starts_mid_run_heads_it_as_continued() {
+        let messages = in_run(finished_run(), "call-2");
+        let runs = [run("call-1", 1_000), run("call-2", 1_005)];
+        let turns = turns(&messages[1..], &runs, false, false);
+        let marker = turns[0].marker.clone().expect("a marker");
+        assert_eq!((marker.run, marker.by, marker.continued), (2, None, true));
+        assert_eq!(marker.heading("14:02"), "Run 2 (continued)");
+    }
+
+    #[test]
+    fn a_new_call_without_a_resume_prompt_still_opens_its_run() {
+        let mut messages = in_run(finished_run(), "call-1");
+        let mut retry = in_run(
+            vec![
+                msg("r1", "user", "message", 3_000, vec![text("Carry on from where the host restarted.")]),
+                msg("r2", "assistant", "message", 3_010, vec![text("Carried on."), finish("end_turn")]),
+            ],
+            "call-2",
+        );
+        messages.append(&mut retry);
+        let runs = [run("call-1", 1_000), run("call-2", 2_990)];
+        let turns = turns(&messages, &runs, true, false);
+        let marker = turns.last().unwrap().marker.clone().expect("a marker");
+        assert_eq!((marker.run, marker.by, marker.continued, marker.at), (2, None, false, 2_990_000));
+        assert_eq!(marker.heading("14:02"), "Run 2 · 14:02");
+    }
+
+    #[test]
+    fn a_window_that_starts_on_a_resume_heads_it_as_resumed() {
+        let messages = vec![
+            injection("human", "resume", "Promote it", "call-2"),
+            msg("m7", "assistant", "message", 2_010, vec![text("Promoted."), finish("end_turn")]),
+        ];
+        let messages = in_run(messages, "call-2");
+        let turns = turns(&messages, &[run("call-1", 1_000), run("call-2", 2_005)], false, false);
+        let marker = turns[0].marker.clone().expect("a marker");
+        assert_eq!((marker.run, marker.by, marker.continued), (2, Some(Who::You), false));
+    }
+
+    #[test]
     fn a_marker_reads_who_resumed_the_run() {
-        let resumed = Marker { run: 2, by: Some(Who::Chief), at: 0, line: String::new() };
+        let resumed = Marker { run: 2, by: Some(Who::Chief), at: 0, line: String::new(), continued: false };
         assert_eq!(resumed.heading("14:02"), "Run 2 · resumed by the chief · 14:02");
         assert_eq!(Marker { by: Some(who("human")), ..resumed.clone() }.heading("14:02"), "Run 2 · resumed by you · 14:02");
         assert_eq!(Marker { run: 1, by: None, ..resumed }.heading("09:10"), "Run 1 · 09:10");
