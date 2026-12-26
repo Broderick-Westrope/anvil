@@ -287,6 +287,17 @@ func TestAQuestionReachesTheChiefAndItsAnswerReachesTheLead(t *testing.T) {
 	require.True(t, call.Background, "the answer resumed the lead as a background call")
 }
 
+func TestAnAskedQuestionsIDIsInItsResultsMetadata(t *testing.T) {
+	f := newLeadQuestionFixture(t)
+
+	resp := runTool(t, f.roleTool(t, config.AgentLead, chiefDepth-1, AskChiefToolName), f.leadID, map[string]string{"question": "Which branch?"})
+
+	require.False(t, resp.IsError, resp.Content)
+	id, err := strconv.ParseInt(askedID.FindStringSubmatch(resp.Content)[1], 10, 64)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"question_id":%d}`, id), resp.Metadata)
+}
+
 func TestQuestionToolsBelongToTheirRoles(t *testing.T) {
 	t.Parallel()
 	names := func(ts []fantasy.AgentTool) []string {
