@@ -77,6 +77,7 @@ func TestReportTextOfTextThatIsNoNotice(t *testing.T) {
 	require.Equal(t, "Done.", ReportText("Done.\n\nsubagent_id: lead-ferry"))
 	require.Equal(t, "Done.", ReportText("Done."))
 	require.Empty(t, ReportText("\n\nsubagent_id: lead-ferry"), "a section can open the text")
+	require.Empty(t, ReportText("\n\n"+injectedHeader+"\n- steer"), "an appended section can open the text")
 	require.Empty(t, ReportText(""))
 	require.Equal(t, "Done.\n\nrecovered after 2 transient failures: a, b\n\nthen https://github.com/tally/ferry/pull/7",
 		ReportText("Done.\n\nrecovered after 2 transient failures: a, b\n\nthen https://github.com/tally/ferry/pull/7"), "a recovery line comes before every other section")

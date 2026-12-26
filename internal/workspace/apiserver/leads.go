@@ -139,13 +139,13 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	if err != nil {
 		return api.LeadArtifacts{}, err
 	}
-	work, walkErr := s.leadWork(readCtx, p.SessionID)
+	work, err := s.leadWork(readCtx, p.SessionID)
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
 	reports, reportsErr := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
-	if err := errors.Join(walkErr, reportsErr); err != nil {
+	if err = errors.Join(err, reportsErr); err != nil {
 		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
+		out.Partial = true
 	}
-	partial := walkErr != nil || reportsErr != nil
 	if readCtx.Err() != nil {
 		out.Partial = true
 		return out, nil
@@ -165,7 +165,7 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
 	out.PRs = prs
 	prUnknown := slices.ContainsFunc(changes, func(c api.LeadChange) bool { return c.PRError != "" })
-	out.Partial = partial || readErr != nil || prErr != nil || prUnknown || readCtx.Err() != nil
+	out.Partial = out.Partial || readErr != nil || prErr != nil || prUnknown || readCtx.Err() != nil
 	return out, nil
 }
 

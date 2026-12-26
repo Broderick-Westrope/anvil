@@ -465,3 +465,13 @@ func TestALeadsArtifactsLookUpAPRByItsLatestMention(t *testing.T) {
 	require.Equal(t, api.PullRequest{Number: 1, URL: "https://github.com/tally/ferry/pull/1", State: "merged", Base: "main", Checks: "success", ReviewDecision: "approved"}, got.PRs[0], "listed where first named")
 	require.Equal(t, api.PullRequest{Number: 2, URL: "https://github.com/tally/ferry/pull/2"}, got.PRs[1])
 }
+
+func TestALeadsArtifactsSkipAPRNumberTooLargeToRead(t *testing.T) {
+	h := startChiefWith(t, apiserver.RunGit, ghByArg(nil), 0)
+	_, leadID := chiefWithLead(t, h)
+	leadReport(t, h, leadID, "msg-2$$call-2", "https://github.com/tally/ferry/pull/99999999999999999999 https://github.com/tally/ferry/pull/7", 200)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Equal(t, []api.PullRequest{{Number: 7, URL: "https://github.com/tally/ferry/pull/7"}}, got.PRs)
+}
