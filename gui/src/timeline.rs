@@ -459,13 +459,14 @@ fn injections(message: &Message) -> impl Iterator<Item = &Injection> {
 }
 
 fn role(message: &Message) -> Role {
-    let ordinary = message.message_type.is_empty() || message.message_type == "message";
     match message.role.as_str() {
-        "user" if message.message_type == "subagent_injection" || injections(message).next().is_some() => Role::Injected,
-        "user" if message.message_type == "job_event" => Role::Injected,
-        "user" if ordinary => Role::Human,
+        "user" if message.message_type == "branch_summary" => Role::Human,
+        "user" if matches!(message.message_type.as_str(), "job_event" | "subagent_injection") || injections(message).next().is_some() => {
+            Role::Injected
+        }
+        "user" => Role::Human,
         "assistant" if message.message_type == "compaction" => Role::Compaction,
-        "assistant" if ordinary => Role::Assistant,
+        "assistant" => Role::Assistant,
         "tool" => Role::Tool,
         _ => Role::Other,
     }
@@ -475,11 +476,12 @@ fn finish_reason(message: &Message) -> &str {
     message.parts.iter().find_map(|part| if let Part::Finish { reason, .. } = part { Some(reason.as_str()) } else { None }).unwrap_or("")
 }
 
-/// A run is still going after `prev`, so an injection after it joins it.
+/// A run is still going after `prev`, so an injection after it joins it: `prev` is a user
+/// message, a tool result, or an assistant message that called tools or finished calling them.
 fn continues_run(prev: &Message) -> bool {
     match role(prev) {
         Role::Human | Role::Injected | Role::Tool => true,
-        Role::Assistant => finish_reason(prev) == "tool_use",
+        Role::Assistant => prev.parts.iter().any(|part| matches!(part, Part::ToolCall(_))) || finish_reason(prev) == "tool_use",
         Role::Compaction | Role::Other => false,
     }
 }
@@ -864,6 +866,22 @@ mod tests {
             msg("m5", "tool", "message", 1_100, vec![result("c2", "bash", "FAIL", true, 1_130_000)]),
             msg("m6", "assistant", "message", 1_131, vec![text("Added the rule as a warning."), finish("end_turn")]),
         ]
+    }
+
+    #[test]
+    fn turns_start_where_gos_starts_turn_says() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            prev: Message,
+            cur: Message,
+            want: bool,
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/message/testdata/turn_starts.json");
+        let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(!cases.is_empty());
+        let wrong: Vec<&str> = cases.iter().filter(|c| starts_turn(&c.prev, &c.cur) != c.want).map(|c| c.name.as_str()).collect();
+        assert!(wrong.is_empty(), "differs from Go's message.StartsTurn: {wrong:?}");
     }
 
     #[test]
