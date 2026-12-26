@@ -224,7 +224,7 @@ func (s *permissionService) finish(opts CreatePermissionRequest, src DecisionSou
 		Reason:     reason,
 	})
 	s.record(opts, src, verdict, matchedRule, assessment)
-	return RequestResult{Granted: granted, Reason: reason, Unattended: verdict == VerdictDeny && s.autoApproved(opts.SessionID)}
+	return RequestResult{Granted: granted, Reason: reason}
 }
 
 // defaultBouncerTimeout bounds a bouncer call when no timeout is set.

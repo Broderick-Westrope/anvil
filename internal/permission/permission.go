@@ -601,6 +601,8 @@ type policyResult struct {
 	// confirm marks a request a confirm rule sends to the human: yolo,
 	// the bouncer and session auto-approval never answer it.
 	confirm bool
+	// unattended marks a rule's denial in an auto-approved session.
+	unattended bool
 }
 
 // evaluatePolicy applies config and session rules, confirm rules,
@@ -608,7 +610,9 @@ type policyResult struct {
 // reads fresh snapshots on every call so it can be re-run at each commit
 // boundary.
 func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyResult {
-	autoApprove := s.autoApproved(opts.SessionID)
+	s.autoApproveSessionsMu.RLock()
+	autoApprove := s.autoApproveSessions[opts.SessionID]
+	s.autoApproveSessionsMu.RUnlock()
 
 	// Evaluate rules. Clone the slices so a concurrent GrantForever or
 	// GrantSession upsert (which mutates elements in place) cannot race
@@ -644,6 +648,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: confirmRule,
 			reason:      fmt.Sprintf("rule %q needs the user's confirmation, and this session has nobody to ask", confirmRule),
+			unattended:  true,
 		}
 	}
 	if result.Action == config.PermissionConfirm {
@@ -682,6 +687,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: result.MatchedRule,
 			reason:      fmt.Sprintf("denied by rule %q", result.MatchedRule),
+			unattended:  autoApprove,
 		}
 	}
 
@@ -689,7 +695,9 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 }
 
 func (s *permissionService) finishPolicy(opts CreatePermissionRequest, p policyResult, assessment json.RawMessage) RequestResult {
-	return s.finish(opts, p.source, p.verdict, p.matchedRule, assessment, p.reason)
+	result := s.finish(opts, p.source, p.verdict, p.matchedRule, assessment, p.reason)
+	result.Unattended = p.unattended
+	return result
 }
 
 // requestDir resolves the directory a request applies to, as shown in the
@@ -703,12 +711,6 @@ func (s *permissionService) requestDir(path string) string {
 		dir = s.workingDir
 	}
 	return dir
-}
-
-func (s *permissionService) autoApproved(sessionID string) bool {
-	s.autoApproveSessionsMu.RLock()
-	defer s.autoApproveSessionsMu.RUnlock()
-	return s.autoApproveSessions[sessionID]
 }
 
 func (s *permissionService) AutoApproveSession(sessionID string) {
