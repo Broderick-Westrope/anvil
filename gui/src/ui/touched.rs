@@ -15,8 +15,8 @@ use crate::theme::{Palette, mono, sans};
 /// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
 /// report's chips don't already show, then its own commits, then the files, under a quiet line
 /// when the reply is partial. Before the first reply a quiet line says it's reading or that the
-/// read failed, with none before the first read; empty when a whole reply holds nothing to show. Memoised like `reported`, whose
-/// chips it reads.
+/// read failed, with none before the first read; empty when a whole reply holds nothing to show.
+/// Memoised like `reported`, whose chips it reads.
 pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
     if artifacts.is_none() && !failed && !s.artifacts_reading(lead) {
