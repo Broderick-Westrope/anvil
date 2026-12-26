@@ -561,6 +561,33 @@ mod tests {
     }
 
     #[test]
+    fn a_file_the_gui_doesnt_open_from_is_listed_as_there_but_doesnt_open() {
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(files(&["/etc/hosts"])));
+        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-0")).expect("the row");
+        assert!(!row.focusable, "not a Tab stop");
+        assert_eq!(row.label.as_deref(), Some("/etc/hosts"));
+        assert_eq!(row.help.as_deref(), Some("Can't be opened from here"), "not said to be gone");
+        rt.click("touched-file-0");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.actions.launched().is_empty(), "nothing opens");
+    }
+
+    #[test]
+    fn a_file_named_with_a_line_opens_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("notes.md");
+        std::fs::write(&doc, "# Notes").unwrap();
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(files(&[&format!("{}:3", doc.display())])));
+        rt.click("touched-file-0");
+        let real = std::fs::canonicalize(&doc).unwrap();
+        assert_eq!(rt.state.actions.launched(), [format!("/usr/bin/open -- {}", real.display())]);
+    }
+
+    #[test]
     fn the_files_and_more_take_the_keyboard() {
         use rune::{Key, KeyEvent, Mods};
         let dir = tempfile::tempdir().unwrap();
