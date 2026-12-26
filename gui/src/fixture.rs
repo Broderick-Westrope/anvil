@@ -762,6 +762,39 @@ pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
         .collect()
 }
 
+/// What `lead.artifacts` returns for the lead pages' scenes: the working `lead-gate`, mid-way with
+/// a draft PR, a closed one it found, its commits, files and a record; the done `lead-lint`, whose
+/// review card shows its change, with a docs PR its report doesn't name and the files it edited;
+/// and the closed `lead-tidepool`'s, as [`artifacts`] has it.
+pub fn page_artifacts(lead: &str) -> Option<crate::api::LeadArtifacts> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 10), "last_at": ago(minutes), "edits": edits});
+    let value = match lead {
+        "lead-gate" => json!({
+            "changes": [{
+                "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/gate-owners", "branch": "gate-owners", "base": "main",
+                "pr": {"number": 415, "url": "https://github.com/example/tally/pull/415", "state": "open", "draft": true, "checks": "pending"},
+                "commits": [{"sha": "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b", "subject": "Map gate owners from CODEOWNERS", "committed_at": ago(5), "pushed": false}]
+            }],
+            "prs": [{"number": 402, "url": "https://github.com/example/tally/pull/402", "state": "closed"}],
+            "recorded": [{"repo": "/Users/brodie/notes/tally", "worktree": "/Users/brodie/notes/tally",
+                "files": [{"path": "open.md", "added": 2, "deleted": 0}]}],
+            "files": [file("/Users/brodie/wt/gate-owners/gates/owners.go", 4, 3), file("/Users/brodie/wt/gate-owners/gates/owners_test.go", 6, 1)]
+        }),
+        "lead-lint" => json!({
+            "prs": [{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open", "checks": "success"}],
+            "files": [file("/Users/brodie/wt/tally-lint/lint/config.go", 30, 2), file("/Users/brodie/wt/tally-lint/lint/rules/gate-owner.yaml", 40, 1)]
+        }),
+        _ => return artifacts().remove(lead),
+    };
+    Some(serde_json::from_value(stretch(value)).expect("fixture page artifacts"))
+}
+
+/// [`lint_timeline`] as `lead`'s, for the lead pages' scenes.
+pub fn timeline_of(lead: &str) -> crate::timeline::Timeline {
+    crate::timeline::Timeline { lead: lead.to_string(), ..lint_timeline() }
+}
+
 pub const MARKDOWN_DRAFT: &str = "## Before the gate lands\n\
 Make **503s** retry like 429s, but *only* in `gates/runner.go`:\n\
 - [ ] cap at 5 attempts\n\

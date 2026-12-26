@@ -561,6 +561,19 @@ fn kinds(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
+/// A lead's page with its timeline and what it touched held, as they are once read.
+fn lead_page(s: &mut State, target: Target) {
+    scene(s, Some(target.clone()));
+    let lead = match &target {
+        Target::Lead(id) | Target::Closed(id) => id.clone(),
+        _ => return,
+    };
+    s.timeline = Some(fixture::timeline_of(&lead));
+    if let Some(artifacts) = fixture::page_artifacts(&lead) {
+        s.touched.insert(lead, crate::touched::Touched { artifacts: Some(artifacts), ..Default::default() });
+    }
+}
+
 /// The chief's todo list as Brodie's Today over the main fixture.
 fn today(s: &mut State, selected: Option<Target>) {
     scene(s, None);
@@ -740,6 +753,9 @@ pub fn spec() -> AppSpec<State> {
                 let at = ui::sheet_scroll_key(&Target::Lead("lead-lint".into()));
                 s.sheet_scroll.borrow_mut().insert(at, 1700.0);
             }),
+            ("lead-page-working", |s| lead_page(s, Target::Lead("lead-gate".into()))),
+            ("lead-page-done", |s| lead_page(s, Target::Lead("lead-lint".into()))),
+            ("lead-page-closed", |s| lead_page(s, Target::Closed("lead-tidepool".into()))),
             ("away-selected", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 s.presence.input_at = fixture::NOW - home::IDLE;
@@ -1018,6 +1034,9 @@ mod tests {
             ("permission-followup", Target::Permission("perm-1".into())),
             ("today-sheet", Target::Lead("lead-lint".into())),
             ("lead-timeline", Target::Lead("lead-lint".into())),
+            ("lead-page-working", Target::Lead("lead-gate".into())),
+            ("lead-page-done", Target::Lead("lead-lint".into())),
+            ("lead-page-closed", Target::Closed("lead-tidepool".into())),
         ];
         let spec = spec();
         for (name, target) in want {

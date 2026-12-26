@@ -406,4 +406,16 @@ mod tests {
         let handle = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-handle")).expect("the handle");
         assert!(!handle.focusable, "not a link");
     }
+
+    #[test]
+    fn the_lead_page_scenes_show_a_header_touched_beside_the_cards_and_a_timeline() {
+        for (name, lead) in [("lead-page-working", "lead-gate"), ("lead-page-done", "lead-lint"), ("lead-page-closed", "lead-tidepool")] {
+            let mut rt = scene(name);
+            rt.frame(1.0 / 60.0);
+            for key in ["lead-header", "lead-side", "focus-runs", &format!("touched-{lead}"), &format!("timeline-{lead}"), "touched-file-0"]
+            {
+                assert!(rt.find(key).is_some(), "{name}: no {key}");
+            }
+        }
+    }
 }
