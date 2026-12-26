@@ -1399,6 +1399,35 @@ mod tests {
         }
 
         #[test]
+        fn the_summary_line_sits_under_the_latest_text_and_stays_put_when_opened() {
+            let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
+            rt.window_focus(true);
+            rt.state.select(Some(lint()));
+            rt.state.timeline = Some(crate::fixture::lint_timeline());
+            rt.frame(0.0);
+            rt.frame(1.0 / 60.0);
+            let rect = |rt: &rune::Runtime<State>, key: &str| {
+                rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key)
+            };
+            rt.update(|_: &mut State, tx: &mut rune::Tx| tx.scroll_key_to("tl-fold-m1", 300.0));
+            for _ in 0..10 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rect(&rt, "tl-fold-m1")[1] > rect(&rt, "tl-reply-m14")[1], "the line is under the reply");
+            let before = rect(&rt, "tl-fold-m1");
+            let (x, y) = (before[0] + 40.0, before[1] + before[3] / 2.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rt.state.timeline.as_ref().unwrap().open.contains("turn:m1"));
+            assert!(rect(&rt, "tl-tool-c-test")[1] < rect(&rt, "tl-reply-m14")[1], "the rows open in place, above the reply");
+            let after = rect(&rt, "tl-fold-m1")[1];
+            assert!((after - before[1]).abs() < 1.0, "the line moved from {} to {after}", before[1]);
+        }
+
+        #[test]
         fn the_summary_line_counts_what_it_folds() {
             let rt = runtime(lint());
             let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tl-fold-m1/parts")).and_then(|e| e.text);

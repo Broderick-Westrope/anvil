@@ -47,7 +47,8 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             );
         }
         let settled = timeline::settled(&t.messages, &lead.questions);
-        let view = View { s, t, settled: &settled, p };
+        let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
+        let view = View { s, t, settled: &settled, p, scroll };
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
             out = out.child(view.turn(&turn));
         }
@@ -64,6 +65,8 @@ struct View<'a> {
     t: &'a timeline::Timeline,
     settled: &'a std::collections::BTreeMap<i64, Settled>,
     p: &'a Palette,
+    /// The sheet's scroll viewport.
+    scroll: String,
 }
 
 impl View<'_> {
@@ -76,20 +79,23 @@ impl View<'_> {
         for item in &turn.head {
             out = out.child(self.item(item));
         }
+        let reply = match &turn.reply {
+            Some(Item::Text { id, text }) => Some(col().key(format!("tl-reply-{id}")).w_full().child(markdown(self.s, text, 16.0, 26.0, p))),
+            _ => None,
+        };
         if let Some(counts) = &turn.counts {
             let fold = format!("turn:{}", turn.key);
             let open = self.t.open.contains(&fold);
-            out = out.child(summary(turn.key, counts, open, fold, p));
-            if open {
-                let mut rows = col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0);
-                for item in &turn.folded {
-                    rows = rows.child(self.item(item));
-                }
-                out = out.child(rows);
+            let line = summary(turn.key, counts, open, fold, self.scroll.clone(), p);
+            let rows = open.then(|| {
+                turn.folded.iter().fold(col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0), |rows, item| rows.child(self.item(item)))
+            });
+            match reply {
+                Some(reply) => out = out.children(rows).child(reply).child(line),
+                None => out = out.child(line).children(rows),
             }
-        }
-        if let Some(Item::Text { id, text }) = &turn.reply {
-            out = out.child(col().key(format!("tl-reply-{id}")).w_full().child(markdown(self.s, text, 16.0, 26.0, p)));
+        } else if let Some(reply) = reply {
+            out = out.child(reply);
         }
         for item in &turn.after {
             out = out.child(self.item(item));
@@ -262,8 +268,9 @@ impl View<'_> {
     }
 }
 
-/// The fold's one line: a caret, then what it holds, failures in the error colour.
-fn summary(turn: &str, counts: &timeline::Counts, open: bool, fold: String, p: &Palette) -> El {
+/// The fold's one line: a caret, then what it holds, failures in the error colour. Pressing it
+/// keeps it where it sat in the sheet's viewport `scroll`, as the TUI keeps a toggled line's row.
+fn summary(turn: &str, counts: &timeline::Counts, open: bool, fold: String, scroll: String, p: &Palette) -> El {
     let key = format!("tl-fold-{turn}");
     let mut line = String::new();
     let mut spans = Vec::new();
@@ -290,7 +297,22 @@ fn summary(turn: &str, counts: &timeline::Counts, open: bool, fold: String, p: &
         .press_on_return()
         .child(icon(if open { &theme::DOWN } else { &theme::RIGHT }, 13.0).color(p.ink4).group_color(p.ink2))
         .child(clipped(rich(line, spans).key(format!("{key}/parts")).font(sans(13.0, 400.0)).color(p.ink3)))
-        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.toggle_fold(&fold)))
+        .on_press(super::guard(move |s: &mut State, tx: &mut Tx| {
+            s.toggle_fold(&fold);
+            keep_in_place(tx, key.clone(), scroll.clone());
+        }))
+}
+
+/// Keeps `key` where it sits in the viewport `scroll` through the change the handler makes.
+fn keep_in_place(tx: &mut Tx, key: String, scroll: String) {
+    tx.read_layout(key.clone(), move |_: &mut State, line, tx| {
+        let Some(line) = line else { return };
+        tx.read_layout(scroll, move |_: &mut State, viewport, tx| {
+            if let Some(viewport) = viewport {
+                tx.scroll_key_to(key, line[1] - viewport[1]);
+            }
+        });
+    });
 }
 
 fn glyph(tool: &Tool, open: bool, p: &Palette) -> El {
