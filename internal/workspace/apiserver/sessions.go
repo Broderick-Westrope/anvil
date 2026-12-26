@@ -172,7 +172,7 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	}
 	wire := []api.Message{}
 	for _, msg := range msgs {
-		msg, trimmed := trimToolOutputs(msg)
+		msg, trimmed := trimBulkyParts(msg)
 		m, err := apiconv.Message(msg)
 		if err != nil {
 			return api.Messages{}, err
@@ -299,29 +299,50 @@ func windowStart(prev message.Message, window []message.Message) []message.Messa
 	return window
 }
 
-// maxWindowToolOutput caps the bytes of each tool output a branch window
-// holds.
-const maxWindowToolOutput = 4096
+// Caps on the bytes of each tool part a branch window holds.
+const (
+	maxWindowToolOutput   = 4096
+	maxWindowToolMetadata = 1024
+	maxWindowToolInput    = 4096
+)
 
-// trimToolOutputs cuts msg's tool outputs to maxWindowToolOutput bytes on
-// a character boundary, reporting whether it cut any. Decoding the stored
-// parts made each output valid UTF-8, so a character starts within the
-// last few bytes.
-func trimToolOutputs(msg message.Message) (message.Message, bool) {
+// trimBulkyParts cuts what a branch window doesn't show until a row opens
+// from msg's tool parts, reporting whether it cut any: each output to
+// maxWindowToolOutput bytes on a character boundary, each output's data,
+// each output's metadata over maxWindowToolMetadata bytes (an edit's holds
+// whole files), and each call's input over maxWindowToolInput bytes, which
+// becomes an empty object. Decoding the stored parts made each output
+// valid UTF-8, so a character starts within the last few bytes.
+func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	trimmed := false
 	parts := slices.Clone(msg.Parts)
 	for i, part := range parts {
-		result, ok := part.(message.ToolResult)
-		if !ok || len(result.Content) <= maxWindowToolOutput {
-			continue
+		switch part := part.(type) {
+		case message.ToolResult:
+			if len(part.Content) > maxWindowToolOutput {
+				cut := maxWindowToolOutput
+				for !utf8.RuneStart(part.Content[cut]) {
+					cut--
+				}
+				part.Content = part.Content[:cut]
+				trimmed = true
+			}
+			if part.Data != "" {
+				part.Data = ""
+				trimmed = true
+			}
+			if len(part.Metadata) > maxWindowToolMetadata {
+				part.Metadata = ""
+				trimmed = true
+			}
+			parts[i] = part
+		case message.ToolCall:
+			if len(part.Input) > maxWindowToolInput {
+				part.Input = "{}"
+				parts[i] = part
+				trimmed = true
+			}
 		}
-		cut := maxWindowToolOutput
-		for !utf8.RuneStart(result.Content[cut]) {
-			cut--
-		}
-		result.Content = result.Content[:cut]
-		parts[i] = result
-		trimmed = true
 	}
 	msg.Parts = parts
 	return msg, trimmed

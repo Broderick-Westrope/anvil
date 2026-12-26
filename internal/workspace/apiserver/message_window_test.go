@@ -519,3 +519,93 @@ func TestABranchWindowOfASessionWithNoRunsNamesNone(t *testing.T) {
 
 	require.Equal(t, []string{"", "", "", ""}, callIDs(got.Messages))
 }
+
+func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
+	bigInput := `{"content":"` + strings.Repeat("x", 4097-len(`{"content":""}`)) + `"}`
+	capInput := `{"content":"` + strings.Repeat("x", 4096-len(`{"content":""}`)) + `"}`
+	tests := map[string]struct {
+		call        message.ToolCall
+		result      message.ToolResult
+		wantCall    message.ToolCall
+		wantResult  message.ToolResult
+		wantTrimmed bool
+	}{
+		"image data": {
+			result:      message.ToolResult{Data: "aGVsbG8=", MIMEType: "image/png"},
+			wantResult:  message.ToolResult{MIMEType: "image/png"},
+			wantTrimmed: true,
+		},
+		"large metadata": {
+			result:      message.ToolResult{Metadata: `{"diff":"` + strings.Repeat("x", 1025-len(`{"diff":""}`)) + `"}`},
+			wantResult:  message.ToolResult{},
+			wantTrimmed: true,
+		},
+		"metadata at the cap": {
+			result:     message.ToolResult{Metadata: `{"diff":"` + strings.Repeat("x", 1024-len(`{"diff":""}`)) + `"}`},
+			wantResult: message.ToolResult{Metadata: `{"diff":"` + strings.Repeat("x", 1024-len(`{"diff":""}`)) + `"}`},
+		},
+		"large input": {
+			call:        message.ToolCall{Input: bigInput},
+			wantCall:    message.ToolCall{Input: "{}"},
+			wantTrimmed: true,
+		},
+		"input at the cap": {
+			call:     message.ToolCall{Input: capInput},
+			wantCall: message.ToolCall{Input: capInput},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			sess := createSession(t, h.client("gui"))
+			appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+			call := tc.call
+			call.ID, call.Name, call.Finished = "c1", "write", true
+			if call.Input == "" {
+				call.Input = "{}"
+			}
+			result := tc.result
+			result.ToolCallID, result.Name, result.Content = "c1", "write", "ok"
+			appendMessage(t, h, sess.ID, message.Assistant, call, message.Finish{Reason: message.FinishReasonToolUse})
+			appendMessage(t, h, sess.ID, message.Tool, result)
+
+			got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 3})
+
+			require.Len(t, got.Messages, 3)
+			wantCall := tc.wantCall
+			wantCall.ID, wantCall.Name, wantCall.Finished = "c1", "write", true
+			if wantCall.Input == "" {
+				wantCall.Input = "{}"
+			}
+			wantResult := tc.wantResult
+			wantResult.ToolCallID, wantResult.Name, wantResult.Content = "c1", "write", "ok"
+			assistant, err := apiconv.FromMessage(got.Messages[1])
+			require.NoError(t, err)
+			tool, err := apiconv.FromMessage(got.Messages[2])
+			require.NoError(t, err)
+			require.Equal(t, []message.ToolCall{wantCall}, assistant.ToolCalls())
+			require.Equal(t, []message.ToolResult{wantResult}, tool.ToolResults())
+			require.Equal(t, tc.wantTrimmed, got.Messages[1].Trimmed || got.Messages[2].Trimmed)
+		})
+	}
+}
+
+func TestAWholeBranchReadKeepsBulkyToolParts(t *testing.T) {
+	h := start(t, false)
+	sess := createSession(t, h.client("gui"))
+	input := `{"content":"` + strings.Repeat("x", 5000) + `"}`
+	metadata := `{"diff":"` + strings.Repeat("x", 2000) + `"}`
+	appendMessage(t, h, sess.ID, message.Assistant,
+		message.ToolCall{ID: "c1", Name: "write", Input: input, Finished: true}, message.Finish{Reason: message.FinishReasonToolUse})
+	last := appendMessage(t, h, sess.ID, message.Tool, message.ToolResult{ToolCallID: "c1", Name: "write", Content: "ok", Data: "aGVsbG8=", Metadata: metadata})
+
+	got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "leaf_id": last.ID})
+
+	assistant, err := apiconv.FromMessage(got.Messages[0])
+	require.NoError(t, err)
+	tool, err := apiconv.FromMessage(got.Messages[1])
+	require.NoError(t, err)
+	require.Equal(t, input, assistant.ToolCalls()[0].Input)
+	require.Equal(t, "aGVsbG8=", tool.ToolResults()[0].Data)
+	require.Equal(t, metadata, tool.ToolResults()[0].Metadata)
+}
