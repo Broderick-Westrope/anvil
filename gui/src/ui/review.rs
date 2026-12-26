@@ -90,7 +90,7 @@ pub(super) fn reported(
             out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
         }
         if !reading.items.is_empty() {
-            out = out.child(read_chips("read", &reading.items, &prs(), home, p).pt(20.0));
+            out = out.child(read_chips("read", &reading.items, &prs(), false, home, p).pt(20.0));
         }
         if !reading.report.is_empty() {
             out = out.child(col().key(key).w_full().pt(24.0).child(body(s, &reading.report, false, p)));
@@ -157,7 +157,8 @@ fn chip(item: &ReadItem, prs: &[PullRequest], home: &std::path::Path, p: &Palett
     }
 }
 
-pub(super) fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], home: &std::path::Path, p: &Palette) -> El {
+/// `items` as chips; `keys` makes each a Tab stop that Return presses.
+pub(super) fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], keys: bool, home: &std::path::Path, p: &Palette) -> El {
     let mut chips = row().key(group).w_full().flex_wrap().gap(8.0);
     for (at, item) in items.iter().enumerate() {
         let key = format!("{group}-{at}");
@@ -169,31 +170,33 @@ pub(super) fn read_chips(group: &str, items: &[ReadItem], prs: &[PullRequest], h
             .min_w(0.0)
             .child(text(name).key(part("name")).font(sans(14.5, 600.0).lh(18.0)).color(p.ink).truncate())
             .child(text(under).key(part("under")).font(sans(12.0, 400.0).lh(16.0)).color(p.ink3).truncate());
-        chips = chips.child(copy::on_right_click(
-            row()
-                .key(key.clone())
-                .label(label.clone())
-                .help(label)
-                .max_w(420.0)
-                .shrink()
-                .min_w(0.0)
-                .min_h(48.0)
-                .py(8.0)
-                .pl(12.0)
-                .pr(16.0)
-                .gap(10.0)
-                .items_center()
-                .fill(p.wash)
-                .radius(10.0)
-                .hover_group()
-                .child(icon(glyph, 18.0).key(part("glyph")).color(tint).group_color(if tint == p.ink2 { p.ink } else { tint }))
-                .child(words)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &press {
-                    Press::File(path) => s.open_file(path, tx.clock()),
-                    Press::Web(url) => s.follow_link(url, tx),
-                })),
-            vec![copy],
-        ));
+        let mut chip = row()
+            .key(key.clone())
+            .label(label.clone())
+            .help(label)
+            .max_w(420.0)
+            .shrink()
+            .min_w(0.0)
+            .min_h(48.0)
+            .py(8.0)
+            .pl(12.0)
+            .pr(16.0)
+            .gap(10.0)
+            .items_center()
+            .fill(p.wash)
+            .radius(10.0)
+            .hover_group();
+        if keys {
+            chip = chip.focusable(true).press_on_return();
+        }
+        let chip = chip
+            .child(icon(glyph, 18.0).key(part("glyph")).color(tint).group_color(if tint == p.ink2 { p.ink } else { tint }))
+            .child(words)
+            .on_press(super::guard(move |s: &mut State, tx: &mut Tx| match &press {
+                Press::File(path) => s.open_file(path, tx.clock()),
+                Press::Web(url) => s.follow_link(url, tx),
+            }));
+        chips = chips.child(copy::on_right_click(chip, vec![copy]));
     }
     chips
 }

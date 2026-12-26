@@ -614,6 +614,23 @@ mod tests {
     }
 
     #[test]
+    fn a_touched_pr_chip_takes_the_keyboard() {
+        use rune::{Key, KeyEvent, Mods};
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        let mut artifacts = files(&[]);
+        artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}]);
+        feed(&mut rt, "lead-tidepool", Some(artifacts));
+        let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-pr-0")).expect("the chip");
+        assert!(chip.focusable, "a Tab stop");
+        rt.update(|_: &mut State, tx: &mut rune::Tx| tx.focus("touched-pr-0", true));
+        rt.frame(1.0 / 60.0);
+        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.take_url_requests(), ["https://github.com/example/docs/pull/7"], "Return opens it");
+    }
+
+    #[test]
     fn more_than_eight_files_open_past_the_eighth_on_more() {
         let mut rt = runtime(tidepool());
         dwell(&mut rt);

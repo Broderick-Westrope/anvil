@@ -55,7 +55,7 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             parts.push(note(crate::touched::PARTIAL));
         }
         if !items.is_empty() {
-            parts.push(read_chips("touched-pr", &items, &prs, home, p));
+            parts.push(read_chips("touched-pr", &items, &prs, true, home, p));
         }
         for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
