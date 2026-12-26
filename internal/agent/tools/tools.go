@@ -6,7 +6,6 @@ import (
 	"context"
 	"html/template"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"charm.land/fantasy"
@@ -106,14 +105,15 @@ const unattendedDenialAdvice = "Don't try another way to do this. Carry on with 
 // NewPermissionDeniedResponse returns a tool response for a denied
 // request, including its reason when it has one. It stops the turn so the
 // agent doesn't retry what the user refused, except for an unattended
-// denial, where nobody refused anything and stopping would end the run.
+// denial, where stopping would end the run and nobody is there to take
+// over.
 func NewPermissionDeniedResponse(denied permission.RequestResult) fantasy.ToolResponse {
 	msg := PermissionDeniedPrefix
 	if denied.Reason != "" {
 		msg = PermissionDeniedPrefix + ": " + denied.Reason
 	}
 	if denied.Unattended {
-		msg = strings.TrimRight(msg, ".") + ". " + unattendedDenialAdvice
+		msg += ". " + unattendedDenialAdvice
 	}
 	resp := fantasy.NewTextErrorResponse(msg)
 	resp.StopTurn = !denied.Unattended
