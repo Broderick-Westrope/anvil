@@ -252,3 +252,53 @@ func TestALeadsArtifactsListWhatASpecialistItResumedWroteInItsOriginalSession(t 
 	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 3, LastAt: 3, Edits: 1}}, got.Files)
 	require.False(t, got.Partial)
 }
+
+func TestALeadsArtifactsReadTheChangesOfTheFilesReadBeforeASpecialistCannotBeRead(t *testing.T) {
+	h := startChiefReadingChanges(t, false)
+	_, leadID := chiefWithLead(t, h)
+	file := repoWithFile(t, resolvedTempDir(t), "feat/y", "new.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+	task, err := h.f.Messages.Create(h.f.Context, leadID, message.CreateMessageParams{
+		Role: message.Assistant, Parts: []message.ContentPart{message.ToolCall{ID: "t1", Name: agent.TaskToolName, Input: `{"prompt":"x"}`, Finished: true}},
+	})
+	require.NoError(t, err)
+	child, err := h.f.Sessions.CreateTaskSession(h.f.Context, h.f.Workspace.CreateAgentToolSessionID(task.ID, "t1"), leadID, "Specialist")
+	require.NoError(t, err)
+	unreadable := createFileCall(t, h, child.ID, fileCall{id: "s1", tool: tools.EditToolName, path: filepath.Join(t.TempDir(), "b.go"), startedAt: 3})
+	_, err = h.f.Conn.ExecContext(h.f.Context, "UPDATE messages SET parts = 'not json' WHERE id = ?", unreadable.ID)
+	require.NoError(t, err)
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.Equal(t, "feat/y", got.Changes[0].Branch)
+	require.True(t, got.Partial)
+}
+
+// unreadableReports fails every ListSubagentCallResults.
+type unreadableReports struct{ session.Service }
+
+func (unreadableReports) ListSubagentCallResults(context.Context, string) ([]string, error) {
+	return nil, errors.New("database is locked")
+}
+
+func TestALeadsArtifactsReadItsChangesThoughItsReportsCannotBeRead(t *testing.T) {
+	f := branchfixture.New(t)
+	chief, err := f.Sessions.CreateChiefSession(f.Context, "Chief of staff", "/work")
+	require.NoError(t, err)
+	f.Config.Overrides().ChiefSessionID = chief.ID
+	f.Workspace.App().Sessions = unreadableReports{Service: f.Sessions}
+	h := serveFixture(t, f, func(s *apiserver.Server) {
+		apiserver.TreatPeersAs(s, false)
+		apiserver.ReadChangesWith(s, apiserver.RunGit, ghByArg(nil))
+	}, chief.ID)
+	_, leadID := chiefWithLead(t, h)
+	file := repoWithFile(t, resolvedTempDir(t), "feat/y", "new.go")
+	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
+
+	got := leadArtifacts(t, h, "gui", leadID)
+
+	require.Len(t, got.Changes, 1)
+	require.Empty(t, got.PRs)
+	require.True(t, got.Partial)
+}

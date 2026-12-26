@@ -130,8 +130,8 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 // call gets artifactsDeadline: the lead's check, its messages and reports,
 // then, once a change read slot frees, git and after it gh. Whatever it
 // read by then is returned, marked partial when the slot, the deadline, an
-// unreadable message, git or a failed PR lookup cut it short; only a lead
-// it can't check is an error.
+// unreadable message or report, git or a failed PR lookup cut it short;
+// only a lead it can't check is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
 	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
 	defer cancel()
@@ -139,19 +139,13 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	if err != nil {
 		return api.LeadArtifacts{}, err
 	}
-	work, err := s.leadWork(readCtx, p.SessionID)
+	work, walkErr := s.leadWork(readCtx, p.SessionID)
 	out := api.LeadArtifacts{Files: work.touchedFiles()}
-	if err != nil {
-		slog.Warn("Failed to read every message of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
-		out.Partial = true
-		return out, nil
+	reports, reportsErr := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
+	if err := errors.Join(walkErr, reportsErr); err != nil {
+		slog.Warn("Failed to read every message and report of a lead; its artifacts are partial", "lead", p.SessionID, "error", err)
 	}
-	reports, err := s.app.Sessions.ListSubagentCallResults(readCtx, p.SessionID)
-	if err != nil {
-		slog.Warn("Failed to read a lead's reports; its artifacts are partial", "lead", p.SessionID, "error", err)
-		out.Partial = true
-		return out, nil
-	}
+	partial := walkErr != nil || reportsErr != nil
 	if readCtx.Err() != nil {
 		out.Partial = true
 		return out, nil
@@ -170,7 +164,7 @@ func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef
 	})
 	prs, prErr := s.changes.reader.pullRequests(readCtx, s.ws.WorkingDir(), mined)
 	out.PRs = prs
-	out.Partial = readErr != nil || prErr != nil || readCtx.Err() != nil
+	out.Partial = partial || readErr != nil || prErr != nil || readCtx.Err() != nil
 	return out, nil
 }
 
