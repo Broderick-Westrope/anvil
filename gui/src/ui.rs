@@ -33,6 +33,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     let inset = cx.chrome_insets().leading;
     let queue = theme::queue_width(width, zoom);
+    let right = if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { theme::PANE_INSET };
+    let (room, floating) = dock::toasts(s, cx, (width, height), queue, right, &p).map(|t| (t.room, t.floating)).unzip();
     let window = row()
         .w_full()
         .h_full()
@@ -44,7 +46,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             col().key("queue").w(queue).h_full().child(top_bar(s, inset, queue, &p)).child(queue_list(s, &p)).children(hosts_footer(s, &p)),
         )
-        .child(sheet::focus_pane(s, &p))
+        .child(sheet::focus_pane(s, room, &p))
         .children(s.selected.is_some().then(|| chief::rail(s, &p)));
     window
         .children(chief::overlay(s, theme::chief_width(width), &p))
@@ -53,7 +55,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(palette::overlay(s, width, height, &p).into_iter().flatten())
         .children(palette::keys(s, width, height, &p).into_iter().flatten())
         .children(settings::panel(s, width, height, &p).into_iter().flatten())
-        .children(dock::toasts(s, width, queue, if s.selected.is_some() { theme::RAIL_WIDTH / zoom } else { theme::PANE_INSET }, &p))
+        .children(floating)
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {

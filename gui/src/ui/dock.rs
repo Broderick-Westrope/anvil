@@ -1,7 +1,7 @@
 //! The decision dock at the foot of the focus sheet (the mock's `#fbar`), the proposal card it
-//! edits, and the toast above it.
+//! edits, and the toasts that stand on it.
 
-use rune::{El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
+use rune::{Cx, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
 use super::fit::{flowing, prose};
 use super::sheet::{self, rendered};
@@ -269,13 +269,25 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
     )
 }
 
-const TOAST_TOP: f32 = 60.0;
+/// The gap between the toasts and the bar they stand on.
+const TOAST_GAP: f32 = 12.0;
 
-/// The toasts, over the top of the focus pane, which is inset `left` from the left edge of the
-/// window's `width` and `right` from its right edge, and above the chief's overlay and the
-/// palette's: what was sent and, while the send is held, Undo (live over the Settings panel's
-/// modal) and a bar that drains as the hold runs out.
-pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Option<El> {
+/// The toasts: what was sent and, while the send is held, Undo (live over the Settings panel's
+/// modal) and a bar that drains as the hold runs out. They stand just above the bar Brodie acts
+/// from next (a sheet's dock, home's composer, or the chief's composer when it slides over a
+/// sheet and stands higher), centred on the focus pane, never at its top, where the next item's
+/// title is. They draw over the window, above the chief's overlay and the palette.
+pub struct Toasts {
+    pub floating: El,
+    /// Room the toasts take in the pane's flow, just above its bar, so the sheet or conversation
+    /// ends above them rather than running under them: no title or heading is ever behind a
+    /// toast. Sized from the toasts' last layout, so it opens a frame after they first show.
+    pub room: El,
+}
+
+/// The toasts for a focus pane inset `left` from the left edge of the window's `width` and
+/// `right` from its right edge, `height` tall.
+pub fn toasts(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), left: f32, right: f32, p: &Palette) -> Option<Toasts> {
     let toasts = s.actions.toasts();
     if toasts.is_empty() {
         return None;
@@ -283,14 +295,26 @@ pub fn toasts(s: &State, width: f32, left: f32, right: f32, p: &Palette) -> Opti
     let pad = 24.0;
     let room = width - left - right - 2.0 * pad;
     let line = |toast: &Toast| row().w_full().justify_center().child(toast_card(toast, s.clock, room, p));
-    Some(
-        col()
-            .pin(Some(left), Some(theme::PANE_INSET + TOAST_TOP), Some(right), None)
+    let bar = match s.selected {
+        Some(_) => cx.layout("dock"),
+        None => cx.layout("chief-compose"),
+    }
+    .map_or(height - theme::PANE_INSET, |rect| rect[1]);
+    let floor = match cx.layout("chief-compose") {
+        Some(compose) if s.selected.is_some() && s.chief_open => bar.min(compose[1]),
+        _ => bar,
+    };
+    let stack = cx.layout("toasts").map_or(0.0, |rect| rect[3]);
+    Some(Toasts {
+        floating: col()
+            .key("toasts")
+            .pin(Some(left), None, Some(right), Some(height - floor + TOAST_GAP))
             .gap(8.0)
             .px(pad)
             .raise()
             .children(toasts.iter().map(line)),
-    )
+        room: el().key("toasts-room").w_full().h(stack + 2.0 * TOAST_GAP + bar - floor),
+    })
 }
 
 fn toast_card(toast: &Toast, clock: f64, room: f32, p: &Palette) -> El {

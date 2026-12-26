@@ -87,8 +87,9 @@ pub fn overlay(s: &State, width: f32, p: &Palette) -> Option<El> {
     )
 }
 
-pub fn home(s: &State, p: &Palette) -> El {
-    col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).child(
+/// Home: the conversation, the room the toasts take, and the composer at its foot.
+pub fn home(s: &State, toasts_room: Option<El>, p: &Palette) -> El {
+    col().key("chief-home").w_full().grow(1.0).min_h(0.0).child(thread(s, true, p)).children(toasts_room).child(
         row()
             .key("chief-compose")
             .w_full()
