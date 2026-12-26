@@ -573,6 +573,7 @@ pub fn lint_timeline() -> crate::timeline::Timeline {
         trimmed,
         message("m18", "assistant", "message", 36, vec![text("Four gates lack an owner now, so `gate-owner` is an error from today."), finish("end_turn")]),
     ]});
+    window["messages"][4]["parts"][0]["data"]["metadata"] = json!(r#"{"question_id":12}"#);
     for (at, message) in window["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
         message["call_id"] = json!(if at < 14 { "call-lint-1" } else { "call-lint-2" });
     }

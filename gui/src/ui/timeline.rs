@@ -176,7 +176,7 @@ impl View<'_> {
     fn ask(&self, tool: &Tool) -> El {
         let p = self.p;
         let key = format!("tl-ask-{}", tool.call.id);
-        let id = tool.result.and_then(|r| timeline::question_id(&r.content));
+        let id = tool.result.and_then(timeline::question_id);
         if let Some((id, settled)) = id.and_then(|id| self.settled.get(&id).map(|settled| (id, settled))) {
             return row()
                 .key(key.clone())

@@ -679,21 +679,21 @@ fn duration(messages: &[Message]) -> i64 {
     if start > 0 && end > start { end - start } else { 0 }
 }
 
-/// How a lead question ended, as the timeline shows its `ask_chief` call.
+/// How a lead question ended, as the timeline shows its `ask_chief` call: answered or dismissed,
+/// as the lead's `questions` say, or replied to by whoever sent the injection carrying its ID,
+/// which doesn't say which of the two it was.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Settled {
     Answered(String),
     Dismissed,
+    Replied(Who),
 }
 
-/// The question an `ask_chief` result filed: "Asked the chief: question q12. …" or "Filed ask
-/// q61 …".
-pub fn question_id(result: &str) -> Option<i64> {
-    ["question q", "ask q"].iter().find_map(|lead_in| {
-        let rest = &result[result.find(lead_in)? + lead_in.len()..];
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        digits.parse().ok()
-    })
+/// The question an `ask_chief` result filed, from its metadata's `question_id`; none for an ask
+/// from before the host recorded it.
+pub fn question_id(result: &ToolResult) -> Option<i64> {
+    let metadata: serde_json::Value = serde_json::from_str(&result.metadata).ok()?;
+    metadata.get("question_id")?.as_i64().filter(|id| *id > 0)
 }
 
 /// The questions that ended, by ID: from the answers and dismissals injected into the session,
@@ -701,12 +701,7 @@ pub fn question_id(result: &str) -> Option<i64> {
 pub fn settled(messages: &[Message], questions: &[Question]) -> BTreeMap<i64, Settled> {
     let mut out = BTreeMap::new();
     for inj in messages.iter().flat_map(injections).filter(|inj| inj.question_id > 0) {
-        let ended = if inj.text.contains("dismissed your question") {
-            Settled::Dismissed
-        } else {
-            Settled::Answered(inj.text.split_once("\n\n").map_or(inj.text.as_str(), |(_, body)| body).trim().to_string())
-        };
-        out.insert(inj.question_id, ended);
+        out.insert(inj.question_id, Settled::Replied(who(&inj.source)));
     }
     for q in questions {
         match q.state.as_str() {
@@ -722,11 +717,12 @@ pub fn settled(messages: &[Message], questions: &[Question]) -> BTreeMap<i64, Se
     out
 }
 
-/// An answered ask's one line: "q12 answered: Yes", or "q12 dismissed".
+/// An ended ask's one line: "q12 answered: Yes", "q12 dismissed" or "q12 · replied by the chief".
 pub fn ask_line(id: i64, settled: &Settled) -> String {
     match settled {
         Settled::Answered(answer) => format!("q{id} answered: {}", readable::first_line(answer)),
         Settled::Dismissed => format!("q{id} dismissed"),
+        Settled::Replied(by) => format!("q{id} · replied by {}", by.by()),
     }
 }
 
@@ -1117,30 +1113,37 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_reads_its_question_id_and_how_it_ended() {
-        assert_eq!(question_id("Asked the chief: question q12. Its answer arrives as a message at a later step."), Some(12));
-        assert_eq!(question_id("Filed ask q61 in his queue."), Some(61));
-        assert_eq!(question_id("no question here"), None);
-        let answer = msg(
+    fn an_ask_reads_its_question_id_from_its_metadata_not_its_words() {
+        let filed = ToolResult { metadata: r#"{"question_id": 12}"#.into(), ..a_result("Filed, in words that may change") };
+        assert_eq!(question_id(&filed), Some(12));
+        assert_eq!(question_id(&a_result("Asked the chief: question q12.")), None, "an older ask has no number");
+        assert_eq!(question_id(&ToolResult { metadata: "{}".into(), ..a_result("") }), None);
+    }
+
+    #[test]
+    fn a_question_ends_by_the_injection_carrying_its_id_then_by_the_leads_questions() {
+        let reply = msg(
             "a1",
             "user",
             "subagent_injection",
             5,
             vec![json!({"type": "injection", "data": {"source": "orchestrator", "kind": "follow_up", "call_id": "call-1",
-                "text": "The chief answered your question q12:\n\nYes, as a warning.", "question_id": 12}})],
+                "text": "Any words at all", "question_id": 12}})],
         );
         let dismissed: Question = serde_json::from_value(json!({"question_id": 13, "state": "dismissed", "dismissal": true})).unwrap();
         let answered: Question =
             serde_json::from_value(json!({"question_id": 14, "state": "answered", "answer": "Use ferry's\nowners"})).unwrap();
         let open: Question = serde_json::from_value(json!({"question_id": 15, "state": "open"})).unwrap();
-        let settled = settled(&[answer], &[dismissed, answered, open]);
-        assert_eq!(settled.get(&12), Some(&Settled::Answered("Yes, as a warning.".into())));
+        let settled = settled(&[reply], &[dismissed, answered, open]);
+        assert_eq!(settled.get(&12), Some(&Settled::Replied(Who::Chief)));
         assert_eq!(settled.get(&13), Some(&Settled::Dismissed));
         assert_eq!(settled.get(&14), Some(&Settled::Answered("Use ferry's\nowners".into())));
         assert_eq!(settled.get(&15), None);
+        assert_eq!(ask_line(12, &settled[&12]), "q12 · replied by the chief");
         assert_eq!(ask_line(14, &settled[&14]), "q14 answered: Use ferry's");
         assert_eq!(ask_line(13, &settled[&13]), "q13 dismissed");
     }
+
     fn tool_of<'a>(call: &'a ToolCall, result: Option<&'a ToolResult>) -> Tool<'a> {
         Tool { call, result, holder: None, running: false }
     }
@@ -1453,7 +1456,7 @@ mod tests {
             press(&mut rt, "tl-fold-m1");
             assert!(rt.find("tl-tool-c-test").is_some());
             let all = texts(&rt);
-            assert!(all.contains(&"q12 answered: Start it as a warning; promote it on 15 Jan.".to_string()), "{all:?}");
+            assert!(all.contains(&"q12 · replied by the chief".to_string()), "{all:?}");
             assert!(all.contains(&"You".to_string()), "Brodie's steer is his");
             press(&mut rt, "tl-tool-c-test");
             assert!(rt.find("tl-tool-c-test/detail").is_some());
@@ -1487,6 +1490,20 @@ mod tests {
             assert!(rect(&rt, "tl-tool-c-test")[1] < rect(&rt, "tl-reply-m14")[1], "the rows open in place, above the reply");
             let after = rect(&rt, "tl-fold-m1")[1];
             assert!((after - before[1]).abs() < 1.0, "the line moved from {} to {after}", before[1]);
+        }
+
+        #[test]
+        fn an_older_ask_without_its_number_shows_its_question_without_a_state() {
+            let mut rt = runtime(lint());
+            let t = rt.state.timeline.as_mut().unwrap();
+            if let crate::api::Part::ToolResult(r) = &mut t.messages[4].parts[0] {
+                r.metadata.clear();
+            }
+            t.version += 1;
+            press(&mut rt, "tl-fold-m1");
+            let all = texts(&rt);
+            assert!(all.contains(&"Asked the chief".to_string()), "{all:?}");
+            assert!(!all.iter().any(|t| t.starts_with("q12")), "{all:?}");
         }
 
         #[test]
