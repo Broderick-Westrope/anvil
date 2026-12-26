@@ -132,9 +132,9 @@ func PublishPromptDuringReaddress(s *Server, req api.PermissionRequest) bool {
 func OwnSocketDir(dir string, uid int) error { return ownSocketDir(dir, uid) }
 
 // ReadArtifactsWithin gives a lead.artifacts read d instead of
-// artifactsDeadline. Call it before Listen.
+// artifactsTimeout. Call it before Listen.
 func ReadArtifactsWithin(s *Server, d time.Duration) {
-	s.changes.artifactsDeadline = d
+	s.changes.artifactsTimeout = d
 }
 
 // HoldChangeReads takes every change read slot until release.

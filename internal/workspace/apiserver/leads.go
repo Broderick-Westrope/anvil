@@ -127,13 +127,13 @@ func (s *Server) leadList(ctx context.Context, _ *callContext, p leadListParams)
 
 // leadArtifacts reads a lead's changes on demand, closed leads included,
 // which attach leaves out so a list never runs git for them. The whole
-// call gets artifactsDeadline: the lead's check, its messages and reports,
+// call gets artifactsTimeout: the lead's check, its messages and reports,
 // then, once a change read slot frees, git and after it gh. Whatever it
 // read by then is returned, marked partial when the slot, the deadline, an
 // unreadable message, task call or report, git or a failed PR lookup, a
 // change's included, cut it short; only a lead it can't check is an error.
 func (s *Server) leadArtifacts(ctx context.Context, _ *callContext, p sessionRef) (api.LeadArtifacts, error) {
-	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsDeadline)
+	readCtx, cancel := context.WithTimeout(ctx, s.changes.artifactsTimeout)
 	defer cancel()
 	err := s.ownLead(readCtx, p.SessionID)
 	if err != nil {

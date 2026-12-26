@@ -27,9 +27,8 @@ type leadChanges struct {
 	s      *Server
 	reader changeReader
 
-	reads chan struct{}
-	// artifactsDeadline bounds a lead.artifacts read.
-	artifactsDeadline time.Duration
+	reads            chan struct{}
+	artifactsTimeout time.Duration
 
 	mu      sync.Mutex
 	entries map[string]*changesEntry
@@ -51,7 +50,7 @@ type changesEntry struct {
 }
 
 func newLeadChanges(s *Server) *leadChanges {
-	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), artifactsDeadline: artifactsTimeout, entries: map[string]*changesEntry{}}
+	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), artifactsTimeout: artifactsTimeout, entries: map[string]*changesEntry{}}
 }
 
 func (c *leadChanges) attach(l *api.Lead) {
