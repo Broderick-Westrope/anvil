@@ -317,25 +317,22 @@ pub(super) fn touched(s: &State, lead: &Lead, prs: &[PullRequest], p: &Palette) 
 
 /// The files the lead wrote or edited, newest first, each its name then its folder, muted and
 /// clipped, as the report's chips show a document, and opening by the `paths` rules: the first
-/// `touched::FILES_SHOWN`, then "+N more" for the rest.
+/// `touched::FILES_SHOWN`, then "+N more" for the rest. A file that isn't there any more, as when
+/// its worktree was removed, stays listed, muted, and doesn't open.
 fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path::Path, p: &Palette) -> El {
     let shown = if open { files.len() } else { files.len().min(crate::touched::FILES_SHOWN) };
     let mut list = col().key("touched-files").w_full().mt(8.0);
     for (at, file) in files.iter().take(shown).enumerate() {
         let key = format!("touched-file-{at}");
         let path = std::path::PathBuf::from(&file.path);
-        let label = format!("Open {}", file.path);
-        let line = row()
+        let there = paths::existing(&file.path, home).is_some();
+        let name = text(paths::file_name(&path)).key(format!("{key}/name")).font(mono(12.5).lh(18.75)).truncate();
+        let mut line = row()
             .key(key.clone())
-            .label(label.clone())
-            .help(label)
             .w_full()
             .py(3.0)
             .gap(16.0)
             .items_center()
-            .hover_group()
-            .focusable(true)
-            .press_on_return()
             .child(
                 row()
                     .key(format!("{key}/where"))
@@ -343,18 +340,22 @@ fn touched_files(files: &[crate::api::TouchedFile], open: bool, home: &std::path
                     .min_w(0.0)
                     .gap(8.0)
                     .items_baseline()
-                    .child(
-                        text(paths::file_name(&path))
-                            .key(format!("{key}/name"))
-                            .font(mono(12.5).lh(18.75))
-                            .color(p.ink2)
-                            .group_color(p.ink)
-                            .truncate(),
-                    )
+                    .child(if there { name.color(p.ink2).group_color(p.ink) } else { name.color(p.ink3) })
                     .child(clipped(text(folder(&path, home)).key(format!("{key}/folder")).font(sans(12.0, 400.0).lh(18.75)).color(p.ink3))),
             )
-            .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3))
-            .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
+            .child(text(crate::touched::edits_words(file.edits)).key(format!("{key}/edits")).font(sans(12.5, 400.0)).color(p.ink3));
+        if there {
+            let label = format!("Open {}", file.path);
+            line = line
+                .label(label.clone())
+                .help(label)
+                .hover_group()
+                .focusable(true)
+                .press_on_return()
+                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.open_file(&path, tx.clock())));
+        } else {
+            line = line.label(file.path.clone()).help(format!("{} isn't there any more", file.path));
+        }
         list = list.child(copy::on_right_click(line, vec![CopyItem::new("path", file.path.clone())]));
     }
     let hidden = files.len().saturating_sub(crate::touched::FILES_SHOWN);

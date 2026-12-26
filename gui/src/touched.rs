@@ -524,6 +524,28 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_isnt_there_any_more_stays_listed_but_doesnt_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("notes.md");
+        std::fs::write(&doc, "# Notes").unwrap();
+        let gone = dir.path().join("gone.md").display().to_string();
+        let mut rt = runtime(tidepool());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-tidepool", Some(files(&[&gone, &doc.display().to_string()])));
+        let row = |rt: &rune::Runtime<State>, at: usize| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("touched-file-{at}"))).expect("the row")
+        };
+        assert_eq!(file_rows(&rt).iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["gone.md", "notes.md"]);
+        assert!(!row(&rt, 0).focusable, "not a Tab stop");
+        assert_eq!(row(&rt, 0).label, Some(gone.clone()), "named by its path, not offered to open");
+        assert!(row(&rt, 1).focusable);
+        rt.click("touched-file-0");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.actions.launched().is_empty(), "nothing opens");
+        assert!(!texts(&rt).iter().any(|t| t.contains("isn't there any more")), "and nothing toasts");
+    }
+
+    #[test]
     fn the_files_and_more_take_the_keyboard() {
         use rune::{Key, KeyEvent, Mods};
         let dir = tempfile::tempdir().unwrap();
@@ -579,7 +601,7 @@ mod tests {
         assert!(folder.contains("Application Support/wtp/worktrees") && folder.ends_with("/sync"), "{folder}");
         let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("touched-file-2")).and_then(|e| e.label);
         let path = "/Users/sam/Library/Application Support/wtp/worktrees/github.com/example/tidepool/fix/slow-fetch/sync/retry.go";
-        assert_eq!(label, Some(format!("Open {path}")), "the label keeps the whole path");
+        assert_eq!(label.as_deref(), Some(path), "the label keeps the whole path of a file that isn't there");
     }
 
     #[test]
