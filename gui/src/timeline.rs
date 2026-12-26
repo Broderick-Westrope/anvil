@@ -362,8 +362,8 @@ impl Tool<'_> {
     }
 }
 
-/// What a fold hides: tool and agent rows, how many still run or failed, and how long the turn
-/// ran, ms (0 when unknown).
+/// What a fold hides: tool and agent rows, how many still run or failed, how long the turn
+/// ran, ms (0 when unknown), and whether the turn's start lies before the window held.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Counts {
     pub tools: usize,
@@ -371,6 +371,7 @@ pub struct Counts {
     pub running: usize,
     pub failed: usize,
     pub duration_ms: i64,
+    pub unloaded: bool,
 }
 
 impl Counts {
@@ -393,7 +394,8 @@ impl Counts {
     }
 
     /// The summary line's parts, each with whether it shows in the error colour: the counts that
-    /// aren't zero, "earlier text" when there are none, then the duration.
+    /// aren't zero, "earlier text" when there are none, then the duration, or for a turn whose
+    /// start isn't held, which makes the duration partial, [`UNLOADED`].
     pub fn parts(&self) -> Vec<(String, bool)> {
         let mut parts: Vec<(String, bool)> = [
             (self.tools, "tool", "tools", false),
@@ -408,6 +410,10 @@ impl Counts {
         if parts.is_empty() {
             parts.push(("earlier text".to_string(), false));
         }
+        if self.unloaded {
+            parts.push((UNLOADED.to_string(), false));
+            return parts;
+        }
         let duration = duration_words(self.duration_ms);
         if !duration.is_empty() {
             parts.push((duration, false));
@@ -415,6 +421,9 @@ impl Counts {
         parts
     }
 }
+
+/// The summary's last part when a window starts mid-turn.
+pub const UNLOADED: &str = "earlier steps not loaded";
 
 /// A duration as Go's `time.Duration` prints whole seconds: "45s", "2m10s", "1h2m0s"; empty
 /// under a second.
@@ -614,11 +623,12 @@ fn turn<'a>(
     };
     let key = opener.id.as_str();
     let duration_ms = duration(messages);
-    if let Some(reply) = reply.filter(|_| head_len > 0) {
+    let unloaded = matches!(role(opener), Role::Assistant | Role::Tool | Role::Other);
+    if let Some(reply) = reply.filter(|_| head_len > 0 || unloaded) {
         let after = items.split_off(reply + 1);
         let reply_item = items.pop();
         let folded = items.split_off(head_len);
-        let counts = (!folded.is_empty()).then(|| Counts { duration_ms, ..Counts::of(&folded) });
+        let counts = (!folded.is_empty()).then(|| Counts { duration_ms, unloaded, ..Counts::of(&folded) });
         return Turn { key, marker, head: items, folded, reply: reply_item, after, counts };
     }
     if silent_wake(messages) {
@@ -920,6 +930,19 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_starts_mid_turn_folds_before_its_latest_text_and_says_earlier_steps_are_unloaded() {
+        let messages = finished_run();
+        let turns = turns(&messages[1..], &[], false, false);
+        assert_eq!(turns.len(), 1);
+        let turn = &turns[0];
+        assert!(turn.head.is_empty());
+        assert_eq!(texts(&turn.folded), ["text: Looking at the gates.", "view", "bash"]);
+        assert!(turn.reply.is_some());
+        let parts = turn.counts.as_ref().expect("a fold").parts();
+        assert_eq!(parts.last(), Some(&("earlier steps not loaded".to_string(), false)), "{parts:?}");
+    }
+
+    #[test]
     fn a_turn_with_nothing_before_its_text_folds_nothing() {
         let messages = vec![brief(), msg("m2", "assistant", "message", 1_010, vec![text("Done already."), finish("end_turn")])];
         let turn = &turns(&messages, &[], true, false)[0];
@@ -1009,7 +1032,7 @@ mod tests {
 
     #[test]
     fn the_summary_counts_agents_apart_and_failures_in_red() {
-        let counts = Counts { tools: 2, agents: 1, running: 1, failed: 1, duration_ms: 130_400 };
+        let counts = Counts { tools: 2, agents: 1, running: 1, failed: 1, duration_ms: 130_400, unloaded: false };
         assert_eq!(
             counts.parts(),
             [
