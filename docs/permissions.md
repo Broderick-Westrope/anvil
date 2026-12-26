@@ -185,6 +185,15 @@ denies, so it's like yolo standard without the bouncer. `agentic_fetch`'s
 own sub-agent is approved the same way, in every session, and meets your
 `deny` and `confirm` rules too.
 
+A denial in a session approved this way doesn't end its turn, since nobody
+refused it and in `anvil run` an ended turn ends the run. The agent gets
+the denial as an error that tells it not to try another way, to carry on
+with the rest of the task without that step, and to report it as blocked.
+That instruction is all that stands between a determined agent and a way
+around a `deny` glob (`tee` where you denied `>`, say), so guard anything
+that matters in an unattended run with a hook as well. A denial you answer
+yourself still ends the turn.
+
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
 included. Subagents skip hooks unless the hook sets `"subagents": true`,
