@@ -78,7 +78,7 @@ type (
 func (s *Server) leadMethods() map[string]method {
 	return map[string]method{
 		"lead.list":        {fn: handle(s.leadList), agentAllowed: true},
-		"lead.artifacts":   {fn: handle(s.leadArtifacts), agentAllowed: true},
+		"lead.artifacts":   {fn: handle(s.leadArtifacts)},
 		"lead.mark_viewed": {fn: handle(s.leadMarkViewed), mutates: true},
 		"lead.message":     {fn: handle(s.leadMessage), mutates: true},
 		"lead.close":       {fn: handle(s.leadClose), mutates: true},

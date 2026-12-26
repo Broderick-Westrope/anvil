@@ -151,15 +151,13 @@ func TestALeadsTouchedFilesSpanItsRunsAndSpecialists(t *testing.T) {
 	require.Empty(t, got.Changes)
 }
 
-func TestAgentsMayReadALeadsArtifacts(t *testing.T) {
+func TestAgentsMayNotReadALeadsArtifacts(t *testing.T) {
 	h := startChiefReadingChanges(t, true)
 	_, leadID := chiefWithLead(t, h)
-	file := filepath.Join(t.TempDir(), "a.go")
-	createFileCall(t, h, leadID, fileCall{id: "w1", tool: tools.WriteToolName, path: file, startedAt: 7})
 
-	got := leadArtifacts(t, h, "agent", leadID)
+	_, err := h.client("agent").Call(t.Context(), "lead.artifacts", map[string]any{"session_id": leadID}, nil)
 
-	require.Equal(t, []api.TouchedFile{{Path: file, FirstAt: 7, LastAt: 7, Edits: 1}}, got.Files)
+	requireReason(t, err, api.ReasonForbidden)
 }
 
 func TestAnUnknownLeadsArtifactsAreNotFound(t *testing.T) {
