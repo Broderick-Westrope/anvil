@@ -575,7 +575,7 @@ pub struct BranchWindow {
     pub runs: Vec<Run>,
 }
 
-/// One call of a lead: `kind` new or resume. Times are Unix ms; `finished_at` 0 while it runs.
+/// One call of a lead: `kind` new or resume. Times are Unix seconds; `finished_at` 0 while it runs.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Run {
@@ -740,7 +740,14 @@ mod tests {
         assert_eq!(window.messages.len(), 1);
         assert_eq!(
             window.runs,
-            [Run { call_id: "call-1".into(), kind: "new".into(), state: "completed".into(), created_at: 1000, finished_at: 2000, cost: 0.5 }]
+            [Run {
+                call_id: "call-1".into(),
+                kind: "new".into(),
+                state: "completed".into(),
+                created_at: 1000,
+                finished_at: 2000,
+                cost: 0.5
+            }]
         );
     }
 

@@ -347,13 +347,13 @@ fn turn<'a>(
         }
     }
     let marker = if first && role(opener) == Role::Human {
-        let at = runs.first().map_or(opener.created_at * 1000, |run| run.created_at);
+        let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
         Some(Marker { run: 1, by: None, at, line: readable::first_line(&text_of(opener)) })
     } else {
         opens_run(opener, runs).map(|(at, inj)| Marker {
             run: at + 1,
             by: Some(who(&inj.source)),
-            at: if runs[at].created_at > 0 { runs[at].created_at } else { opener.created_at * 1000 },
+            at: if runs[at].created_at > 0 { runs[at].created_at } else { opener.created_at } * 1000,
             line: readable::first_line(&inj.text),
         })
     };
@@ -681,13 +681,13 @@ mod tests {
         let mut messages = finished_run();
         messages.push(injection("orchestrator", "resume", "Promote the rule to an error\nonce the backlog is under five", "call-2"));
         messages.push(msg("m7", "assistant", "message", 2_010, vec![text("Promoted."), finish("end_turn")]));
-        let runs = [run("call-1", 1_000_000), run("call-2", 2_000_500)];
+        let runs = [run("call-1", 1_000), run("call-2", 2_005)];
         let turns = turns(&messages, &runs, true, false);
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0].marker, Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into() }));
         assert_eq!(
             turns[1].marker,
-            Some(Marker { run: 2, by: Some(Who::Chief), at: 2_000_500, line: "Promote the rule to an error".into() })
+            Some(Marker { run: 2, by: Some(Who::Chief), at: 2_005_000, line: "Promote the rule to an error".into() })
         );
         assert_eq!(texts(&turns[1].head), ["The chief: Promote the rule to an error\nonce the backlog is under five"]);
     }
