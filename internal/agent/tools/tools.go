@@ -100,9 +100,6 @@ func GetModelNameFromContext(ctx context.Context) string {
 // tool response.
 const PermissionDeniedPrefix = "Permission denied"
 
-// unattendedDenialAdvice follows an unattended denial: the turn goes on,
-// so the agent must be told to drop the step rather than find a way past
-// the rule.
 const unattendedDenialAdvice = "Don't try another way to do this. Carry on with the rest of the task without it, and list it as blocked in your final report."
 
 // NewPermissionDeniedResponse returns a tool response for a denied

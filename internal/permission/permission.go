@@ -73,8 +73,8 @@ type RequestResult struct {
 	Granted bool
 	Reason  string // Non-empty when denied with a reason.
 	// Unattended marks a denial a rule made in an auto-approved session,
-	// such as `anvil run`, where nobody was asked: the agent should work
-	// around it rather than end its turn, which would end the run.
+	// such as `anvil run`, where nobody was asked: the agent drops that step
+	// and carries on rather than ending its turn, which would end the run.
 	Unattended bool
 }
 
