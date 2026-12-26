@@ -72,10 +72,11 @@ func notifyPromptClosed(ctx context.Context, toolCallID string, at time.Time) {
 type RequestResult struct {
 	Granted bool
 	Reason  string // Non-empty when denied with a reason.
-	// Unattended marks a denial a rule made in an auto-approved session,
-	// such as `anvil run`, where nobody was asked: the agent drops that step
-	// and carries on rather than ending its turn, which would end the run.
-	Unattended bool
+	// Blocked marks a denial a rule or the bouncer made without asking
+	// anyone: in an auto-approved session such as `anvil run`, or under yolo
+	// auto. The agent drops that step and carries on rather than ending its
+	// turn, which in `anvil run` would end the run.
+	Blocked bool
 }
 
 type CreatePermissionRequest struct {
@@ -462,7 +463,7 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 		case AssessDeny:
 			if config.YoloLevel(s.yoloLevel.Load()) == config.YoloAuto {
 				res := s.finish(opts, DecisionSourceBouncer, VerdictDeny, "", r.details, "the permission bouncer blocked it ("+a.Reason+")")
-				res.Unattended = true
+				res.Blocked = true
 				return res, true, nil
 			}
 			r.bouncerDenied = true
@@ -606,8 +607,9 @@ type policyResult struct {
 	// confirm marks a request a confirm rule sends to the human: yolo,
 	// the bouncer and session auto-approval never answer it.
 	confirm bool
-	// unattended marks a rule's denial in an auto-approved session.
-	unattended bool
+	// blocked marks a denial made without asking anyone (see
+	// RequestResult.Blocked).
+	blocked bool
 }
 
 // evaluatePolicy applies config and session rules, confirm rules,
@@ -661,7 +663,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: confirmRule,
 			reason:      reason,
-			unattended:  true,
+			blocked:     true,
 		}
 	}
 	if result.Action == config.PermissionConfirm {
@@ -700,7 +702,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: result.MatchedRule,
 			reason:      fmt.Sprintf("denied by rule %q", result.MatchedRule),
-			unattended:  blocks,
+			blocked:     blocks,
 		}
 	}
 
@@ -709,7 +711,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 
 func (s *permissionService) finishPolicy(opts CreatePermissionRequest, p policyResult, assessment json.RawMessage) RequestResult {
 	result := s.finish(opts, p.source, p.verdict, p.matchedRule, assessment, p.reason)
-	result.Unattended = p.unattended
+	result.Blocked = p.blocked
 	return result
 }
 

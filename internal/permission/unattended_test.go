@@ -32,7 +32,7 @@ func TestRuleDenialInAutoApprovedSessionIsUnattended(t *testing.T) {
 			r, err := h.svc.Request(testCtx(t), h.req("call", tc.input))
 			require.NoError(t, err)
 			require.False(t, r.Granted)
-			require.True(t, r.Unattended)
+			require.True(t, r.Blocked)
 		})
 	}
 }
@@ -45,7 +45,7 @@ func TestDenialInWatchedSessionIsNotUnattended(t *testing.T) {
 		r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf /nowhere"))
 		require.NoError(t, err)
 		require.False(t, r.Granted)
-		require.False(t, r.Unattended)
+		require.False(t, r.Blocked)
 	})
 	t.Run("the human says no", func(t *testing.T) {
 		t.Parallel()
@@ -56,7 +56,7 @@ func TestDenialInWatchedSessionIsNotUnattended(t *testing.T) {
 			r := waitResult(t, done)
 			require.NoError(t, r.err)
 			require.False(t, r.result.Granted)
-			require.False(t, r.result.Unattended)
+			require.False(t, r.result.Blocked)
 		})
 	})
 }
@@ -78,7 +78,7 @@ func TestYoloAutoBlocksRulesWithoutAsking(t *testing.T) {
 			r, err := h.svc.Request(testCtx(t), h.req("call", tc.input))
 			require.NoError(t, err)
 			require.False(t, r.Granted)
-			require.True(t, r.Unattended)
+			require.True(t, r.Blocked)
 			require.Contains(t, r.Reason, tc.rule)
 		})
 	}

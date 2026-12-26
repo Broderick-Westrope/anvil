@@ -1069,7 +1069,7 @@ func TestYoloAutoBlocksABouncerDenyWithoutAsking(t *testing.T) {
 	r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf build"))
 	require.NoError(t, err)
 	require.False(t, r.Granted)
-	require.True(t, r.Unattended)
+	require.True(t, r.Blocked)
 	require.Contains(t, r.Reason, "destructive=0.95")
 	require.Empty(t, h.events, "yolo auto must never prompt")
 	require.Equal(t, int32(1), fake.calls.Load())
