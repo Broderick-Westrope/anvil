@@ -36,9 +36,9 @@ type leadChanges struct {
 
 const changesReads = 3
 
-// artifactsDeadline keeps a lead.artifacts read inside the GUI's 10s call
+// artifactsTimeout keeps a lead.artifacts read inside the GUI's 10s call
 // timeout.
-const artifactsDeadline = 8 * time.Second
+const artifactsTimeout = 8 * time.Second
 
 type changesEntry struct {
 	changes    []api.LeadChange
@@ -50,7 +50,7 @@ type changesEntry struct {
 }
 
 func newLeadChanges(s *Server) *leadChanges {
-	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), artifactsDeadline: artifactsDeadline, entries: map[string]*changesEntry{}}
+	return &leadChanges{s: s, reader: newChangeReader(), reads: make(chan struct{}, changesReads), artifactsDeadline: artifactsTimeout, entries: map[string]*changesEntry{}}
 }
 
 func (c *leadChanges) attach(l *api.Lead) {
