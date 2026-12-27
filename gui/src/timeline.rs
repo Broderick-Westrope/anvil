@@ -95,10 +95,11 @@ impl Timeline {
     /// Takes a newest window: held messages older than it (earlier pages) stay before it, and
     /// any it doesn't hold that are newer (streamed meanwhile) after it. A later window that
     /// shares no message with what's held, as after a resync that missed more than a window,
-    /// replaces it.
-    pub fn take_newest(&mut self, window: BranchWindow) {
+    /// replaces it. A held whole copy of a message the window cut stays while the message is
+    /// unchanged; the IDs of those that changed since come back, to be read whole again.
+    pub fn take_newest(&mut self, window: BranchWindow) -> Vec<String> {
         let held = std::mem::take(&mut self.messages);
-        let (messages, kept_earlier) = merge_newest(held, self.loaded, window.messages);
+        let (messages, kept_earlier, recut) = merge_newest(held, self.loaded, window.messages);
         if !kept_earlier {
             self.has_earlier = window.has_earlier;
         }
@@ -108,6 +109,7 @@ impl Timeline {
         self.too_old = window.runs.is_empty();
         self.runs = window.runs;
         self.loaded = true;
+        recut
     }
 
     /// Takes an earlier window, read from before the oldest held message.
@@ -163,8 +165,23 @@ impl Timeline {
 
 /// `held` with a newest `window` taken in: held messages older than it (earlier pages) stay
 /// before it, and any it doesn't hold that are newer (streamed meanwhile) after it. A window that
-/// shares no message with what's held, once `loaded`, replaces it. True when earlier pages stayed.
-fn merge_newest(mut held: Vec<Message>, loaded: bool, window: Vec<Message>) -> (Vec<Message>, bool) {
+/// shares no message with what's held, once `loaded`, replaces it. A held whole copy of a message
+/// the window cut stays, with the window's run, while its `updated_at` is the same. Also whether
+/// earlier pages stayed, and the IDs of whole copies the window's cut ones replaced.
+fn merge_newest(mut held: Vec<Message>, loaded: bool, mut window: Vec<Message>) -> (Vec<Message>, bool, Vec<String>) {
+    let mut recut = Vec::new();
+    for message in window.iter_mut().filter(|m| m.trimmed) {
+        let Some(whole) = held.iter().find(|h| h.id == message.id && !h.trimmed) else { continue };
+        if whole.updated_at != message.updated_at {
+            recut.push(message.id.clone());
+            continue;
+        }
+        let call_id = std::mem::take(&mut message.call_id);
+        *message = whole.clone();
+        if message.call_id.is_empty() {
+            message.call_id = call_id;
+        }
+    }
     let first = window.first().map(|m| (m.id.clone(), m.created_at));
     let ids: BTreeSet<String> = window.iter().map(|m| m.id.clone()).collect();
     if loaded && !ids.is_empty() && !held.iter().any(|m| ids.contains(&m.id)) {
@@ -179,7 +196,7 @@ fn merge_newest(mut held: Vec<Message>, loaded: bool, window: Vec<Message>) -> (
         if at < split { older.push(message) } else { newer.push(message) }
     }
     let kept_earlier = loaded && !older.is_empty();
-    (older.into_iter().chain(window).chain(newer).collect(), kept_earlier)
+    (older.into_iter().chain(window).chain(newer).collect(), kept_earlier, recut)
 }
 
 /// An earlier window's messages before `held`, less any it already holds.
@@ -366,9 +383,10 @@ impl State {
                 let seq = window.seq.clone();
                 t.reading = false;
                 t.failed = false;
-                t.take_newest(window);
+                let recut = t.take_newest(window);
                 t.changed();
                 self.follow_from(lead, &seq);
+                self.fetch_whole_open(recut);
                 return true;
             }
             (None, None) => {
@@ -453,6 +471,24 @@ impl State {
         self.reread_steps();
     }
 
+    /// Reads whole again those of `ids`, messages a newer window cut after they were read whole,
+    /// that hold an open row's call or result.
+    fn fetch_whole_open(&mut self, ids: Vec<String>) {
+        let Some(t) = self.timeline.as_ref() else { return };
+        let open = |id: &str| t.open.contains(&tool_key(id));
+        let holds_open = |m: &Message| {
+            m.parts.iter().any(|part| match part {
+                Part::ToolResult(r) => open(&r.tool_call_id),
+                Part::ToolCall(call) => open(&call.id),
+                _ => false,
+            })
+        };
+        let held = || t.messages.iter().chain(t.specialists.values().flat_map(|steps| &steps.messages));
+        let due: Vec<String> =
+            ids.into_iter().filter(|id| !t.fetching.contains(id) && held().any(|m| &m.id == id && holds_open(m))).collect();
+        self.fetch_whole(due);
+    }
+
     /// Reads each of `ids`, trimmed messages of the timeline, whole with `message.get`.
     fn fetch_whole(&mut self, ids: Vec<String>) {
         let Some(t) = self.timeline.as_ref() else { return };
@@ -475,17 +511,19 @@ impl State {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         let running = t.task_of_run(call).is_some_and(|task| task.state == RUNNING);
         let Some(steps) = t.specialists.get_mut(call) else { return false };
+        let mut recut = Vec::new();
         match (before, window) {
             (None, window) => {
                 steps.reading = false;
                 match window {
                     Some(window) => {
                         let held = std::mem::take(&mut steps.messages);
-                        let (messages, kept_earlier) = merge_newest(held, steps.loaded, window.messages);
+                        let (messages, kept_earlier, cut) = merge_newest(held, steps.loaded, window.messages);
                         if !kept_earlier {
                             steps.has_earlier = window.has_earlier;
                         }
                         (steps.messages, steps.loaded, steps.failed) = (messages, true, false);
+                        recut = cut;
                     }
                     None => steps.failed = steps.messages.is_empty(),
                 }
@@ -502,6 +540,7 @@ impl State {
             }
         }
         t.changed();
+        self.fetch_whole_open(recut);
         true
     }
 
@@ -1644,6 +1683,26 @@ mod tests {
         assert_eq!(t.asks.get("c-old").map(|a| a.question_id), Some(9));
     }
 
+    #[test]
+    fn a_newest_window_keeps_a_held_whole_copy_over_its_cut_one_until_the_message_changes() {
+        let mut t = Timeline::new("lead-tally");
+        let cut = |updated_at: i64| Message {
+            trimmed: true,
+            updated_at,
+            call_id: "call-1".into(),
+            ..msg("m1", "tool", "message", 5, vec![text("cut")])
+        };
+        let window = |message: Message| BranchWindow { messages: vec![message], runs: vec![run("call-1", 1)], ..BranchWindow::default() };
+        t.take_newest(window(cut(5)));
+        t.messages[0] = Message { call_id: String::new(), ..msg("m1", "tool", "message", 5, vec![text("whole")]) };
+        assert!(t.take_newest(window(cut(5))).is_empty(), "nothing to read again");
+        assert!(!t.messages[0].trimmed);
+        assert_eq!(t.messages[0].parts, [Part::Text("whole".into())]);
+        assert_eq!(t.messages[0].call_id, "call-1", "the window's run");
+        assert_eq!(t.take_newest(window(cut(9))), ["m1"], "changed since it was read whole");
+        assert!(t.messages[0].trimmed);
+    }
+
     fn by_user(mut message: Message) -> Message {
         for part in &mut message.parts {
             if let Part::Injection(inj) = part {
@@ -2140,6 +2199,56 @@ mod tests {
             });
             assert_eq!(reads(&rt, "message.get").len(), 1, "a whole message isn't read again");
         }
+
+        /// lead-lint's timeline holding `c1`'s bash call and its result `m2`, cut at `updated_at`.
+        fn cut_bash(updated_at: i64) -> Option<crate::api::BranchWindow> {
+            let call = json!({"id": "m1", "role": "assistant", "session_id": "lead-lint", "created_at": 10, "parts": [
+                {"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{\"command\":\"go test\"}", "finished": true}}]});
+            let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "updated_at": updated_at, "trimmed": true,
+                "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok (cut)"}}]});
+            let mut win = window(vec![call, result], false)?;
+            win.runs = vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }];
+            Some(win)
+        }
+
+        #[test]
+        fn a_row_read_whole_stays_whole_when_the_newest_window_is_read_again() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: cut_bash(11) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            let whole = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "updated_at": 11,
+                "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok, every line"}}]});
+            feed(
+                &mut rt,
+                vec![Update::Whole { lead: "lead-lint".into(), id: "m2".into(), message: Some(serde_json::from_value(whole).unwrap()) }],
+            );
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: cut_bash(11) }]);
+            let texts = |rt: &rune::Runtime<State>| -> Vec<String> { rt.elements().into_iter().filter_map(|e| e.text).collect() };
+            assert!(!texts(&rt).contains(&super::super::UNREAD_WHOLE.to_string()), "{:?}", texts(&rt));
+            assert!(texts(&rt).contains(&"ok, every line".to_string()));
+            assert_eq!(reads(&rt, "message.get").len(), 1);
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: cut_bash(12) }]);
+            assert_eq!(reads(&rt, "message.get"), [(CHIEF.to_string(), json!({"id": "m2"})), (CHIEF.to_string(), json!({"id": "m2"}))]);
+            assert!(texts(&rt).contains(&super::super::READING_WHOLE.to_string()), "changed, so read whole again");
+        }
+
+        #[test]
+        fn a_shut_row_whose_message_changed_isnt_read_whole_again() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: cut_bash(11) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            let whole = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "updated_at": 11,
+                "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok, every line"}}]});
+            feed(
+                &mut rt,
+                vec![Update::Whole { lead: "lead-lint".into(), id: "m2".into(), message: Some(serde_json::from_value(whole).unwrap()) }],
+            );
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: cut_bash(12) }]);
+            assert_eq!(reads(&rt, "message.get").len(), 1);
+        }
     }
     mod draws {
         use rune::{App, Env};
@@ -2452,6 +2561,39 @@ mod tests {
             let steps = &rt.state.timeline.as_ref().unwrap().specialists["m12$$c-review"];
             assert_eq!(steps.messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["o1", "o2", "o3", "o4"]);
             assert!(rt.find("tl-tool-c-review/steps/earlier").is_none());
+        }
+
+        #[test]
+        fn a_step_read_whole_stays_whole_when_its_steps_are_read_again() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            let cut = |updated_at: i64| {
+                let mut steps = steps_of("m12$$c-review", "o", "Looks right.");
+                (steps[2].trimmed, steps[2].updated_at) = (true, updated_at);
+                crate::api::BranchWindow { messages: steps, ..Default::default() }
+            };
+            let come = |rt: &mut rune::Runtime<State>, window: crate::api::BranchWindow| {
+                rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                    s.steps_arrived("lead-lint", "m12$$c-review", None, Some(window));
+                });
+                rt.frame(1.0 / 60.0);
+            };
+            come(&mut rt, cut(13));
+            press(&mut rt, "tl-fold-o1");
+            press(&mut rt, "tl-tool-o-read");
+            let gets = |rt: &rune::Runtime<State>| rt.state.actions.reads().iter().filter(|c| c.method == "message.get").count();
+            assert_eq!(gets(&rt), 1);
+            let whole =
+                Some(steps_of("m12$$c-review", "o", "Looks right.")[2].clone()).map(|m| crate::api::Message { updated_at: 13, ..m });
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.whole_arrived("lead-lint", "o3", whole);
+            });
+            come(&mut rt, cut(13));
+            assert!(!texts(&rt).contains(&crate::timeline::UNREAD_WHOLE.to_string()), "{:?}", texts(&rt));
+            assert_eq!(gets(&rt), 1);
+            come(&mut rt, cut(14));
+            assert_eq!(gets(&rt), 2, "changed, so read whole again");
         }
 
         /// lint's page with its reviewer running, its row opened and its newest steps read.
