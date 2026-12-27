@@ -107,8 +107,6 @@ pub struct State {
     pub receipts: Vec<Receipt>,
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
-    /// The lead whose page a link opened, which stays selected while the model holds it, row or
-    /// not.
     pub opened_page: Option<String>,
     pub unread: crate::unread::Unread,
     pub ask_marks: crate::asks::AskMarks,
@@ -143,7 +141,6 @@ pub struct State {
     pub reviews: BTreeMap<String, crate::review::Review>,
     /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
     pub touched: BTreeMap<String, crate::touched::Touched>,
-    /// The selected lead's timeline, dropped when the selection moves.
     pub timeline: Option<crate::timeline::Timeline>,
     pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
@@ -566,7 +563,6 @@ fn kinds(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
-/// A lead's page with its timeline and what it touched held, as they are once read.
 fn lead_page(s: &mut State, target: Target) {
     scene(s, Some(target.clone()));
     let lead = match &target {

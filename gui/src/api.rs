@@ -444,10 +444,7 @@ pub struct Message {
     pub parts: Vec<Part>,
     pub created_at: i64,
     pub updated_at: i64,
-    /// `message.branch_path` cut it short (a tool result's output, data or metadata, or a tool
-    /// call's large input, its short fields kept and long ones cut); `message.get` reads it whole.
     pub trimmed: bool,
-    /// The run (task call) it belongs to, in a `message.branch_path` window; empty elsewhere.
     pub call_id: String,
 }
 
@@ -464,17 +461,10 @@ pub enum Part {
     /// A file or image sent with a prompt: its path, or its name when pasted.
     Binary(String),
     Compaction(Compaction),
-    /// The audit record of a message injected into a running subagent (Go's
-    /// `message.InjectionContent`), after the rendered text the model saw.
     Injection(Injection),
     Other,
 }
 
-/// Who injected a message into a subagent and why: `source` is human, orchestrator or harness,
-/// `kind` steer, resume, follow_up, retry and others; `call_id` the task call it went to, and
-/// `question_id` the lead question it answers or, `dismissed`, dismisses, 0 for none; `by_user`
-/// when Brodie wrote it (an answer the chief relays included), and `answer` the raw answer it
-/// delivers, empty for a dismissal and from a host that predates it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Injection {
@@ -571,13 +561,6 @@ pub struct Messages {
     pub seq: String,
 }
 
-/// The result of `message.branch_path {session_id, limit, before}`: a window of a session's
-/// branch, oldest first, starting where a turn starts; whether older messages come before it;
-/// the session's calls (runs), each a task call that started or resumed it, `None` from a host
-/// too old to send them and empty before its first; the window's
-/// `ask_chief` calls, each with the question it filed; and its specialists' task calls, each with
-/// the run and session it started or resumed. With `call_id` it is a window of that run's
-/// messages alone, `has_earlier` saying earlier ones of that run exist.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BranchWindow {
@@ -589,11 +572,6 @@ pub struct BranchWindow {
     pub tasks: Vec<BranchTask>,
 }
 
-/// One call of a lead: `kind` new or resume, the message that opened it (`opener_id`, the first
-/// 300 characters of the brief or resume prompt as `opener_text`, a job wake's its job notice,
-/// the injection's `source`, empty for the first run, and whether Brodie wrote it), and who opened
-/// it, `opened_by` (`brief`, `chief`, `you`, `job` or `anvil`; empty from an older host). Times are
-/// Unix seconds; `finished_at` 0 while it runs.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Run {
@@ -611,8 +589,6 @@ pub struct Run {
     pub opened_by: String,
 }
 
-/// An `ask_chief` call in a branch window and the question it filed: `state` open, proposed,
-/// answered or dismissed, with the answer and whether Brodie gave it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BranchAsk {
@@ -623,9 +599,6 @@ pub struct BranchAsk {
     pub by_user: bool,
 }
 
-/// A specialist's task call in a branch window (`tool_call_id`): the run it started or resumed
-/// (`call_id`, `<message id>$$<tool call id>`), the specialist's session (a resume's being the
-/// session it resumed) and the run's `state`, running or how it ended.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BranchTask {

@@ -8,9 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// threeRunLead is a lead resumed twice: one turn in its first run, an
-// injection and two turns in its second, and an injection and one turn in
-// its third.
 type threeRunLead struct {
 	id                   string
 	first, second, third []message.Message

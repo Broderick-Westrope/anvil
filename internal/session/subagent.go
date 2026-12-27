@@ -231,7 +231,6 @@ func (s *service) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 	return subagentCallFromRow(row), nil
 }
 
-// ListSubagentCalls implements Service.
 func (s *service) ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error) {
 	rows, err := s.q.ListSubagentCalls(ctx, sessionID)
 	if err != nil {
@@ -244,7 +243,6 @@ func (s *service) ListSubagentCalls(ctx context.Context, sessionID string) ([]Su
 	return calls, nil
 }
 
-// ListSubagentCallsByID implements Service.
 func (s *service) ListSubagentCallsByID(ctx context.Context, ids []string) ([]SubagentCall, error) {
 	rows, err := s.q.ListSubagentCallsByID(ctx, ids)
 	if err != nil {

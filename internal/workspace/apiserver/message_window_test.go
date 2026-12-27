@@ -21,7 +21,6 @@ func appendMessage(t *testing.T, h *harness, sessionID string, role message.Mess
 	return msg
 }
 
-// toolOutput is the content of m's only tool result.
 func toolOutput(t *testing.T, m api.Message) string {
 	t.Helper()
 	msg, err := apiconv.FromMessage(m)
@@ -57,8 +56,6 @@ func TestMessageGetOfAMissingMessageIsNotFound(t *testing.T) {
 	requireReason(t, err, api.ReasonNotFound)
 }
 
-// chatTurn appends a turn to the session: a person's message, a bash call,
-// its result and the reply.
 func chatTurn(t *testing.T, h *harness, sessionID, callID, output string) []message.Message {
 	t.Helper()
 	return []message.Message{
@@ -218,8 +215,6 @@ func TestABranchWindowWithNoTurnStartIsKeptAsRead(t *testing.T) {
 	require.True(t, got.HasEarlier)
 }
 
-// longRun appends one turn of n bash calls to the session: a person's
-// message, then each call and its result.
 func longRun(t *testing.T, h *harness, sessionID string, n int) []message.Message {
 	t.Helper()
 	run := []message.Message{appendMessage(t, h, sessionID, message.User, message.TextContent{Text: "go"})}
@@ -439,8 +434,6 @@ func TestABranchWindowEndsAtTheLeafAsked(t *testing.T) {
 	require.True(t, got.HasEarlier)
 }
 
-// resumedLead starts a lead whose first call is its own ID and adds the
-// resume calls resumes, each started a second after the last.
 func resumedLead(t *testing.T, h *harness, resumes ...string) string {
 	t.Helper()
 	f := h.f

@@ -126,13 +126,8 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branch
 	return api.Messages{Messages: wire, Seq: s.j.Cursor(head)}, nil
 }
 
-// maxBranchWindow caps how many messages one window of a branch holds.
 const maxBranchWindow = 500
 
-// branchWindow is the newest p.Limit messages of the session's branch
-// ending at p.LeafID (by default its current leaf), or of those before
-// p.Before when set; with p.CallID, only that run's messages count (see
-// messageRuns).
 func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Messages, error) {
 	leaf := p.LeafID
 	if leaf == "" {
@@ -225,8 +220,6 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs, Asks: asks, Tasks: tasks}, nil
 }
 
-// taskCalls are the tool calls in msgs that ran a specialist, in order,
-// each with the run it stored: a call that stored none is left out.
 func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.LeadTask, error) {
 	var tasks []api.LeadTask
 	var ids []string
@@ -256,15 +249,12 @@ func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.L
 	return ran, nil
 }
 
-// askCall is an ask_chief call in a window: the question it asked and the
-// question ID its result names, 0 when it names none.
 type askCall struct {
 	toolCallID string
 	question   string
 	questionID int64
 }
 
-// askCalls are the ask_chief calls in msgs, in order.
 func askCalls(msgs []message.Message) []askCall {
 	var calls []askCall
 	named := map[string]int64{}
@@ -292,13 +282,6 @@ func askCalls(msgs []message.Message) []askCall {
 	return calls
 }
 
-// settleAsks says where the question each of calls, asked in sessionID,
-// stands. A call is matched to the question its result names, or when it
-// names none, as asks before the metadata existed don't, to the oldest
-// question with its body that no other call matched. A call matching no
-// question is left out. ByUser comes from the last of the session's
-// injected messages, which injected reads, that delivered the question's
-// answer, as the question records no one.
 func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCall, injected func() ([]message.Message, error)) ([]api.LeadAsk, error) {
 	if len(calls) == 0 {
 		return nil, nil
@@ -343,15 +326,6 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 	return asks, nil
 }
 
-// messageRuns maps each message of branch, a branch of the calls'
-// session, to the run of calls it belongs to, by the TUI's rule
-// (messagesOfCall): the first call owns everything up to the first resume,
-// and each resume owns everything from its injected message up to the
-// next. A resume of a call not in calls starts no run. It also returns
-// each run's opener and who opened it by call (see api.LeadRun); a job
-// wake's opener text is the job notice its run holds first, if any.
-// injected reads the session's injected messages; of the rest, only the
-// branch's first message and its job notices are read whole.
 func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (map[string]string, map[string]api.LeadRun, error) {
 	resumed, err := injected()
 	if err != nil {
@@ -430,8 +404,6 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 	return runOf, openers, nil
 }
 
-// openedBy says who opened a run: the brief opens the first, and a later
-// one by its call's ID, then by inj, the resume that opened it.
 func openedBy(first bool, callID string, inj message.InjectionContent) string {
 	switch {
 	case first:
@@ -448,21 +420,14 @@ func openedBy(first bool, callID string, inj message.InjectionContent) string {
 	return "chief"
 }
 
-// userAnswerWords open the host's delivery of an answer the user typed
-// (answerQuestion in internal/agent/lead_questions.go).
 const userAnswerWords = "The user answered your question q"
 
-// answeredByUser reports whether inj delivers an answer the user typed:
-// it says so, or, delivered before injections said so, it answers a
-// question in the host's words for the user's answers.
 func answeredByUser(inj message.InjectionContent) bool {
 	return inj.ByUser || inj.QuestionID != 0 && strings.HasPrefix(inj.Text, userAnswerWords)
 }
 
-// maxOpenerText caps the characters of a run's opener a window carries.
 const maxOpenerText = 300
 
-// firstRunes is text's first n characters.
 func firstRunes(text string, n int) string {
 	for i := range text {
 		if n == 0 {
@@ -523,12 +488,6 @@ func (s *Server) sessionCarryResults(ctx context.Context, _ *callContext, p idRe
 	return leafResult{LeafID: leaf}, nil
 }
 
-// windowStart drops window's leading messages, prev being the message
-// before it, so the window opens where it can be read: at its first turn
-// start when that lies in its oldest half, and otherwise past any tool
-// results and metadata entries whose call or context is on the page
-// before. A window holding nothing else is kept whole. Metadata entries
-// are passed over when finding a turn start, as the TUI shows none.
 func windowStart(prev message.Message, window []message.Message) []message.Message {
 	for i, msg := range window[:(len(window)+1)/2] {
 		if message.StartsTurn(prev, msg) {
@@ -546,7 +505,6 @@ func windowStart(prev message.Message, window []message.Message) []message.Messa
 	return window
 }
 
-// Caps on the bytes of each tool part a branch window holds.
 const (
 	maxWindowToolOutput   = 4096
 	maxWindowToolMetadata = 1024
@@ -554,13 +512,6 @@ const (
 	maxWindowInputField   = 512
 )
 
-// trimBulkyParts cuts what a branch window doesn't show until a row opens
-// from msg's tool parts, reporting whether it cut any: each output to
-// maxWindowToolOutput bytes on a character boundary, each output's data,
-// each output's metadata over maxWindowToolMetadata bytes (an edit's holds
-// whole files), and each call's input over maxWindowToolInput bytes (see
-// trimInput). Decoding the stored parts made each output valid UTF-8, so a
-// character starts within the last few bytes.
 func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	trimmed := false
 	parts := slices.Clone(msg.Parts)
@@ -596,15 +547,8 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	return msg, trimmed
 }
 
-// wholeInputField names, by tool, the input field a branch window never
-// cuts, as the row draws it whole: an ask's card shows its question.
 var wholeInputField = map[string]string{agent.AskChiefToolName: "question"}
 
-// trimInput cuts a tool call's input to what labels its row: each string
-// field but keep over maxWindowInputField bytes is cut to that on a
-// character boundary, and each longer array or object field is emptied, so
-// short fields such as a path, a command or a description stay whole. An
-// input that isn't an object becomes an empty one.
 func trimInput(input, keep string) string {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(input), &fields); err != nil || fields == nil {
@@ -633,8 +577,6 @@ func trimInput(input, keep string) string {
 	return strings.TrimSpace(string(marshalUnescaped(fields)))
 }
 
-// marshalUnescaped encodes v as JSON without escaping HTML characters,
-// which a client would show escaped.
 func marshalUnescaped(v any) json.RawMessage {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

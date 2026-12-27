@@ -16,8 +16,6 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
-// JobWakeMessagePrefix starts the message ID of a lead's job wake, so the
-// ID of the call it resumes says a job woke the lead.
 const JobWakeMessagePrefix = "job-wake-"
 
 const leadJobWakePrompt = "A background job you left running ended or matched a watch you set; its notice follows. Carry on from it, and end your turn with your report as usual."

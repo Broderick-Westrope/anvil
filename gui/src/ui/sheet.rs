@@ -16,7 +16,6 @@ use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::today;
 
-/// The focus pane, `width` view points wide: the selected row's sheet and its dock, or home.
 pub fn focus_pane(s: &State, toast_spacer: Option<El>, width: f32, p: &Palette) -> El {
     let side = s.page_lead().is_some() && width >= theme::SIDE_COLUMN_PANE;
     let body = match &s.selected {
@@ -84,8 +83,6 @@ fn empty(s: &State, p: &Palette) -> El {
     out.child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
 }
 
-/// The kind line over the title: glyph and word in one colour, then the lead's handle, a link to
-/// its page when `link` names the lead.
 pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, link: Option<String>, p: &Palette) -> El {
     let mut line = row()
         .key("focus-kind")
@@ -115,8 +112,6 @@ pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, link: Op
     line
 }
 
-/// `el`, which names a lead by `handle`, as a link to the lead's page: a Tab stop that Return
-/// presses.
 pub(super) fn lead_link(el: El, lead: String, handle: &str) -> El {
     el.label(format!("Open {handle}"))
         .help("Open this lead")
@@ -159,7 +154,6 @@ pub(super) fn section(name: &str, p: &Palette) -> El {
     text(name.to_string()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2).pt(40.0).pb(12.0)
 }
 
-/// `q`'s card, under its lead's page header, which names the lead's label and what Brodie asked.
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     if q.is_ask() {
         return ask_view(s, q, p);

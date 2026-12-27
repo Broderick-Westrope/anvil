@@ -13,9 +13,6 @@ use crate::leads;
 use crate::model::Target;
 use crate::theme::{self, Palette, sans, serif};
 
-/// The bar for the selected row: a question waiting for an answer or a pending permission.
-/// The dock under the sheet, its buttons ending where the sheet's cards do: short of Touched when
-/// it stands `beside` them.
 pub fn bar(s: &State, beside: bool, p: &Palette) -> Option<El> {
     let content = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).filter(|q| q.answer_sent_at == 0).map(|q| question_bar(s, q, p)),

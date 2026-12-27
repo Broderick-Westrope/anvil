@@ -144,8 +144,6 @@ pub enum SessionNews {
         calls: Vec<SubagentCall>,
         again: bool,
     },
-    /// A message created or updated: its slim shape for the trace and specialists, and whole for
-    /// the timeline.
     Message(SlimMessage, Box<Message>),
     Deleted(String),
     Call(SubagentCall),

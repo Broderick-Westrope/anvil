@@ -1228,8 +1228,6 @@ func TestRecoveringQuestionsWithoutANoticeQueueDoesNothing(t *testing.T) {
 	require.Zero(t, f.question(t, id).WakeHeldAt)
 }
 
-// questionInjections returns the injections in the lead's messages that
-// deliver an answer or dismissal of question id.
 func (f *leadQuestionFixture) questionInjections(t *testing.T, id int64) []message.InjectionContent {
 	t.Helper()
 	msgs, err := f.env.messages.List(t.Context(), f.leadID)
@@ -1253,8 +1251,6 @@ type questionVerdict struct {
 	wantAnswer    string
 }
 
-// send delivers the verdict on q id from the chief's tool, or as the
-// user's answer when byUser, and returns the reply's text.
 func (v questionVerdict) send(t *testing.T, f *leadQuestionFixture, id int64) string {
 	t.Helper()
 	if v.byUser {

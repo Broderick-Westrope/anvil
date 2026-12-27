@@ -1,7 +1,3 @@
-//! A lead's timeline, across every run of it: its session's branch read in windows with
-//! `message.branch_path`, folded into turns as the TUI's turn fold does (`../GLOSSARY.md`
-//! § Turn Fold, Go's `internal/ui/chat/turn_fold.go`), each run opened by a marker.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
@@ -12,74 +8,42 @@ use crate::app::State;
 use crate::readable;
 use crate::transcript::SessionNews;
 
-/// An opened row's note while its trimmed output is read whole.
 pub const READING_WHOLE: &str = "Output cut short; reading it whole…";
 
-/// An opened row's note when its trimmed output couldn't be read whole.
 pub const UNREAD_WHOLE: &str = "Output cut short; the whole of it couldn't be read";
 
-/// The timeline's one line from a host that answers `message.branch_path` leaving runs out, which
-/// a host that windows it always sends, empty before a lead's first.
 pub const TOO_OLD: &str = "This host is too old to show the timeline";
 
-/// Lines of the brief shown before it's opened, and on run 1's marker when the window lacks it.
 pub const BRIEF_LINES: usize = 3;
 
-/// How many messages a window asks for.
 pub const LIMIT: usize = 200;
 
-/// How long the lead's own call has to stay unchanged before its newest window is read again,
-/// seconds, so a burst of changes reads once.
 pub const CALL_SETTLE: f64 = 0.5;
 
-/// How often an open row's running specialist has its newest steps read again, seconds.
 pub const STEPS_EVERY: f64 = 5.0;
 
-/// The selected lead's timeline as read so far: its messages, oldest first, and its runs; the
-/// reads out; which folds and rows Brodie opened; and `version`, bumped on every change, the
-/// drawing's memo key.
 #[derive(Clone, Debug, Default)]
 pub struct Timeline {
     pub lead: String,
     pub messages: Vec<Message>,
     pub runs: Vec<Run>,
-    /// The `ask_chief` calls of every window read, by tool call ID.
     pub asks: BTreeMap<String, BranchAsk>,
-    /// The specialists' task calls of every window read, by tool call ID.
     pub tasks: BTreeMap<String, BranchTask>,
     pub has_earlier: bool,
-    /// The newest window has come back.
     pub loaded: bool,
-    /// It came back with no runs at all, not even none yet, from a host too old to window the
-    /// branch.
     pub too_old: bool,
-    /// Whether the lead's sheet followed its stream when the newest read went: a change reads
-    /// the newest window again.
     pub followed: bool,
     pub reading: bool,
-    /// When the newest window is due to be read again, on the window clock, after the lead's own
-    /// call changed (a run started or ended) or one of its questions did; pushed back by each
-    /// change until they settle.
     pub reread_at: Option<f64>,
-    /// The lead's questions in the model, by ID with their state, as last seen: a change reads
-    /// the newest window again, since an ask answered mid-run says so only there.
     pub questions: Vec<(i64, String)>,
     pub reading_earlier: bool,
-    /// The last newest read failed with nothing held.
     pub failed: bool,
     pub open: BTreeSet<String>,
-    /// Trimmed messages being read whole, by ID.
     pub fetching: BTreeSet<String>,
-    /// The steps its task rows opened to, by the run each task call started or resumed
-    /// (`BranchTask::call_id`), so an original call and its resume each show their own.
     pub specialists: BTreeMap<String, Steps>,
     pub version: u64,
 }
 
-/// One specialist run's steps as its task row read them, windows of that run's messages in its
-/// session: oldest first, whether earlier ones exist, the reads out, and whether the first read
-/// failed. `reread_at` is when its newest window is due to be read again, on the window clock:
-/// after the run changed, or, `ticking`, on the running tick, which lapses once the run ends.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Steps {
     pub messages: Vec<Message>,
@@ -97,11 +61,6 @@ impl Timeline {
         Timeline { lead: lead.to_string(), ..Timeline::default() }
     }
 
-    /// Takes a newest window: held messages older than it (earlier pages) stay before it, and
-    /// any it doesn't hold that are newer (streamed meanwhile) after it. A later window that
-    /// shares no message with what's held, as after a resync that missed more than a window,
-    /// replaces it. A held whole copy of a message the window cut stays while the message is
-    /// unchanged; the IDs of those that changed since come back, to be read whole again.
     pub fn take_newest(&mut self, window: BranchWindow) -> Vec<String> {
         let held = std::mem::take(&mut self.messages);
         let (messages, kept_earlier, recut) = merge_newest(held, self.loaded, window.messages);
@@ -117,7 +76,6 @@ impl Timeline {
         recut
     }
 
-    /// Takes an earlier window, read from before the oldest held message.
     pub fn take_earlier(&mut self, window: BranchWindow) {
         self.messages = prepend(window.messages, std::mem::take(&mut self.messages));
         self.has_earlier = window.has_earlier;
@@ -128,8 +86,6 @@ impl Timeline {
         }
     }
 
-    /// A message created or updated: replaces the held copy, or comes last. A streamed copy
-    /// carries no run, so it keeps the held copy's. True when it changed what's held.
     pub fn put(&mut self, mut message: Message) -> bool {
         match self.messages.iter_mut().find(|m| m.id == message.id) {
             Some(held) if message.call_id.is_empty() && !held.call_id.is_empty() => {
@@ -158,7 +114,6 @@ impl Timeline {
         self.tasks.extend(tasks.into_iter().map(|task| (task.tool_call_id.clone(), task)));
     }
 
-    /// The task call that started or resumed specialist run `call`.
     fn task_of_run(&self, call: &str) -> Option<&BranchTask> {
         self.tasks.values().find(|task| task.call_id == call)
     }
@@ -168,11 +123,6 @@ impl Timeline {
     }
 }
 
-/// `held` with a newest `window` taken in: held messages older than it (earlier pages) stay
-/// before it, and any it doesn't hold that are newer (streamed meanwhile) after it. A window that
-/// shares no message with what's held, once `loaded`, replaces it. A held whole copy of a message
-/// the window cut stays, with the window's run, while its `updated_at` is the same. Also whether
-/// earlier pages stayed, and the IDs of whole copies the window's cut ones replaced.
 fn merge_newest(mut held: Vec<Message>, loaded: bool, mut window: Vec<Message>) -> (Vec<Message>, bool, Vec<String>) {
     let mut recut = Vec::new();
     for message in window.iter_mut().filter(|m| m.trimmed) {
@@ -204,7 +154,6 @@ fn merge_newest(mut held: Vec<Message>, loaded: bool, mut window: Vec<Message>) 
     (older.into_iter().chain(window).chain(newer).collect(), kept_earlier, recut)
 }
 
-/// An earlier window's messages before `held`, less any it already holds.
 fn prepend(earlier: Vec<Message>, mut held: Vec<Message>) -> Vec<Message> {
     let ids: BTreeSet<&str> = held.iter().map(|m| m.id.as_str()).collect();
     let mut out: Vec<Message> = earlier.into_iter().filter(|m| !ids.contains(m.id.as_str())).collect();
@@ -213,15 +162,12 @@ fn prepend(earlier: Vec<Message>, mut held: Vec<Message>) -> Vec<Message> {
 }
 
 impl State {
-    /// The selected lead whose sheet shows a timeline (an open lead, a closed one, or one whose
-    /// question is selected), its chief, and whether its sheet follows its session's stream.
     fn timeline_lead(&self) -> Option<(String, String, bool)> {
         let lead = self.page_lead()?;
         let followed = self.followed_lead().is_some_and(|(id, _)| id == lead.session_id);
         Some((lead.session_id.clone(), lead.chief_session_id.clone(), followed))
     }
 
-    /// `lead`'s questions in the model, by ID, each with its state.
     fn lead_questions(&self, lead: &str) -> Vec<(i64, String)> {
         let mut questions: Vec<(i64, String)> =
             self.model.questions().filter(|q| q.lead_id == lead).map(|q| (q.question_id, q.state.clone())).collect();
@@ -239,11 +185,6 @@ impl State {
         true
     }
 
-    /// Keeps the selected lead's timeline: dropped when the selection moves, read once the
-    /// selection holds. A lead whose sheet follows its stream reads only once the stream is open,
-    /// from the cursor of its `message.list`, so the window holds everything the stream doesn't;
-    /// the newest window is read again whenever the sheet starts or stops following (a done lead
-    /// resumed, a working one done). True when it changed what's drawn.
     pub fn read_timeline(&mut self) -> bool {
         let want = self.timeline_lead();
         let mut changed = false;
@@ -280,19 +221,12 @@ impl State {
         true
     }
 
-    /// When the newest window or an opened specialist's steps are next due to be read, for `poll`
-    /// to wake: once the call settles, unless a read is out, whose arrival wakes it anyway.
     pub fn timeline_due(&self) -> Option<f64> {
         let t = self.timeline.as_ref()?;
         let steps = t.specialists.values().filter(|steps| !steps.reading).filter_map(|steps| steps.reread_at);
         t.reread_at.filter(|_| !t.reading).into_iter().chain(steps).min_by(f64::total_cmp)
     }
 
-    /// The lead's own call or an opened specialist's changed, from the lead's stream or its
-    /// chief's: a run may have started or ended, or the specialist taken steps, which a streamed
-    /// message of the lead's doesn't say, so its window is read again once the changes settle.
-    /// So is the lead's when one of its specialists that no window has named changes, since only
-    /// a newer window names its task.
     pub(crate) fn timeline_call(&mut self, call: &SubagentCall) {
         let clock = self.clock;
         let Some(t) = self.timeline.as_mut() else { return };
@@ -310,10 +244,6 @@ impl State {
         }
     }
 
-    /// Reads the steps of each open specialist row: the first time once its task is known (it
-    /// may come with a later window), and again once its run settles after a change or, while it
-    /// runs, on the tick; one read out per run, none for a shut row. True when it changed what's
-    /// drawn.
     pub fn reread_steps(&mut self) -> bool {
         let clock = self.clock;
         let Some(t) = self.timeline.as_mut() else { return false };
@@ -367,8 +297,6 @@ impl State {
         self.actions.read(Call { socket, method: "message.branch_path".into(), params }, read);
     }
 
-    /// "Show earlier" in specialist run `call`'s steps: reads that run's window before its oldest
-    /// held step, one read at a time.
     pub fn show_earlier_steps(&mut self, call: &str) {
         let Some(t) = self.timeline.as_ref() else { return };
         let Some(task) = t.task_of_run(call).cloned() else { return };
@@ -385,7 +313,6 @@ impl State {
         }
     }
 
-    /// "Show earlier": reads the window before the oldest held message, one read at a time.
     pub fn show_earlier(&mut self) {
         let Some((lead, chief, _)) = self.timeline_lead() else { return };
         let Some(t) = self.timeline.as_ref().filter(|t| t.lead == lead && t.has_earlier && !t.reading_earlier) else { return };
@@ -397,9 +324,6 @@ impl State {
         }
     }
 
-    /// A window came back: the newest (`before` none) or an earlier one. A followed lead's
-    /// stream follows on from the newest window's own `seq`, so a message the window holds an
-    /// older copy of comes again after it.
     pub fn timeline_arrived(&mut self, lead: &str, before: Option<String>, window: Option<BranchWindow>) -> bool {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         match (before, window) {
@@ -428,8 +352,6 @@ impl State {
         true
     }
 
-    /// The selected lead's stream brought news: a message created, updated or deleted; a resync
-    /// reads the newest window again.
     pub(crate) fn timeline_news(&mut self, lead: &str, news: &SessionNews) -> bool {
         let reread = matches!(news, SessionNews::Snapshot { again: true, .. });
         if let SessionNews::Call(call) = news {
@@ -458,7 +380,6 @@ impl State {
         changed
     }
 
-    /// Opens or shuts a turn's fold or the brief, by its key.
     pub fn toggle_fold(&mut self, key: &str) {
         let Some(t) = self.timeline.as_mut() else { return };
         if !t.open.remove(key) {
@@ -467,9 +388,6 @@ impl State {
         t.changed();
     }
 
-    /// Opens or shuts a tool row. Opening one whose call or result `message.branch_path` trimmed
-    /// reads that message whole with `message.get`, once; opening a specialist's reads its run's
-    /// newest window of steps, once, and again at once while it runs.
     pub fn toggle_tool(&mut self, call_id: &str) {
         let key = tool_key(call_id);
         self.toggle_fold(&key);
@@ -495,8 +413,6 @@ impl State {
         self.reread_steps();
     }
 
-    /// Reads whole again those of `ids`, messages a newer window cut after they were read whole,
-    /// that hold an open row's call or result.
     fn fetch_whole_open(&mut self, ids: Vec<String>) {
         let Some(t) = self.timeline.as_ref() else { return };
         let open = |id: &str| t.open.contains(&tool_key(id));
@@ -513,7 +429,6 @@ impl State {
         self.fetch_whole(due);
     }
 
-    /// Reads each of `ids`, trimmed messages of the timeline, whole with `message.get`.
     fn fetch_whole(&mut self, ids: Vec<String>) {
         let Some(t) = self.timeline.as_ref() else { return };
         let lead = t.lead.clone();
@@ -527,9 +442,6 @@ impl State {
         }
     }
 
-    /// A window of specialist run `call`'s steps came back for its task row: the newest
-    /// (`before` none), taken in as the lead's newest window is, the tick set while the run runs;
-    /// or an earlier one, put before what's held.
     pub fn steps_arrived(&mut self, lead: &str, call: &str, before: Option<String>, window: Option<BranchWindow>) -> bool {
         let clock = self.clock;
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
@@ -568,7 +480,6 @@ impl State {
         true
     }
 
-    /// `message.get` came back: the whole message replaces the trimmed one.
     pub fn whole_arrived(&mut self, lead: &str, id: &str, message: Option<Message>) -> bool {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         t.fetching.remove(id);
@@ -584,18 +495,14 @@ impl State {
     }
 }
 
-/// A specialist run's state while it runs (`BranchTask::state`, `SubagentCall::state`).
 const RUNNING: &str = "running";
 
-/// The key a tool row opens under.
 pub fn tool_key(call_id: &str) -> String {
     format!("tool:{call_id}")
 }
 
-/// Who wrote a prompt the timeline shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
-    /// The first message of the lead's session: the chief's brief.
     Brief,
     Chief,
     You,
@@ -603,7 +510,6 @@ pub enum Who {
 }
 
 impl Who {
-    /// The label over the prompt.
     pub fn word(self) -> &'static str {
         match self {
             Who::Brief => "Brief",
@@ -614,12 +520,10 @@ impl Who {
     }
 }
 
-/// Who opened a run after the first, as its marker says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Opener {
     Chief,
     You,
-    /// One of the lead's background jobs ended and woke it.
     Job,
     Anvil,
 }
@@ -634,8 +538,6 @@ impl Opener {
         }
     }
 
-    /// Who opened `run` by its `opened_by`, or, from a host that doesn't send it, by who wrote
-    /// `inj`, its opening injection, if known.
     fn of(run: Option<&Run>, inj: Option<&Injection>) -> Option<Opener> {
         match run.map_or("", |run| run.opened_by.as_str()) {
             "chief" => Some(Opener::Chief),
@@ -651,8 +553,6 @@ impl Opener {
     }
 }
 
-/// Who wrote an injection: Brodie when it says `by_user` or its `source` is `human` (a user's
-/// answer, from either host shape), else the chief for `orchestrator`, else Anvil.
 pub fn who(inj: &Injection) -> Who {
     match inj.source.as_str() {
         _ if inj.by_user => Who::You,
@@ -662,9 +562,6 @@ pub fn who(inj: &Injection) -> Who {
     }
 }
 
-/// Where a run starts: its number from 1, who opened it (none for the first), when (Unix ms) and
-/// the first line of what it was started or resumed with; or, `continued`, a run whose start lies
-/// before the window held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub run: usize,
@@ -675,8 +572,6 @@ pub struct Marker {
 }
 
 impl Marker {
-    /// "Run 2 · resumed by the chief · 14:02" (or woken by a job, restarted by Anvil), with `time`
-    /// the marker's time as shown, or "Run 2 (continued)".
     pub fn heading(&self, time: &str) -> String {
         match self.by {
             _ if self.continued => format!("Run {} (continued)", self.run),
@@ -686,31 +581,14 @@ impl Marker {
     }
 }
 
-/// One thing a turn shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item<'a> {
-    /// A message to the lead: its brief, a resume or follow-up, or a steer.
-    Prompt {
-        id: &'a str,
-        who: Who,
-        text: String,
-    },
-    /// A notice the harness put in front of it, or a compaction.
-    Notice {
-        id: &'a str,
-        text: String,
-    },
-    /// Text the lead wrote.
-    Text {
-        id: &'a str,
-        text: String,
-    },
+    Prompt { id: &'a str, who: Who, text: String },
+    Notice { id: &'a str, text: String },
+    Text { id: &'a str, text: String },
     Tool(Tool<'a>),
 }
 
-/// A tool call with its result, the message holding that result (which `message.branch_path` may
-/// have trimmed), whether it still runs, the ID of the message holding the call, and whether
-/// that message came trimmed (a large input's long fields cut).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool<'a> {
     pub call: &'a ToolCall,
@@ -722,7 +600,6 @@ pub struct Tool<'a> {
 }
 
 impl Tool<'_> {
-    /// The IDs of the trimmed messages its detail needs whole: its call's, then its result's.
     pub fn trimmed(&self) -> Vec<&str> {
         let call = self.from_trimmed.then_some(self.from);
         let result = self.holder.filter(|m| m.trimmed).map(|m| m.id.as_str());
@@ -735,19 +612,15 @@ impl Tool<'_> {
         self.result.is_some_and(|r| r.is_error)
     }
 
-    /// A specialist or fetch agent, which the fold counts as an agent.
     pub fn agent(&self) -> bool {
         matches!(self.call.name.as_str(), "task" | "agent" | "agentic_fetch")
     }
 
-    /// A specialist's task call, whose row opens to its steps.
     pub fn specialist(&self) -> bool {
         matches!(self.call.name.as_str(), "task" | "agent")
     }
 }
 
-/// What a fold hides: tool and agent rows, how many still run or failed, how long the turn
-/// ran, ms (0 when unknown), and whether the turn's start lies before the window held.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Counts {
     pub tools: usize,
@@ -777,9 +650,6 @@ impl Counts {
         counts
     }
 
-    /// The summary line's parts, each with whether it shows in the error colour: the counts that
-    /// aren't zero, "earlier text" when there are none, then the duration, or for a turn whose
-    /// start isn't held, which makes the duration partial, [`UNLOADED`].
     pub fn parts(&self) -> Vec<(String, bool)> {
         let mut parts: Vec<(String, bool)> = [
             (self.tools, "tool", "tools", false),
@@ -806,11 +676,8 @@ impl Counts {
     }
 }
 
-/// The summary's last part when a window starts mid-turn.
 pub const UNLOADED: &str = "earlier steps not loaded";
 
-/// A duration as Go's `time.Duration` prints whole seconds: "45s", "2m10s", "1h2m0s"; empty
-/// under a second.
 pub fn duration_words(ms: i64) -> String {
     let secs = ms / 1000;
     match (secs / 3600, secs % 3600 / 60, secs % 60) {
@@ -821,24 +688,18 @@ pub fn duration_words(ms: i64) -> String {
     }
 }
 
-/// One turn: the prompt that started it, the rows folded behind its summary, its latest text and
-/// the rows after that text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn<'a> {
-    /// Its first message's ID.
     pub key: &'a str,
-    /// Its messages.
     pub span: &'a [Message],
     pub marker: Option<Marker>,
     pub head: Vec<Item<'a>>,
     pub folded: Vec<Item<'a>>,
     pub reply: Option<Item<'a>>,
     pub after: Vec<Item<'a>>,
-    /// Some when anything is folded.
     pub counts: Option<Counts>,
 }
 
-/// How a message takes part in deciding where turns start (Go's `turnRole`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Human,
@@ -871,8 +732,6 @@ fn finish_reason(message: &Message) -> &str {
     message.parts.iter().find_map(|part| if let Part::Finish { reason, .. } = part { Some(reason.as_str()) } else { None }).unwrap_or("")
 }
 
-/// A run is still going after `prev`, so an injection after it joins it: `prev` is a user
-/// message, a tool result, or an assistant message that called tools or finished calling them.
 fn continues_run(prev: &Message) -> bool {
     match role(prev) {
         Role::Human | Role::Injected | Role::Tool => true,
@@ -889,23 +748,17 @@ fn starts_turn(prev: &Message, message: &Message) -> bool {
     }
 }
 
-/// The text parts of a message, joined.
 fn text_of(message: &Message) -> String {
     let texts: Vec<&str> =
         message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.trim()) } else { None }).collect();
     texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Whether `messages[at]` belongs to another run than the message before it, by `call_id`.
 fn new_run(messages: &[Message], at: usize) -> bool {
     let call = messages[at].call_id.as_str();
     !call.is_empty() && (at == 0 || messages[at - 1].call_id != call)
 }
 
-/// The marker over the turn starting at `messages[start]`: run 1 at the brief when the window
-/// starts the session (`whole`), and wherever `call_id` moves to another of `runs` (oldest
-/// first), opened by whoever its run's `opened_by` or else a resume prompt there names, else
-/// continued from before the window when it's the window's first message.
 fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Option<Marker> {
     let opener = &messages[start];
     if runs.is_empty() {
@@ -930,10 +783,6 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     })
 }
 
-/// The markers of the runs a cut window (`has_earlier`) opened before it, oldest first, each from
-/// what `runs` say of its opener: run 1 with the brief's first [`BRIEF_LINES`] lines, a later run
-/// with its prompt's first line and who opened it. A run whose opener the window holds keeps
-/// its marker in place, so none shows twice; a host that doesn't name openers gives none.
 pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) -> Vec<Marker> {
     if !has_earlier {
         return Vec::new();
@@ -965,9 +814,6 @@ pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) ->
         .collect()
 }
 
-/// Splits `messages` (oldest first) into turns. `whole` says they start at the session's first
-/// message, the brief, which opens run 1; `running` says the lead's run is going, so a call with
-/// no result still runs.
 pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bool) -> Vec<Turn<'a>> {
     let mut runs = runs.to_vec();
     runs.sort_by_key(|run| run.created_at);
@@ -998,8 +844,6 @@ pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bo
         .collect()
 }
 
-/// One turn of `messages`: `first` when it opens at the session's first message, `edge` when it
-/// opens at a window's that has earlier messages.
 fn turn<'a>(
     messages: &'a [Message],
     first: bool,
@@ -1082,11 +926,6 @@ fn turn<'a>(
     Turn { key, span: messages, marker, head: items, folded: Vec::new(), reply: None, after, counts: None }
 }
 
-/// What a turn's drawing depends on in `t`, hashed: the shape of its messages (each one's ID,
-/// update time, whether it came trimmed, and each part's kind and size) and its marker; the
-/// folds, rows and briefs open and the messages being read whole among its own and its
-/// specialists' steps; and those steps. A streamed message, or a row opened, changes only its own
-/// turn's.
 pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1122,8 +961,6 @@ pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
     hasher.finish()
 }
 
-/// Hashes the shape of `messages` into `hasher`, gathering their IDs and their tool calls' into
-/// `ids`.
 fn shape<'a>(messages: &'a [Message], ids: &mut BTreeSet<&'a str>, hasher: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     for m in messages {
@@ -1139,8 +976,6 @@ fn shape<'a>(messages: &'a [Message], ids: &mut BTreeSet<&'a str>, hasher: &mut 
     }
 }
 
-/// A part's size, cheap to take: what a streamed update grows or finishes within the same
-/// second, which its message's `updated_at` doesn't tell apart.
 fn part_size(part: &Part) -> (usize, bool) {
     match part {
         Part::Text(text) => (text.len(), false),
@@ -1154,8 +989,6 @@ fn part_size(part: &Part) -> (usize, bool) {
     }
 }
 
-/// A wake that wrote nothing: it starts with a notice, holds no message from a person, no text and
-/// no compaction, and ends on `end_turn`.
 fn silent_wake(messages: &[Message]) -> bool {
     messages[0].message_type == "job_event"
         && messages.iter().rev().find(|m| role(m) == Role::Assistant).is_some_and(|m| finish_reason(m) == "end_turn")
@@ -1165,7 +998,6 @@ fn silent_wake(messages: &[Message]) -> bool {
             .all(|m| matches!(role(m), Role::Assistant | Role::Tool) && (role(m) == Role::Tool || text_of(m).is_empty()))
 }
 
-/// How long a turn ran, ms: from its first message to the latest result or message in it.
 fn duration(messages: &[Message]) -> i64 {
     let start = messages[0].created_at * 1000;
     let end = messages
@@ -1179,8 +1011,6 @@ fn duration(messages: &[Message]) -> i64 {
     if start > 0 && end > start { end - start } else { 0 }
 }
 
-/// An ended ask's one line: "q12 answered: Yes" ("You answered q12: Yes" when Brodie answered) or
-/// "q12 dismissed"; none while it's open or proposed.
 pub fn ask_line(ask: &BranchAsk) -> Option<String> {
     let id = ask.question_id;
     match ask.state.as_str() {
@@ -1191,22 +1021,16 @@ pub fn ask_line(ask: &BranchAsk) -> Option<String> {
     }
 }
 
-/// How many lines of a tool's output an opened row shows.
 pub const OUTPUT_LINES: usize = 200;
 
-/// One part of an opened tool row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Section {
-    /// A command, path or output, in mono.
     Code(String),
-    /// An edit: removed lines (`-`) then added ones (`+`).
     Diff(Vec<(char, String)>),
-    /// A specialist's prompt or report.
     Markdown(String),
     Note(String),
 }
 
-/// What an opened tool row shows, each part under its label: its input, then its output.
 pub fn detail(tool: &Tool) -> Vec<(&'static str, Section)> {
     let input: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str::<serde_json::Value>(&tool.call.input).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
@@ -1259,7 +1083,6 @@ fn outcome_note(tool: &Tool) -> Section {
     Section::Note(if tool.running { "Running…" } else { "No result" }.to_string())
 }
 
-/// `text` cut to [`OUTPUT_LINES`], saying how many lines it left out.
 fn clip_lines(text: &str) -> String {
     let lines = text.lines().count();
     if lines <= OUTPUT_LINES {
@@ -1312,7 +1135,6 @@ mod tests {
         message
     }
 
-    /// `messages`, each marked as run `call_id`'s.
     fn in_run(messages: Vec<Message>, call_id: &str) -> Vec<Message> {
         messages.into_iter().map(|m| Message { call_id: call_id.to_string(), ..m }).collect()
     }
@@ -1337,7 +1159,6 @@ mod tests {
             .collect()
     }
 
-    /// A finished run: the brief, a lookup, a failed command and the reply.
     fn finished_run() -> Vec<Message> {
         vec![
             brief(),
@@ -1596,7 +1417,6 @@ mod tests {
         Run { opener_id: opener.into(), opener_text: words.into(), source: source.into(), opened_at: at, ..run(call_id, at) }
     }
 
-    /// A lead resumed twice, the third run's window cut well after its opener.
     fn resumed_twice() -> (Vec<Message>, Vec<Run>) {
         let runs = vec![
             opened("call-1", 1_000, "m1", "Add a lint rule for tally's gates\n\nKeep it a warning.\nReport the PR.\nAnd more", ""),
@@ -2159,7 +1979,6 @@ mod tests {
             Update::Session { lead: lead.into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }
         }
 
-        /// lead-gate's page, followed, with its newest window held.
         fn gate_loaded() -> rune::Runtime<State> {
             let mut rt = runtime(Target::Lead("lead-gate".into()));
             rt.state.followed = Default::default();
@@ -2341,7 +2160,6 @@ mod tests {
             assert_eq!(reads(&rt, "message.get").len(), 1, "a whole message isn't read again");
         }
 
-        /// lead-lint's timeline holding `c1`'s bash call and its result `m2`, cut at `updated_at`.
         fn cut_bash(updated_at: i64) -> Option<crate::api::BranchWindow> {
             let call = json!({"id": "m1", "role": "assistant", "session_id": "lead-lint", "created_at": 10, "parts": [
                 {"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{\"command\":\"go test\"}", "finished": true}}]});
@@ -2574,8 +2392,6 @@ mod tests {
             rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect()
         }
 
-        /// A specialist's steps in its own session under the run `call`: its prompt, a lookup and
-        /// its reply, IDs prefixed `prefix`.
         fn steps_of(call: &str, prefix: &str, reply: &str) -> Vec<crate::api::Message> {
             let m = |n: i64, role: &str, parts: serde_json::Value| -> crate::api::Message {
                 serde_json::from_value(serde_json::json!({"id": format!("{prefix}{n}"), "role": role, "session_id": "m12$$c-review",
@@ -2604,7 +2420,6 @@ mod tests {
             ]
         }
 
-        /// lint's timeline with its reviewer resumed in the second run, as `c-again` from `m17a`.
         fn resumed_reviewer() -> rune::Runtime<State> {
             let mut rt = runtime(lint());
             let resumed = |value: serde_json::Value| -> crate::api::Message { serde_json::from_value(value).unwrap() };
@@ -2737,7 +2552,6 @@ mod tests {
             assert_eq!(gets(&rt), 2, "changed, so read whole again");
         }
 
-        /// lint's page with its reviewer running, its row opened and its newest steps read.
         fn running_reviewer() -> rune::Runtime<State> {
             let mut rt = runtime(lint());
             rt.state.timeline.as_mut().unwrap().tasks.get_mut("c-review").unwrap().state = "running".into();
@@ -2877,8 +2691,6 @@ mod tests {
             assert_eq!(reads, [serde_json::json!({"session_id": "lead-lint", "limit": 200, "before": "m1"})]);
         }
 
-        /// lint's timeline as a large resumed lead's newest window holds it: its second run's
-        /// steps after the resume, with every run naming its opener.
         fn cut_lint() -> crate::timeline::Timeline {
             let mut t = crate::fixture::lint_timeline();
             let brief = t.messages[0].clone();
@@ -2936,7 +2748,6 @@ mod tests {
             assert!(texts(&rt).iter().any(|t| t.starts_with("Four gates lack an owner now")));
         }
 
-        /// `target`'s sheet with `lead`'s timeline held, its ask filing `question`, open.
         fn asking(target: Target, lead: &'static str, question: i64) -> rune::Runtime<State> {
             let mut rt = runtime(target);
             rt.update(move |s: &mut State, _: &mut rune::Tx| {

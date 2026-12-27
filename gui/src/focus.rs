@@ -55,7 +55,6 @@ impl Followed {
         self.transcript.as_mut().filter(|t| t.lead == lead)
     }
 
-    /// Whether `lead`'s stream is open.
     pub fn following(&self, lead: &str) -> bool {
         self.of(lead).is_some() && self.follower.is_some()
     }
@@ -80,9 +79,6 @@ impl State {
         self.clock - self.chosen_at >= DWELL
     }
 
-    /// The selected lead whose sheet shows its session: working, waiting, idle or stopped, on its
-    /// own page or its question's (`ask_chief` doesn't block, so a lead works on while its question
-    /// stands in for it in the queue).
     pub(crate) fn followed_lead(&self) -> Option<(String, String)> {
         let lead = match &self.selected {
             Some(Target::Lead(id)) => self.model.lead(id)?,
@@ -103,10 +99,6 @@ impl State {
         model::asked_or_brief(lead, brief)
     }
 
-    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's or
-    /// permission's asker's) from its chief's host once the selection has
-    /// held, when the host doesn't say what Brodie asked in a form this GUI knows: once a run
-    /// when it's found, and again on a later selection when a read failed or found none.
     pub fn read_brief(&mut self) {
         let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_) | Target::Permission(_))) = &self.selected else {
             return;
@@ -186,7 +178,6 @@ impl State {
         true
     }
 
-    /// Follows `lead`'s stream again from `seq`, when it's followed and `seq` is a cursor.
     pub(crate) fn follow_from(&mut self, lead: &str, seq: &str) {
         if seq.is_empty() || !self.followed.following(lead) {
             return;

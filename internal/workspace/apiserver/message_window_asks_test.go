@@ -12,9 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// appendAsk appends a lead's ask_chief call of question and its result,
-// with the question ID in the result's metadata when questionID is set,
-// as asks made before the metadata existed have none.
 func appendAsk(t *testing.T, h *harness, leadID, callID, question string, questionID int64) {
 	t.Helper()
 	input, err := json.Marshal(map[string]string{"question": question})

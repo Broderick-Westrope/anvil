@@ -304,10 +304,6 @@ impl State {
         }
     }
 
-    /// Opens a lead's page: an asking lead's question row, whose sheet is its page with the
-    /// question on it; an open lead's, kept while the model holds it even when the lead has no
-    /// row of its own (one that needs permission shows as that row); else a closed one's that
-    /// home holds, from its list or the last month's.
     pub fn open_lead(&mut self, id: &str) {
         let asks = self
             .groups()

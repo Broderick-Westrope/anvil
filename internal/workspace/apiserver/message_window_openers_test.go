@@ -65,7 +65,6 @@ func TestAWindowSaysWhoOpenedEachRun(t *testing.T) {
 	}
 }
 
-// appendNotice appends a job notice reading text to the session's branch.
 func appendNotice(t *testing.T, h *harness, sessionID, text string) {
 	t.Helper()
 	_, err := h.f.Messages.AppendToLeaf(h.f.Context, sessionID, message.CreateMessageParams{

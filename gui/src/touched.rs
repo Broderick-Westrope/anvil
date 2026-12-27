@@ -15,7 +15,6 @@ pub const FILES_SHOWN: usize = 8;
 /// clock: the read costs the host git and `gh`.
 pub const ARTIFACTS_FRESH: f64 = 60.0;
 
-/// How often, at most, a live lead is read again as it moves on, in seconds of the window clock.
 pub const LIVE_EVERY: f64 = 30.0;
 
 /// Touched's quiet line while the first read is out.
@@ -35,8 +34,6 @@ pub struct Touched {
     /// The selection (its `chosen_at`) the last read went for, and whether that read is still out.
     pub asked: Option<f64>,
     pub reading: bool,
-    /// When the last read went, on the window clock, and the lead's activity time and state
-    /// then: a live lead that has moved on since is read again.
     pub asked_at: Option<f64>,
     pub asked_of: Option<(i64, DisplayState)>,
     /// When the last whole (not partial) reply came, on the window clock.
@@ -47,34 +44,23 @@ pub struct Touched {
     pub failed: bool,
     /// Whether the files show past the first [`FILES_SHOWN`].
     pub files_open: bool,
-    /// Whether the closed and merged PRs show.
     pub closed_open: bool,
 }
 
 impl State {
-    /// The selected lead, open or closed, or the asker of the selected question: every lead's
-    /// page has a Touched section.
     fn touched_lead(&self) -> Option<&Lead> {
         self.page_lead()
     }
 
-    /// `lead`'s state, when the model holds it open.
     fn open_state(&self, lead: &str) -> Option<DisplayState> {
         self.model.lead(lead).map(|lead| lead.display_state)
     }
 
-    /// Whether `lead`, as last read and as it is now, ran or waited on its jobs, so it may have
-    /// written since: such a lead is read again as it moves on, once more after it stops.
     fn moves_on(&self, lead: &str, touched: &Touched) -> bool {
         let active = |state: DisplayState| matches!(state, DisplayState::Working | DisplayState::Waiting);
         self.open_state(lead).is_some_and(active) || touched.asked_of.is_some_and(|(_, state)| active(state))
     }
 
-    /// Reads what the selected lead touched once the selection has held: one read in flight per
-    /// lead, and again on a later selection unless a whole reply came within [`ARTIFACTS_FRESH`],
-    /// or, for a lead that works or waits (`moves_on`), once it has moved on (its activity time or
-    /// state) since the last read, at most every [`LIVE_EVERY`]. True when it sent a read, so
-    /// Touched says it's reading.
     pub fn read_artifacts(&mut self) -> bool {
         let Some((lead, chief, now)) = self
             .touched_lead()
@@ -103,10 +89,6 @@ impl State {
         true
     }
 
-    /// `lead.artifacts` came back: shown until a later reply, and a later selection reads again.
-    /// A failure keeps the last reply, and with none held says so. A working lead's files may have
-    /// grown, so its latest reply replaces what's held, as any reply does otherwise; for any other
-    /// lead a partial reply leaves a whole one alone.
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
         let live = self.open_state(lead) == Some(DisplayState::Working);
         let Some(touched) = self.touched.get_mut(lead) else { return false };
@@ -123,7 +105,6 @@ impl State {
         true
     }
 
-    /// When the selected live lead's next read is due, having moved on since its last.
     pub fn artifacts_due(&self) -> Option<f64> {
         let lead = self.touched_lead()?;
         let touched = self.touched.get(&lead.session_id).filter(|touched| !touched.reading && self.moves_on(&lead.session_id, touched))?;
@@ -163,12 +144,10 @@ impl State {
         touched.files_open = !touched.files_open;
     }
 
-    /// Whether `lead`'s closed and merged PRs show in Touched.
     pub fn touched_closed_open(&self, lead: &Lead) -> bool {
         self.touched.get(&lead.session_id).is_some_and(|touched| touched.closed_open)
     }
 
-    /// "+N closed", or "Hide closed": shows or hides the selected lead's closed and merged PRs.
     pub fn toggle_touched_closed(&mut self) {
         let Some(lead) = self.touched_lead().map(|lead| lead.session_id.clone()) else { return };
         let touched = self.touched.entry(lead).or_default();
@@ -300,7 +279,6 @@ mod tests {
         Target::Lead("lead-gate".into())
     }
 
-    /// Moves the working `lead-gate` on: newer activity at `at` ms.
     fn gate_active_at(rt: &mut rune::Runtime<State>, at: i64) {
         let lead = json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
             "label": "Map deploy-gate owners from CODEOWNERS", "display_state": "working", "last_activity_at": at});
@@ -353,7 +331,6 @@ mod tests {
         assert_eq!(rt.state.artifacts_due(), None, "read again, so nothing is due");
     }
 
-    /// Moves `lead` (`handle`) on: `state` and newer activity at `at` ms.
     fn lead_changed(rt: &mut rune::Runtime<State>, lead: &str, handle: &str, state: &str, at: i64) {
         let data = json!({"session_id": lead, "chief_session_id": "chief-topics", "handle": handle,
             "label": "A lead", "display_state": state, "last_activity_at": at});

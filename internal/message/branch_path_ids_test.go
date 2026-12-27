@@ -8,8 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// branchPage makes the service read a branch's IDs page messages at a
-// time.
 func branchPage(page int64) ServiceOption {
 	return func(s *service) { s.branchPage = page }
 }

@@ -14,7 +14,6 @@ use crate::theme::{self, Palette, mono, sans, serif};
 use crate::time::clock;
 use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
-/// A lead's card by its state, under its page's header.
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
     match lead.display_state {
         DisplayState::Error => failed(s, lead, p),
@@ -351,9 +350,6 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
         }))
 }
 
-/// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
-/// closed lead): what it reported. The server drops a closed lead's changes, so its PR chips take
-/// their state from `lead.artifacts`.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
     let prs = || s.artifacts(lead).map(crate::touched::prs).unwrap_or_default();
     col().key("focus-closed").w_full().child(super::review::reported(s, lead, "closed-result", &prs, p))

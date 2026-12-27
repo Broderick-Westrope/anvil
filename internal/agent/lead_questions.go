@@ -64,8 +64,6 @@ type questionDismissParams struct {
 	Reason string `json:"reason" description:"Why it needs no answer: the lead is told, or for your own ask, his record keeps it"`
 }
 
-// AskChiefResponseMetadata is the metadata of an ask_chief result: the
-// question it asked.
 type AskChiefResponseMetadata struct {
 	QuestionID int64 `json:"question_id"`
 }
@@ -138,15 +136,10 @@ func (o *ownQuestions) settle(d questionDelivery) (sentAnswer, bool) {
 	return sent, true
 }
 
-// questionDelivery is one answer or dismissal sent to a lead: its
-// question, the answer_sent_at that tells it from a later one, and whether
-// it's a dismissal.
 type questionDelivery struct {
 	id, sentAt int64
 	dismissed  bool
-	// answer is the answer's text, without the words the message wraps it
-	// in, or empty for a dismissal.
-	answer string
+	answer     string
 }
 
 // createQuestion asks the chief body from leadID, as this process's own.

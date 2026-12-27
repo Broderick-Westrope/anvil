@@ -95,13 +95,9 @@ pub fn chief_width(view_width: f32) -> f32 {
 /// A sheet's reading column at its widest, shared with its dock so the buttons end where the
 /// text does: the mock's `.fin` and `.fbar .in` measure.
 pub const SHEET_MEASURE: f32 = 720.0;
-/// The narrowest focus pane, in view points, that sets a lead page's Touched in a column beside
-/// its cards rather than under its header.
 pub const SIDE_COLUMN_PANE: f32 = 900.0;
-/// Touched's column beside a lead page's cards, and the gap between them.
 pub const SIDE_WIDTH: f32 = 248.0;
 pub const SIDE_GAP: f32 = 40.0;
-/// How much wider than [`SHEET_MEASURE`] a lead page with Touched beside its cards is.
 pub const SIDE_EXTRA: f32 = SIDE_WIDTH + SIDE_GAP;
 /// Home's conversation column at its widest, the mock's `.dhome` measure.
 pub const HOME_MEASURE: f32 = 760.0;

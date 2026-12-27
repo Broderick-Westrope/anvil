@@ -48,9 +48,6 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     out
 }
 
-/// The top of a finished lead's card, under its page's header: what to review as chips (a PR's
-/// state from `prs`), then the report. Memoised on what it shows, so a report's paths are checked
-/// and `prs` gathered once rather than every frame.
 pub(super) fn reported(s: &State, lead: &Lead, key: &str, prs: &dyn Fn() -> Vec<PullRequest>, p: &Palette) -> El {
     let deps = (
         lead.result.clone(),

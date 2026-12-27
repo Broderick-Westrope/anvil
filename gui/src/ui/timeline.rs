@@ -1,6 +1,3 @@
-//! A lead's timeline (`crate::timeline`), at the foot of its sheet: each run's marker, each turn's
-//! prompt, its folded rows behind one summary line, its latest text and the rows after it.
-
 use rune::{Color, Cycle, El, Icon, Span, Tx, col, icon, memo, rich, row, text};
 
 use super::clock;
@@ -14,24 +11,14 @@ use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
 use crate::timeline::{self, Item, Marker, Section, Tool, Turn, Who};
 
-/// A specialist row's note while its steps are read.
 const STEPS_READING: &str = "Reading its steps…";
 
-/// A specialist row's note when its steps couldn't be read.
 const STEPS_UNREAD: &str = "Its steps couldn't be read";
 
-/// A specialist row's note when no window read names its task, so its run isn't known: an
-/// older host, or a call the host recorded no run for.
 const STEPS_UNAVAILABLE: &str = "Its steps aren't available";
 
-/// The line under a run marker whose steps before the window aren't held.
 const EARLIER_STEPS: &str = "Earlier steps not loaded";
 
-/// `lead`'s timeline, when the selected lead's is held: a quiet line while the first window is
-/// read or when it couldn't be, else its turns oldest first, under the markers of runs opened
-/// before what's held and then "Show earlier" while older messages exist. Memoised on the
-/// timeline's version, and each turn on its own
-/// (`timeline::turn_version`), so a streamed message builds only its turn again.
 pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let t = s.timeline.as_ref().filter(|t| t.lead == lead.session_id)?;
     let running = lead.display_state == DisplayState::Working;
@@ -76,8 +63,6 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     }))
 }
 
-/// "Earlier steps not loaded · Show earlier" ("· Reading…" while `reading`), a Tab stop that
-/// Return presses; the caller adds what pressing it does.
 fn earlier_steps(key: &str, reading: bool, p: &Palette) -> El {
     let words = if reading { "Reading…" } else { "Show earlier" };
     row()
@@ -102,14 +87,10 @@ struct View<'a> {
     s: &'a State,
     t: &'a timeline::Timeline,
     p: &'a Palette,
-    /// The sheet's scroll viewport.
     scroll: String,
     answering: Option<Answering>,
 }
 
-/// The question the page is for, while it waits for an answer, which its ask in the timeline
-/// answers in place: its ID, whether the chief proposed an answer, and whether the dock shows it
-/// (rather than a field).
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]
 struct Answering {
     question: i64,
@@ -180,7 +161,6 @@ impl View<'_> {
         out
     }
 
-    /// A run opened before the window: its marker and its opener's first lines.
     fn earlier(&self, marker: &Marker) -> El {
         let p = self.p;
         let key = format!("tl-run-{}", marker.run);
@@ -219,8 +199,6 @@ impl View<'_> {
         }
     }
 
-    /// A message to the lead on the band Brodie's own prompts sit on, under who wrote it. The
-    /// brief shows its first lines until opened.
     fn prompt(&self, id: &str, who: Who, words: &str) -> El {
         let p = self.p;
         let key = format!("tl-prompt-{id}-{}", who.word());
@@ -254,8 +232,6 @@ impl View<'_> {
         body
     }
 
-    /// An `ask_chief` call, by the window's entry for it: one line once its question was answered
-    /// or dismissed, else the question in place, numbered when the window names it.
     fn ask(&self, tool: &Tool) -> El {
         let p = self.p;
         let key = format!("tl-ask-{}", tool.call.id);
@@ -283,8 +259,6 @@ impl View<'_> {
             .children(open.map(|ask| self.answer(&key, ask.question_id)))
     }
 
-    /// An open ask's way to an answer: on its own question's page, the dock's buttons, which act
-    /// on the selected question as the dock's do; elsewhere a link to its question.
     fn answer(&self, key: &str, question: i64) -> El {
         let p = self.p;
         let foot = row().key(format!("{key}/foot")).w_full().pt(4.0).gap(6.0).flex_wrap().justify_end();
@@ -307,8 +281,6 @@ impl View<'_> {
         }
     }
 
-    /// A tool row in `readable`'s words (a specialist by its name and description), opening to
-    /// its input and output.
     fn tool(&self, tool: &Tool) -> El {
         let p = self.p;
         let id = tool.call.id.clone();
@@ -361,10 +333,6 @@ impl View<'_> {
         col().key(format!("{key}/open")).w_full().gap(6.0).child(line).children(steps).child(detail)
     }
 
-    /// A specialist call's own steps under its row, the windows of its run (its task in the
-    /// timeline's `tasks`) read so far, folded per turn as the lead's are, running while the call
-    /// has no result; "Show earlier" first while earlier steps exist, or a quiet line alone while
-    /// they're read, when they couldn't be, or when no window names its task.
     fn steps(&self, key: &str, tool: &Tool) -> El {
         let key = format!("{key}/steps");
         let mut out = col().key(key.clone()).w_full().pl(22.0).gap(6.0);
@@ -410,8 +378,6 @@ impl View<'_> {
     }
 }
 
-/// The fold's one line: a caret, then what it holds, failures in the error colour. Pressing it
-/// keeps it where it sat in the sheet's viewport `scroll`, as the TUI keeps a toggled line's row.
 fn summary(turn: &str, counts: &timeline::Counts, open: bool, fold: String, scroll: String, p: &Palette) -> El {
     let key = format!("tl-fold-{turn}");
     let mut line = String::new();
@@ -445,7 +411,6 @@ fn summary(turn: &str, counts: &timeline::Counts, open: bool, fold: String, scro
         }))
 }
 
-/// Keeps `key` where it sits in the viewport `scroll` through the change the handler makes.
 fn keep_in_place(tx: &mut Tx, key: String, scroll: String) {
     tx.read_layout(key.clone(), move |_: &mut State, line, tx| {
         let Some(line) = line else { return };

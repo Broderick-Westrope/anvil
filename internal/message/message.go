@@ -218,11 +218,10 @@ func (p *pendingState) endFlush(snap Message, err error) bool {
 type service struct {
 	*pubsub.Broker[Message]
 	// revision numbers every published snapshot; see [Message.Revision].
-	revision atomic.Uint64
-	conn     *sql.DB
-	q        db.Querier
-	debounce time.Duration
-	// branchPage is how many IDs one query of a branch reads.
+	revision   atomic.Uint64
+	conn       *sql.DB
+	q          db.Querier
+	debounce   time.Duration
 	branchPage int64
 
 	mu      sync.Mutex
@@ -835,13 +834,8 @@ func (s *service) GetBranchPath(ctx context.Context, leafMessageID string) ([]Me
 	return messages, nil
 }
 
-// branchPathPage caps how many IDs one query of a branch reads, which
-// bounds the query's recursion should a branch's parents loop.
 const branchPathPage = 10000
 
-// GetBranchPathIDs reads the branch a page at a time, each from the
-// parent of the last page's oldest message, so no depth cuts it short; it
-// stops at a message already read, should the parents loop.
 func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error) {
 	var path []string
 	seen := map[string]bool{}

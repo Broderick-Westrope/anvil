@@ -1,7 +1,3 @@
-//! A lead's page, the focus pane for an open or closed lead: its header (handle, label, state,
-//! cost, runs and what Brodie asked), its card, its timeline and Touched, beside them in a
-//! column when the pane is wide enough, else under the header.
-
 use rune::{El, Icon, Span, Tx, col, el, icon, memo, rich, row, text};
 
 use super::fit::prose;
@@ -12,16 +8,11 @@ use crate::model;
 use crate::reading::Reading;
 use crate::theme::{self, Palette, sans};
 
-/// `lead`'s page: its header, its card (the read-only one when it's `closed`) and its timeline,
-/// with Touched in a column `beside` them, else between the header and the card.
 pub fn page(s: &State, lead: &Lead, closed: bool, beside: bool, p: &Palette) -> El {
     let card = if closed { super::lead::closed(s, lead, p) } else { super::lead::view(s, lead, p) };
     layout(s, lead, header(s, lead, "focus", p), card, beside, p)
 }
 
-/// `lead`'s page around `card`, its question's: the header over it, keyed `lead-…` so the card
-/// keeps its own `focus-…` keys, then, while the lead works on past its question, its running
-/// cards (specialists, trace, steer box), then the timeline, and Touched as on its page.
 pub fn around(s: &State, lead: &Lead, card: El, beside: bool, p: &Palette) -> El {
     let live = matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted);
     let card = if live { col().key("lead-cards").w_full().child(card).child(super::lead::view(s, lead, p).mt(24.0)) } else { card };
@@ -39,8 +30,6 @@ fn layout(s: &State, lead: &Lead, header: El, card: El, beside: bool, p: &Palett
     row().key("lead-page").w_full().items_start().gap(theme::SIDE_GAP).child(main).child(side)
 }
 
-/// The glyph and word for `lead`'s state; a done lead's says whether its report names something
-/// to review, as its card did.
 fn state_word(s: &State, lead: &Lead) -> (&'static Icon, &'static str) {
     match lead.display_state {
         DisplayState::Working | DisplayState::Unknown => (&theme::DOT, "Working"),
@@ -58,15 +47,10 @@ fn state_word(s: &State, lead: &Lead) -> (&'static Icon, &'static str) {
     }
 }
 
-/// "1 run", "3 runs".
 fn runs_words(runs: usize) -> String {
     if runs == 1 { "1 run".to_string() } else { format!("{runs} runs") }
 }
 
-/// The page's header: the state's glyph and word, the handle, how many runs once the timeline
-/// has been read, and the cost on the right; the label; then what Brodie asked, whole, which
-/// slides the chief in at the message that holds it, or the brief when the host doesn't say. Its
-/// parts are keyed `<prefix>-kind`, `-handle`, `-runs`, `-title` and `-asked`.
 fn header(s: &State, lead: &Lead, prefix: &'static str, p: &Palette) -> El {
     let runs = s.timeline.as_ref().filter(|t| t.lead == lead.session_id && t.loaded && !t.runs.is_empty()).map(|t| t.runs.len());
     let asked = model::asked_full(lead);
@@ -168,7 +152,6 @@ mod tests {
         rt
     }
 
-    /// The texts inside the element keyed `key`, in order.
     fn texts_in(rt: &rune::Runtime<State>, key: &str) -> Vec<String> {
         let elements = rt.elements();
         let Some(path) = elements.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.path.clone()) else { return Vec::new() };
@@ -328,7 +311,6 @@ mod tests {
         }
     }
 
-    /// Presses the element keyed `key` and lets the selection settle.
     fn press(rt: &mut rune::Runtime<State>, key: &str) {
         assert!(rt.find(key).is_some(), "no {key}");
         rt.click(key);

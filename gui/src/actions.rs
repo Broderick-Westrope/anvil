@@ -229,22 +229,16 @@ pub enum Read {
     Brief(String),
     /// `lead.artifacts` for a closed lead's Touched section and PR chips.
     Artifacts(String),
-    /// `message.branch_path` for a lead's timeline: its newest window, or the one `before` a
-    /// message.
     Timeline {
         lead: String,
         before: Option<String>,
     },
-    /// `message.branch_path` for a window of subagent call `call`'s messages in a specialist's
-    /// session, which its task row in a lead's timeline opens to: the newest, or the one `before`
-    /// a message.
     Steps {
         lead: String,
         session: String,
         call: String,
         before: Option<String>,
     },
-    /// `message.get` for a trimmed message of a lead's timeline.
     Whole {
         lead: String,
         id: String,

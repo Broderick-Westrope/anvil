@@ -517,9 +517,6 @@ pub fn gate_transcript() -> Transcript {
     t
 }
 
-/// `lead-lint`'s timeline across two runs: the brief and its run, which asks the chief a question
-/// (answered), edits, fails a test, takes Brodie's steer and has a reviewer check it; then the
-/// chief's resume with Brodie's feedback, whose count's output came trimmed.
 pub fn lint_timeline() -> crate::timeline::Timeline {
     let secs = |minutes: i64| (NOW - minutes * MIN) / 1000;
     let message = |id: &str, role: &str, kind: &str, minutes: i64, parts: Vec<Value>| {
@@ -768,10 +765,6 @@ pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
         .collect()
 }
 
-/// What `lead.artifacts` returns for the lead pages' scenes: the working `lead-gate`, mid-way with
-/// a draft PR, a closed one it found, its commits, files and a record; the done `lead-lint`, whose
-/// review card shows its change, with a docs PR its report doesn't name and the files it edited;
-/// and the closed `lead-tidepool`'s, as [`artifacts`] has it.
 pub fn page_artifacts(lead: &str) -> Option<crate::api::LeadArtifacts> {
     let ago = |minutes: i64| NOW - minutes * MIN;
     let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 10), "last_at": ago(minutes), "edits": edits});
@@ -796,7 +789,6 @@ pub fn page_artifacts(lead: &str) -> Option<crate::api::LeadArtifacts> {
     Some(serde_json::from_value(stretch(value)).expect("fixture page artifacts"))
 }
 
-/// [`lint_timeline`] as `lead`'s, for the lead pages' scenes.
 pub fn timeline_of(lead: &str) -> crate::timeline::Timeline {
     crate::timeline::Timeline { lead: lead.to_string(), ..lint_timeline() }
 }
