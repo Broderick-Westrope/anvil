@@ -893,6 +893,17 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_of_the_same_length_in_the_same_second_changes_its_turns_version() {
+        let mut messages = finished_run();
+        messages.push(msg("m7", "assistant", "message", 2_010, vec![text("Covering ferry")]));
+        let t = Timeline { messages, ..Timeline::new("lead-tally") };
+        let version = |t: &Timeline| turns(&t.messages, &[], true, true).iter().map(|turn| turn_version(turn, t)).last();
+        let mut edited = t.clone();
+        edited.put(msg("m7", "assistant", "message", 2_010, vec![text("Covering tally")]));
+        assert_ne!(version(&t), version(&edited));
+    }
+
+    #[test]
     fn a_streamed_copy_keeps_the_run_its_windowed_copy_named() {
         let mut t = Timeline { messages: in_run(finished_run(), "call-1"), ..Timeline::new("lead-tally") };
         let streamed = msg("m6", "assistant", "message", 1_131, vec![text("Added the rule as an error."), finish("end_turn")]);

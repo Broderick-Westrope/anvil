@@ -488,9 +488,13 @@ fn shape<'a>(messages: &'a [Message], ids: &mut BTreeSet<&'a str>, hasher: &mut 
         ids.insert(m.id.as_str());
         for part in &m.parts {
             std::mem::discriminant(part).hash(hasher);
-            part_size(part).hash(hasher);
-            if let Part::ToolCall(call) = part {
-                ids.insert(call.id.as_str());
+            match part {
+                Part::Text(text) => text.hash(hasher),
+                Part::ToolCall(call) => {
+                    ids.insert(call.id.as_str());
+                    part_size(part).hash(hasher);
+                }
+                _ => part_size(part).hash(hasher),
             }
         }
     }
@@ -498,14 +502,13 @@ fn shape<'a>(messages: &'a [Message], ids: &mut BTreeSet<&'a str>, hasher: &mut 
 
 fn part_size(part: &Part) -> (usize, bool) {
     match part {
-        Part::Text(text) => (text.len(), false),
         Part::ToolCall(call) => (call.input.len(), call.finished),
         Part::ToolResult(result) => (result.content.len() + result.metadata.len(), result.is_error),
         Part::Finish { reason, details } => (reason.len() + details.len(), false),
         Part::Binary(name) => (name.len(), false),
         Part::Compaction(compaction) => (compaction.summary.len(), false),
         Part::Injection(inj) => (inj.text.len(), inj.by_user),
-        Part::Other => (0, false),
+        Part::Text(_) | Part::Other => (0, false),
     }
 }
 
