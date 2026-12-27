@@ -47,12 +47,11 @@ const (
 	TaskDeliveryBackground TaskDelivery = "background"
 )
 
-// TaskResponseMetadata is the metadata of a task call's result.
+// TaskResponseMetadata is the metadata of a task call's result that
+// delivered its prompt without running the subagent in the foreground.
 type TaskResponseMetadata struct {
-	// Delivery is set when the call delivered its prompt without running
-	// the subagent in the foreground.
-	Delivery TaskDelivery `json:"delivery,omitempty"`
-	// ChildSessionID is the subagent's session, a resumed one's original.
+	Delivery TaskDelivery `json:"delivery"`
+	// ChildSessionID is the subagent's session.
 	ChildSessionID string `json:"child_session_id"`
 }
 

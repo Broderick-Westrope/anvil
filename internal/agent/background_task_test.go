@@ -169,7 +169,7 @@ func TestBackgroundTaskRunsInTheForegroundWhenTheSessionCantBeWoken(t *testing.T
 	first, rest, _ := strings.Cut(resp.Content, "\n")
 	require.Contains(t, first, "ran in the foreground")
 	require.Contains(t, rest, "done")
-	require.JSONEq(t, `{"child_session_id":"msg-1$$call-1"}`, resp.Metadata, "a foreground run has no delivery to describe")
+	require.Empty(t, resp.Metadata, "a foreground run delivers nothing to describe")
 	got, _, _ := store.ClaimNotices(parent.ID, 5, nil)
 	require.Empty(t, got)
 }

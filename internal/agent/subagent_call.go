@@ -585,9 +585,6 @@ func (tc *taskCall) response(err error, handedOff string) (fantasy.ToolResponse,
 	if tc.handle != "" {
 		resp.Content += handleLine + tc.handle
 	}
-	if tc.childID != "" {
-		resp = fantasy.WithResponseMetadata(resp, TaskResponseMetadata{ChildSessionID: tc.childID})
-	}
 	return resp, nil
 }
 
