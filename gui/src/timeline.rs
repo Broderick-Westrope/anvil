@@ -85,7 +85,11 @@ impl Timeline {
         recut
     }
 
-    pub fn take_earlier(&mut self, window: BranchWindow) {
+    /// Prepends an older page, unless a newer window replaced the message it was read before.
+    pub fn take_earlier(&mut self, before: &str, window: BranchWindow) {
+        if self.messages.first().is_none_or(|m| m.id != before) {
+            return;
+        }
         self.messages = prepend(window.messages, std::mem::take(&mut self.messages));
         self.has_earlier = window.has_earlier;
         self.take_asks(window.asks);
@@ -409,10 +413,10 @@ impl State {
                 t.reading = false;
                 t.failed = !t.loaded;
             }
-            (Some(_), window) => {
+            (Some(before), window) => {
                 t.reading_earlier = false;
                 if let Some(window) = window {
-                    t.take_earlier(window);
+                    t.take_earlier(&before, window);
                 }
             }
         }
@@ -532,9 +536,9 @@ impl State {
                     (steps.reread_at, steps.ticking) = (Some(clock + STEPS_EVERY), true);
                 }
             }
-            (Some(_), window) => {
+            (Some(before), window) => {
                 steps.reading_earlier = false;
-                if let Some(window) = window {
+                if let Some(window) = window.filter(|_| steps.messages.first().is_some_and(|m| m.id == before)) {
                     steps.messages = prepend(window.messages, std::mem::take(&mut steps.messages));
                     steps.has_earlier = window.has_earlier;
                 }
@@ -1675,7 +1679,7 @@ mod tests {
         };
         t.take_newest(window(vec![asked.clone()], "m9"));
         let earlier = BranchAsk { tool_call_id: "c-old".into(), question_id: 9, ..an_ask("dismissed", "", false) };
-        t.take_earlier(window(vec![earlier], "m1"));
+        t.take_earlier("m9", window(vec![earlier], "m1"));
         asked.state = "answered".into();
         asked.answer = "Yes".into();
         t.take_newest(window(vec![asked], "m9"));
@@ -2031,6 +2035,30 @@ mod tests {
             );
             assert_eq!(held(&rt), ["m1", "m2", "m3", "m4"]);
             assert!(!rt.state.timeline.as_ref().unwrap().has_earlier);
+        }
+
+        #[test]
+        fn an_earlier_page_for_a_branch_a_newer_window_replaced_is_dropped() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let newest = |rt: &mut rune::Runtime<State>, ids: [(&str, i64); 2]| {
+                let messages = ids.iter().map(|(id, at)| message(id, "lead-lint", *at, id)).collect();
+                feed(rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(messages, true) }]);
+            };
+            newest(&mut rt, [("m3", 30), ("m4", 40)]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.show_earlier());
+            newest(&mut rt, [("m300", 3_000), ("m301", 3_010)]);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: Some("m3".into()),
+                    window: window(vec![message("m1", "lead-lint", 10, "One"), message("m2", "lead-lint", 20, "Two")], false),
+                }],
+            );
+            assert_eq!(held(&rt), ["m300", "m301"]);
+            let t = rt.state.timeline.as_ref().unwrap();
+            assert!(t.has_earlier && !t.reading_earlier);
         }
 
         #[test]
@@ -2734,6 +2762,29 @@ mod tests {
         }
 
         #[test]
+        fn an_earlier_steps_page_for_steps_a_newer_window_replaced_is_dropped() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            let all = steps_of("m12$$c-review", "o", "Looks right.");
+            let arrive = |rt: &mut rune::Runtime<State>, before: Option<&str>, messages: Vec<crate::api::Message>| {
+                let window = crate::api::BranchWindow { messages, has_earlier: true, ..Default::default() };
+                let before = before.map(str::to_string);
+                rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                    s.steps_arrived("lead-lint", "m12$$c-review", before, Some(window));
+                });
+            };
+            arrive(&mut rt, None, all[2..].to_vec());
+            press(&mut rt, "tl-tool-c-review/steps/earlier");
+            let newer = steps_of("m12$$c-review", "n", "Looks right now.");
+            arrive(&mut rt, None, newer[2..].to_vec());
+            arrive(&mut rt, Some("o3"), all[..2].to_vec());
+            let steps = &rt.state.timeline.as_ref().unwrap().specialists["m12$$c-review"];
+            assert_eq!(steps.messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["n3", "n4"]);
+            assert!(steps.has_earlier && !steps.reading_earlier);
+        }
+
+        #[test]
         fn a_step_read_whole_stays_whole_when_its_steps_are_read_again() {
             let mut rt = runtime(lint());
             press(&mut rt, "tl-fold-m1");
@@ -2953,7 +3004,7 @@ mod tests {
             let mut t = cut_lint();
             let whole = crate::fixture::lint_timeline();
             let earlier = whole.messages.iter().take_while(|m| m.id != "m16").cloned().collect();
-            t.take_earlier(crate::api::BranchWindow { messages: earlier, ..Default::default() });
+            t.take_earlier("m16", crate::api::BranchWindow { messages: earlier, ..Default::default() });
             rt.update(move |s: &mut State, _: &mut rune::Tx| s.timeline = Some(t));
             rt.frame(1.0 / 60.0);
             assert!(rt.find("tl-run-2/earlier").is_none());
