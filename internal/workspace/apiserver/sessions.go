@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Broderick-Westrope/anvil/internal/agent"
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
 	"github.com/Broderick-Westrope/anvil/internal/session"
@@ -163,13 +164,25 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if hasEarlier {
 		msgs = windowStart(msgs[0], msgs[1:])
 	}
-	var runOf map[string]string
-	var openers map[string]api.LeadRun
-	if len(calls) > 0 {
-		runOf, openers, err = s.messageRuns(ctx, p.SessionID, branch, calls)
+	asked := askCalls(msgs)
+	var injected []message.Message
+	if len(calls) > 0 || len(asked) > 0 {
+		injected, err = s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
 		if err != nil {
 			return api.Messages{}, err
 		}
+	}
+	var runOf map[string]string
+	var openers map[string]api.LeadRun
+	if len(calls) > 0 {
+		runOf, openers, err = s.messageRuns(ctx, branch, calls, injected)
+		if err != nil {
+			return api.Messages{}, err
+		}
+	}
+	asks, err := s.settleAsks(ctx, p.SessionID, asked, injected)
+	if err != nil {
+		return api.Messages{}, err
 	}
 	wire := []api.Message{}
 	for _, msg := range msgs {
@@ -193,7 +206,90 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		run.Cost = call.Cost
 		runs = append(runs, run)
 	}
-	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs}, nil
+	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs, Asks: asks}, nil
+}
+
+// askCall is an ask_chief call in a window: the question it asked and the
+// question ID its result names, 0 when it names none.
+type askCall struct {
+	toolCallID string
+	question   string
+	questionID int64
+}
+
+// askCalls are the ask_chief calls in msgs, in order.
+func askCalls(msgs []message.Message) []askCall {
+	var calls []askCall
+	named := map[string]int64{}
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls() {
+			if call.Name != agent.AskChiefToolName {
+				continue
+			}
+			var input struct {
+				Question string `json:"question"`
+			}
+			_ = json.Unmarshal([]byte(call.Input), &input)
+			calls = append(calls, askCall{toolCallID: call.ID, question: input.Question})
+		}
+		for _, result := range msg.ToolResults() {
+			var metadata agent.AskChiefResponseMetadata
+			if result.Name == agent.AskChiefToolName && json.Unmarshal([]byte(result.Metadata), &metadata) == nil {
+				named[result.ToolCallID] = metadata.QuestionID
+			}
+		}
+	}
+	for i := range calls {
+		calls[i].questionID = named[calls[i].toolCallID]
+	}
+	return calls
+}
+
+// settleAsks says where the question each of calls, asked in sessionID,
+// stands. A call is matched to the question its result names, or when it
+// names none, as asks before the metadata existed don't, to the oldest
+// question with its body that no other call matched. A call matching no
+// question is left out. ByUser comes from the last of injected, the
+// session's injected messages, that delivered the question's answer, as
+// the question records no one.
+func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCall, injected []message.Message) ([]api.LeadAsk, error) {
+	if len(calls) == 0 {
+		return nil, nil
+	}
+	questions, err := s.app.Sessions.ListLeadQuestions(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	byUser := map[int64]bool{}
+	for _, msg := range injected {
+		for _, inj := range msg.Injections() {
+			if inj.QuestionID != 0 {
+				byUser[inj.QuestionID] = inj.ByUser
+			}
+		}
+	}
+	matched := map[int64]bool{}
+	for _, call := range calls {
+		matched[call.questionID] = true
+	}
+	var asks []api.LeadAsk
+	for _, call := range calls {
+		i := slices.IndexFunc(questions, func(q session.LeadQuestion) bool {
+			if call.questionID != 0 {
+				return q.ID == call.questionID
+			}
+			return !matched[q.ID] && q.Body == call.question
+		})
+		if i < 0 {
+			continue
+		}
+		q := questions[i]
+		matched[q.ID] = true
+		asks = append(asks, api.LeadAsk{
+			ToolCallID: call.toolCallID, QuestionID: q.ID, State: string(q.State), Answer: q.Answer, ByUser: byUser[q.ID],
+		})
+	}
+	return asks, nil
 }
 
 // messageRuns maps each message of branch, a branch of sessionID, to the
@@ -201,13 +297,9 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 // first call owns everything up to the first resume, and each resume owns
 // everything from its injected message up to the next. A resume of a call
 // not in calls starts no run. It also returns each run's opener by call
-// (see api.LeadRun). Only the session's injected messages and the
-// branch's first message are read whole.
-func (s *Server) messageRuns(ctx context.Context, sessionID string, branch []string, calls []session.SubagentCall) (map[string]string, map[string]api.LeadRun, error) {
-	injected, err := s.app.Messages.ListByType(ctx, sessionID, message.MessageTypeSubagentInjection)
-	if err != nil {
-		return nil, nil, err
-	}
+// (see api.LeadRun). injected are the session's injected messages; of the
+// rest, only the branch's first message is read whole.
+func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected []message.Message) (map[string]string, map[string]api.LeadRun, error) {
 	openers := map[string]api.LeadRun{}
 	if len(branch) > 0 {
 		first, err := s.app.Messages.Get(ctx, branch[0])

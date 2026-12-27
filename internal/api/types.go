@@ -61,6 +61,19 @@ type Messages struct {
 	Seq        string    `json:"seq"`
 	HasEarlier bool      `json:"has_earlier,omitempty"`
 	Runs       []LeadRun `json:"runs,omitempty"`
+	Asks       []LeadAsk `json:"asks,omitempty"`
+}
+
+// LeadAsk is where the question an ask_chief call in a window asked
+// stands: State is "open", "proposed", "answered" or "dismissed", Answer
+// the answer or dismissal reason sent, and ByUser whether the user rather
+// than the chief sent it.
+type LeadAsk struct {
+	ToolCallID string `json:"tool_call_id"`
+	QuestionID int64  `json:"question_id"`
+	State      string `json:"state"`
+	Answer     string `json:"answer,omitempty"`
+	ByUser     bool   `json:"by_user,omitempty"`
 }
 
 // LeadRun is one task call that ran in a session: Kind is "new" or

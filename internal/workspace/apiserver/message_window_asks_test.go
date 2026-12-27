@@ -1,0 +1,124 @@
+package apiserver_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/Broderick-Westrope/anvil/internal/agent"
+	"github.com/Broderick-Westrope/anvil/internal/api"
+	"github.com/Broderick-Westrope/anvil/internal/message"
+	"github.com/stretchr/testify/require"
+)
+
+// appendAsk appends a lead's ask_chief call of question and its result,
+// with the question ID in the result's metadata when questionID is set,
+// as asks made before the metadata existed have none.
+func appendAsk(t *testing.T, h *harness, leadID, callID, question string, questionID int64) {
+	t.Helper()
+	input, err := json.Marshal(map[string]string{"question": question})
+	require.NoError(t, err)
+	appendMessage(t, h, leadID, message.Assistant,
+		message.ToolCall{ID: callID, Name: agent.AskChiefToolName, Input: string(input), Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse})
+	var metadata string
+	if questionID > 0 {
+		raw, err := json.Marshal(agent.AskChiefResponseMetadata{QuestionID: questionID})
+		require.NoError(t, err)
+		metadata = string(raw)
+	}
+	appendMessage(t, h, leadID, message.Tool, message.ToolResult{
+		ToolCallID: callID, Name: agent.AskChiefToolName, Content: fmt.Sprintf("Asked the chief: question q%d.", questionID), Metadata: metadata,
+	})
+}
+
+func askQuestion(t *testing.T, h *harness, leadID, body string) int64 {
+	t.Helper()
+	q, err := h.f.Sessions.CreateQuestion(h.f.Context, leadID, body, time.Now())
+	require.NoError(t, err)
+	return q.ID
+}
+
+func settleQuestion(t *testing.T, h *harness, id int64, state, answer string) {
+	t.Helper()
+	_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE lead_questions SET state = ?, answer = ? WHERE id = ?", state, answer, id)
+	require.NoError(t, err)
+}
+
+func TestAWindowSettlesAnAskByTheQuestionItsResultNames(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	askQuestion(t, h, leadID, "Which pool?")
+	id := askQuestion(t, h, leadID, "Which pool?")
+	settleQuestion(t, h, id, "answered", "the main one")
+	appendAsk(t, h, leadID, "a1", "Which pool?", id)
+	appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, ByUser: true, Answer: "the main one",
+	})
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "answered", Answer: "the main one", ByUser: true}}, got.Asks)
+}
+
+func TestAWindowMatchesAnAskWithoutAQuestionIDByItsBody(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	first := askQuestion(t, h, leadID, "Ship it?")
+	second := askQuestion(t, h, leadID, "Ship it?")
+	named := askQuestion(t, h, leadID, "Which pool?")
+	third := askQuestion(t, h, leadID, "Ship it?")
+	settleQuestion(t, h, first, "answered", "yes")
+	appendAsk(t, h, leadID, "a1", "Ship it?", second)
+	appendAsk(t, h, leadID, "a2", "Ship it?", 0)
+	appendAsk(t, h, leadID, "a3", "Which pool?", 0)
+	appendAsk(t, h, leadID, "a4", "Ship it?", 0)
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Equal(t, []api.LeadAsk{
+		{ToolCallID: "a1", QuestionID: second, State: "open"},
+		{ToolCallID: "a2", QuestionID: first, State: "answered", Answer: "yes"},
+		{ToolCallID: "a3", QuestionID: named, State: "open"},
+		{ToolCallID: "a4", QuestionID: third, State: "open"},
+	}, got.Asks)
+}
+
+func TestAWindowSettlesADismissedAsk(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	id := askQuestion(t, h, leadID, "Ship it?")
+	settleQuestion(t, h, id, "dismissed", "already shipped")
+	appendAsk(t, h, leadID, "a1", "Ship it?", id)
+	appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, Dismissed: true,
+	})
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "dismissed", Answer: "already shipped"}}, got.Asks)
+}
+
+func TestAWindowShowsAnOpenAskAsOpen(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	id := askQuestion(t, h, leadID, "Ship it?")
+	appendAsk(t, h, leadID, "a1", "Ship it?", id)
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "open"}}, got.Asks)
+}
+
+func TestAWindowLeavesOutAnAskWithNoQuestion(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	askQuestion(t, h, leadID, "Ship it?")
+	appendAsk(t, h, leadID, "a1", "Which pool?", 0)
+	appendAsk(t, h, leadID, "a2", "Ship it?", 999)
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Empty(t, got.Asks)
+}
