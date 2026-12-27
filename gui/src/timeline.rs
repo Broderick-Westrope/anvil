@@ -129,9 +129,9 @@ impl Timeline {
     }
 
     fn lacks_run(&self, message: &Message) -> bool {
-        message.parts.iter().any(|part| {
-            matches!(part, Part::Injection(inj) if inj.kind == "resume" && !self.runs.iter().any(|run| run.call_id == inj.call_id))
-        })
+        message.parts.iter().any(
+            |part| matches!(part, Part::Injection(inj) if inj.kind == "resume" && !self.runs.iter().any(|run| run.call_id == inj.call_id)),
+        )
     }
 
     fn holds_open(&self, message: &Message) -> bool {
@@ -815,7 +815,8 @@ mod tests {
 
     #[test]
     fn the_shut_row_limits_match_the_hosts_window_limits() {
-        let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/workspace/apiserver/message_window.go")).unwrap();
+        let go =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/workspace/apiserver/message_window.go")).unwrap();
         for (name, ours) in [
             ("maxWindowToolOutput", SHUT_OUTPUT),
             ("maxWindowToolMetadata", SHUT_METADATA),
@@ -1721,7 +1722,11 @@ mod tests {
             assert_eq!(reads(&rt, "message.branch_path").len(), 1, "never while a read is out");
             feed(
                 &mut rt,
-                vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![message("m1", "lead-lint", 10, "One")], false) }],
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "One")], false),
+                }],
             );
             rt.frame(1.0 / 60.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 2, "read once the one out is back");
@@ -1733,7 +1738,11 @@ mod tests {
             rt.frame(DWELL + 0.05);
             feed(
                 &mut rt,
-                vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![message("m1", "lead-lint", 10, "One")], false) }],
+                vec![Update::Timeline {
+                    lead: "lead-lint".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-lint", 10, "One")], false),
+                }],
             );
             feed(&mut rt, vec![resync()]);
             assert_eq!(reads(&rt, "message.branch_path").len(), 2);

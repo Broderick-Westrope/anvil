@@ -29,16 +29,7 @@ pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Opt
     let (open, closed_open) = (s.touched_files_open(lead), s.touched_closed_open(lead));
     let key = format!("touched-{}", lead.session_id);
     let on_card: Vec<String> = lead.changes.iter().filter_map(|change| change.pr.as_ref().map(|pr| pr.url.clone())).collect();
-    let deps = (
-        shown,
-        lead.result.clone(),
-        s.linking().version,
-        s.artifacts_replies(lead),
-        open,
-        closed_open,
-        failed,
-        on_card,
-    );
+    let deps = (shown, lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, closed_open, failed, on_card);
     Some(memo(key.clone(), deps, || {
         let head = super::sheet::section("Touched", p).key("touched-head");
         let note = |words: &str| text(words.to_string()).key("touched-note").font(sans(13.0, 400.0)).color(p.ink3).pb(4.0);
