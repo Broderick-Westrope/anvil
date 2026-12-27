@@ -238,3 +238,18 @@ func TestTaskResumeKeepsAStoredNonDefaultModel(t *testing.T) {
 	}
 	require.Empty(t, f.calls, "the default-model agent never ran")
 }
+
+func TestAForegroundTaskResultNamesItsSpecialistsSession(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+
+	first := f.run(t, "call-1", TaskParams{Prompt: "investigate", SubagentType: "helper"})
+	firstCall := <-f.calls
+	require.Equal(t, "msg-1$$call-1", firstCall.SessionID)
+	require.JSONEq(t, `{"child_session_id":"msg-1$$call-1"}`, first.Metadata)
+
+	second := f.run(t, "call-2", TaskParams{Prompt: "now fix it", Resume: handleOf(t, first.Content), Description: "fix"})
+	<-f.calls
+	require.False(t, second.IsError, second.Content)
+	require.JSONEq(t, `{"child_session_id":"msg-1$$call-1"}`, second.Metadata, "a resume names the specialist's original session")
+}
