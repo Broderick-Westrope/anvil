@@ -74,12 +74,6 @@ fn normal_width(measure: f32, pad: f32) -> f32 {
     measure + 2.0 * pad
 }
 
-/// A Unix ms time as local `HH:MM`.
-pub(crate) fn clock(ms: i64) -> String {
-    let at = rune::time::LocalTime::at(ms);
-    format!("{:02}:{:02}", at.hour, at.minute)
-}
-
 /// A press handler that sits out the click a drop to home swallows (`State::take_swallowed`).
 pub(crate) fn guard(f: impl Fn(&mut State, &mut Tx) + 'static) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {

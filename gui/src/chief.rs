@@ -12,6 +12,7 @@ use crate::attachments::{self, Attachment};
 use crate::chat::{self, ABOUT, Chat, ChiefNews, Line};
 use crate::live::Stream;
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
+use crate::time::midnight;
 use crate::transcript::{self, SessionNews};
 
 /// Seconds a leaf not yet seen may wait for its message before the branch is read
@@ -425,12 +426,6 @@ impl State {
                 .collect(),
         })
     }
-}
-
-/// Local midnight before `now`, Unix ms.
-pub fn midnight(now: i64) -> i64 {
-    let at = rune::time::LocalTime::at(now);
-    now - i64::from(at.hour * 3600 + at.minute * 60 + at.second) * 1000 - now.rem_euclid(1000)
 }
 
 #[cfg(test)]
@@ -1137,8 +1132,6 @@ mod tests {
         assert_eq!(ids, [35, 33, 31], "not the proposal, nor the one handled yesterday");
         assert_eq!(handled_answer(&handled[0]), "dismissed");
         assert_eq!(handled_answer(&handled[1]), "Warn until 15 Jan, then error.");
-        let now = crate::fixture::NOW;
-        assert!(midnight(now) <= now && now - midnight(now) < 86_400_000);
     }
 
     #[test]
