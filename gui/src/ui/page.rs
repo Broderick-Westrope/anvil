@@ -123,15 +123,14 @@ fn header(s: &State, lead: &Lead, prefix: &'static str, p: &Palette) -> El {
         }
         let words = text(line.clone()).key(format!("{prefix}-asked")).font(sans(13.0, 400.0)).color(p.ink3);
         out = out.child(if asked.is_some() {
-            let id = lead.session_id.clone();
             prose(words.group_color(p.ink2))
-                .label(format!("{line}. Show it in the chief's conversation"))
-                .help("Show this in the chief's conversation")
+                .label(format!("{line}. Open the chief's conversation"))
+                .help("Open the chief's conversation")
                 .hover_group()
                 .focusable(true)
                 .press_on_return()
                 .pb(8.0)
-                .on_press(super::guard(move |s: &mut State, tx: &mut Tx| s.show_asked(&id, tx)))
+                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.set_chief_open(true)))
         } else {
             prose(words.selectable(true)).pb(8.0)
         });
@@ -273,25 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_the_asked_opens_the_chief_at_the_message_it_names() {
-        let mut rt = runtime(Target::Lead("lead-lint".into()));
-        put_lead(
-            &mut rt,
-            json!({"session_id": "lead-lint", "chief_session_id": "chief-topics", "handle": "tally-lint", "display_state": "done",
-                "asked": {"kind": "prompt", "text": "Which of today's leads can wait until after lunch?", "chief_message_id": "c1"}}),
-        );
-        rt.frame(DWELL);
-        rt.click("focus-asked");
-        rt.frame(1.0 / 60.0);
-        rt.frame(1.0 / 60.0);
-        assert!(rt.state.chief_open, "the chief slides in");
-        let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
-        let (line, view) = (rect("chief-line-c1"), rect("chief-msgs"));
-        assert!(line[1] >= view[1] - 0.5 && line[1] < view[1] + view[3], "c1 {line:?} is in view in {view:?}");
-    }
-
-    #[test]
-    fn pressing_an_asked_whose_message_isnt_held_still_opens_the_chief() {
+    fn pressing_the_asked_opens_the_chief() {
         let mut rt = runtime(Target::Lead("lead-lint".into()));
         rt.click("focus-asked");
         rt.frame(1.0 / 60.0);

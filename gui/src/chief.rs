@@ -144,25 +144,6 @@ impl State {
         }
     }
 
-    /// Slides the chief in over `lead`'s sheet, at the message that holds what Brodie asked that
-    /// started it when the conversation shows that message.
-    pub fn show_asked(&mut self, lead: &str, tx: &mut Tx) {
-        let message = self
-            .model
-            .lead(lead)
-            .or_else(|| self.home.lead(lead))
-            .and_then(|lead| lead.asked.as_ref())
-            .map(|asked| asked.chief_message_id.clone());
-        self.set_chief_open(true);
-        let Some(message) = message.filter(|id| !id.is_empty()) else { return };
-        let entries = self.entries();
-        let shown = &entries[entries.len().saturating_sub(chat::SHOWN)..];
-        if shown.iter().any(|entry| entry.id() == message) {
-            self.unread.reveal = false;
-            tx.scroll_key_to(format!("chief-line-{message}"), 24.0);
-        }
-    }
-
     pub fn follow_chief(&mut self) {
         let chief = self.model.chief();
         if let (Some(chief), Some(chat)) = (&chief, &self.chat)
