@@ -392,9 +392,11 @@ impl Who {
     }
 }
 
-/// Who an injection's `source` names: `human` is Brodie, `orchestrator` the chief.
-pub fn who(source: &str) -> Who {
-    match source {
+/// Who wrote an injection: Brodie when it says `by_user` or its `source` is `human` (a user's
+/// answer, from either host shape), else the chief for `orchestrator`, else Anvil.
+pub fn who(inj: &Injection) -> Who {
+    match inj.source.as_str() {
+        _ if inj.by_user => Who::You,
         "human" => Who::You,
         "orchestrator" => Who::Chief,
         _ => Who::Anvil,
@@ -656,7 +658,7 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     let at = if runs[run].created_at > 0 { runs[run].created_at } else { opener.created_at } * 1000;
     let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
     Some(match injections(opener).find(|inj| inj.kind == "resume") {
-        Some(inj) => Marker { by: Some(who(&inj.source)), line: readable::first_line(&inj.text), ..marker },
+        Some(inj) => Marker { by: Some(who(inj)), line: readable::first_line(&inj.text), ..marker },
         None if start == 0 => Marker { continued: true, ..marker },
         None => Marker { line: readable::first_line(&text_of(opener)), ..marker },
     })
@@ -725,7 +727,7 @@ fn turn<'a>(
                     items.push(Item::Prompt { id, who: Who::Chief, text: text_of(message) });
                 }
                 for inj in held {
-                    items.push(Item::Prompt { id, who: who(&inj.source), text: inj.text.trim().to_string() });
+                    items.push(Item::Prompt { id, who: who(inj), text: inj.text.trim().to_string() });
                 }
             }
             Role::Compaction => items.push(Item::Notice { id, text: "Context compacted".to_string() }),
@@ -855,8 +857,12 @@ pub fn settled(messages: &[Message], questions: &[Question]) -> BTreeMap<i64, Se
     out
 }
 
-/// The answer an injection delivers: its text below the host's "answered your question q12:" line.
+/// The answer an injection delivers: its `answer`, or, from a host that predates it, its text
+/// below the host's "answered your question q12:" line.
 fn answer(inj: &Injection) -> &str {
+    if !inj.answer.trim().is_empty() {
+        return inj.answer.trim();
+    }
     let text = inj.text.trim();
     match text.split_once('\n') {
         Some((header, rest)) if header.trim_end().ends_with(&format!("q{}:", inj.question_id)) => rest.trim(),
@@ -1212,7 +1218,10 @@ mod tests {
     fn a_marker_reads_who_resumed_the_run() {
         let resumed = Marker { run: 2, by: Some(Who::Chief), at: 0, line: String::new(), continued: false };
         assert_eq!(resumed.heading("14:02"), "Run 2 · resumed by the chief · 14:02");
-        assert_eq!(Marker { by: Some(who("human")), ..resumed.clone() }.heading("14:02"), "Run 2 · resumed by you · 14:02");
+        assert_eq!(
+            Marker { by: Some(who(&Injection { source: "human".into(), ..Injection::default() })), ..resumed.clone() }.heading("14:02"),
+            "Run 2 · resumed by you · 14:02"
+        );
         assert_eq!(Marker { run: 1, by: None, ..resumed }.heading("09:10"), "Run 1 · 09:10");
     }
 
@@ -1302,6 +1311,43 @@ mod tests {
         let settled = settled(&[answer, dismissal], &[]);
         assert_eq!(ask_line(12, &settled[&12]), "q12 answered: Use ferry's");
         assert_eq!(ask_line(13, &settled[&13]), "q13 dismissed");
+    }
+
+    fn by_user(mut message: Message) -> Message {
+        for part in &mut message.parts {
+            if let Part::Injection(inj) = part {
+                inj.by_user = true;
+            }
+        }
+        message
+    }
+
+    #[test]
+    fn an_injection_brodie_wrote_is_labelled_his_whatever_its_source() {
+        let mut messages = in_run(finished_run(), "call-1");
+        messages.insert(3, by_user(injection("orchestrator", "steer", "Skip the vendored gates", "call-1")));
+        let turns = turns(&messages, &[], true, false);
+        assert!(texts(&turns[0].folded).contains(&"You: Skip the vendored gates".to_string()), "{:?}", texts(&turns[0].folded));
+    }
+
+    #[test]
+    fn a_run_brodies_answer_starts_is_resumed_by_him() {
+        let mut messages = in_run(finished_run(), "call-1");
+        messages.push(by_user(injection("orchestrator", "resume", "Yes, as a warning", "call-2")));
+        let turns = turns(&messages, &[run("call-1", 1_000), run("call-2", 2_005)], true, false);
+        let marker = turns[1].marker.clone().expect("a marker");
+        assert_eq!(marker.heading("14:02"), "Run 2 · resumed by you · 14:02");
+        assert_eq!(texts(&turns[1].head), ["You: Yes, as a warning"]);
+    }
+
+    #[test]
+    fn an_answer_reads_from_the_injections_answer_not_its_words() {
+        let mut reply = a_reply("a1", 12, "Brodie answered your question q12 through the chief.\n\nSomething else", false);
+        if let Part::Injection(inj) = &mut reply.parts[0] {
+            inj.answer = "Use ferry's\nowners".into();
+        }
+        let settled = settled(&[reply], &[]);
+        assert_eq!(ask_line(12, &settled[&12]), "q12 answered: Use ferry's");
     }
 
     #[test]

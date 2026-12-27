@@ -472,7 +472,9 @@ pub enum Part {
 
 /// Who injected a message into a subagent and why: `source` is human, orchestrator or harness,
 /// `kind` steer, resume, follow_up, retry and others; `call_id` the task call it went to, and
-/// `question_id` the lead question it answers or, `dismissed`, dismisses, 0 for none.
+/// `question_id` the lead question it answers or, `dismissed`, dismisses, 0 for none; `by_user`
+/// when Brodie wrote it (an answer the chief relays included), and `answer` the raw answer it
+/// delivers, empty for a dismissal and from a host that predates it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Injection {
@@ -482,6 +484,8 @@ pub struct Injection {
     pub call_id: String,
     pub question_id: i64,
     pub dismissed: bool,
+    pub by_user: bool,
+    pub answer: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -729,8 +733,19 @@ mod tests {
                 call_id: "call-2".into(),
                 question_id: 12,
                 dismissed: false,
+                ..Injection::default()
             })
         );
+    }
+
+    #[test]
+    fn an_injection_decodes_whether_brodie_wrote_it_and_the_answer_it_delivers() {
+        let part: Part = serde_json::from_value(serde_json::json!({"type": "injection", "data": {"source": "orchestrator",
+            "kind": "resume", "text": "The user answered your question q12:\n\nYes", "question_id": 12, "by_user": true, "answer": "Yes"}}))
+        .unwrap();
+        let Part::Injection(inj) = part else { panic!("an injection") };
+        assert!(inj.by_user);
+        assert_eq!(inj.answer, "Yes");
     }
 
     #[test]
