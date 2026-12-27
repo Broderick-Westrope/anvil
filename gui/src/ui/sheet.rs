@@ -159,10 +159,7 @@ pub(super) fn section(name: &str, p: &Palette) -> El {
     text(name.to_string()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2).pt(40.0).pb(12.0)
 }
 
-fn lead_label(s: &State, session_id: &str) -> Option<String> {
-    s.model.lead(session_id).map(model::label)
-}
-
+/// `q`'s card, under its lead's page header, which names the lead's label and what Brodie asked.
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     if q.is_ask() {
         return ask_view(s, q, p);
@@ -179,10 +176,6 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
             p,
         ))
         .child(title(head, p));
-    if let Some(label) = lead_label(s, &q.lead_id) {
-        out = out.child(subtitle(label, p));
-    }
-    out = out.children(s.model.lead(&q.lead_id).and_then(|lead| asked(s.asked_or_brief_line(lead), p)));
     if !rest.is_empty() {
         out = out.child(message(s, &rest, p).mt(28.0));
     }

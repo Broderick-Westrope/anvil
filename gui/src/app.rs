@@ -1994,15 +1994,16 @@ mod tests {
             assert_eq!(text_of(&rt, "focus-handle"), format!("· {handle}"), "{target:?}");
         }
         let rt = runtime(Some(Target::Question(41)));
-        assert_eq!(text_of(&rt, "focus-subtitle"), "Stop flaky e2e tests blocking the deploy gate", "a question keeps its title");
+        assert_eq!(text_of(&rt, "lead-title"), "Stop flaky e2e tests blocking the deploy gate", "a question's page header");
         assert_eq!(text_of(&rt, "focus-handle"), "· @pipeline-retry");
     }
 
     #[test]
     fn each_card_says_what_brodie_asked_beside_the_label() {
         let asked_of = |target: Target| {
+            let key = if matches!(target, Target::Question(_)) { "lead-asked" } else { "focus-asked" };
             let rt = runtime(Some(target));
-            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text)
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
         };
         assert_eq!(
             asked_of(Target::Question(41)).as_deref(),

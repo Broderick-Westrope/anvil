@@ -385,6 +385,18 @@ mod tests {
     }
 
     #[test]
+    fn a_leads_question_card_leaves_the_label_and_asked_to_the_header() {
+        let rt = runtime(Target::Question(41));
+        assert_eq!(texts_in(&rt, "lead-title"), ["Stop flaky e2e tests blocking the deploy gate"]);
+        assert_eq!(texts_in(&rt, "lead-asked"), ["You answered 'Make the deploy gate retry flaky e2e runs?': Yes, but keep it bounded"]);
+        assert!(rt.find("focus-subtitle").is_none(), "the card repeats the label");
+        assert!(rt.find("focus-asked").is_none(), "the card repeats the asked line");
+        for key in ["focus-kind", "focus-title", "focus-message", "dock-accept"] {
+            assert!(rt.find(key).is_some(), "no {key}");
+        }
+    }
+
+    #[test]
     fn a_leads_question_reads_its_timeline_and_what_it_touched() {
         let mut rt = runtime(Target::Question(41));
         rt.state.timeline = None;
