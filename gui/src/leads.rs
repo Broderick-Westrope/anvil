@@ -98,6 +98,8 @@ impl State {
         }
     }
 
+    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary. The box is on
+    /// the lead's page and on its question's.
     pub fn send_steer(&mut self, tx: &mut Tx) {
         let steered = match &self.selected {
             Some(Target::Question(_)) => self.page_lead(),
