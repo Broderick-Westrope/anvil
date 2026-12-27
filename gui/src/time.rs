@@ -14,6 +14,12 @@ pub fn clock(ms: i64) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
+/// A Unix ms time as local `HH:MM`, its day and month first when it isn't on `now`'s local
+/// day: `27 Dec 14:02`.
+pub fn clock_on(ms: i64, now: i64) -> String {
+    if midnight(ms) >= midnight(now) { clock(ms) } else { format!("{} {}", day_month(ms), clock(ms)) }
+}
+
 /// A Unix ms time's local day and month: `27 Dec`.
 pub fn day_month(ms: i64) -> String {
     day_month_in(LocalTime::at(ms))

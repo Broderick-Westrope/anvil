@@ -8,7 +8,7 @@ use crate::app::{Mode, State};
 use crate::model::Target;
 use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
-use crate::time::clock;
+use crate::time::{clock_on, midnight};
 use crate::timeline::{self, Item, Marker, Section, Tool, Turn, Who};
 
 const STEPS_READING: &str = "Reading its steps…";
@@ -24,7 +24,8 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let running = lead.display_state == DisplayState::Working;
     let key = format!("timeline-{}", lead.session_id);
     let answering = answering(s);
-    let deps = (lead.session_id.clone(), t.version, s.linking().version, running, answering);
+    let today = midnight(s.wall());
+    let deps = (lead.session_id.clone(), t.version, s.linking().version, running, answering, today);
     Some(memo(key.clone(), deps, || {
         if t.loaded && t.too_old {
             return col().key(key).w_full().pt(16.0).child(quiet("timeline-note", timeline::TOO_OLD, p));
@@ -48,7 +49,7 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             return out.child(quiet("timeline-note", "Reading…", p));
         }
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
-        let shared = (s.linking().version, running, scroll.clone(), answering);
+        let shared = (s.linking().version, running, scroll.clone(), answering, today);
         let view = View { s, t, p, scroll, answering };
         for marker in &timeline::earlier_markers(&t.messages, &t.runs, t.has_earlier) {
             out = out.child(view.earlier(marker));
@@ -170,7 +171,7 @@ impl View<'_> {
             .w_full()
             .pt(12.0)
             .gap(2.0)
-            .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)))
+            .child(prose(text(marker.heading(&clock_on(marker.at, self.s.wall()))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)))
     }
 
     fn earlier(&self, marker: &Marker) -> El {
@@ -181,7 +182,7 @@ impl View<'_> {
             .w_full()
             .pt(12.0)
             .gap(2.0)
-            .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
+            .child(prose(text(marker.heading(&clock_on(marker.at, self.s.wall()))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
         if marker.line.is_empty() {
             return out;
         }
