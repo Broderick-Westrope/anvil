@@ -258,11 +258,11 @@ impl State {
     /// its row to be selected.
     pub fn undo(&mut self, tx: &mut Tx) {
         let Some(action) = self.actions.undo(tx.clock()) else { return };
-        if self.selected.as_ref() != Some(&action.target) && self.draft().is_some() {
-            self.parked.insert(action.target, action.dock);
+        if self.selected.as_ref() != Some(&action.origin) && self.draft().is_some() {
+            self.parked.insert(action.origin, action.dock);
             return;
         }
-        self.selected = Some(action.target);
+        self.selected = Some(action.origin);
         self.dock = action.dock;
     }
 
@@ -313,7 +313,13 @@ impl State {
             _ => None,
         };
         let ask = self.model.is_ask(&target);
-        self.actions.hold(Hold { target: target.clone(), handle, call, parts, dock, hides, kind, expect, state, ask }, tx.clock());
+        let its_page = |id: &String| self.page_lead().is_some_and(|lead| &lead.session_id == id);
+        let origin = match (&self.selected, &target) {
+            (Some(question @ Target::Question(_)), Target::Lead(id)) if its_page(id) => question.clone(),
+            _ => target.clone(),
+        };
+        let hold = Hold { target: target.clone(), origin, handle, call, parts, dock, hides, kind, expect, state, ask };
+        self.actions.hold(hold, tx.clock());
         if hides {
             let after = model::queue(&self.model, &self.hidden());
             self.select(model::land(&before, &after, &target));

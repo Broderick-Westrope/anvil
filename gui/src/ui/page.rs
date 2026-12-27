@@ -428,6 +428,18 @@ mod tests {
     }
 
     #[test]
+    fn undoing_a_steer_from_a_leads_question_page_puts_it_back_on_the_question() {
+        let mut rt = runtime(Target::Question(41));
+        rt.update(|s: &mut State, tx: &mut Tx| {
+            s.dock.steer = rune::TextEdit::new("Keep the retries to three");
+            s.send_steer(tx);
+        });
+        rt.update(|s: &mut State, tx: &mut Tx| s.undo(tx));
+        assert_eq!(rt.state.selected, Some(Target::Question(41)));
+        assert_eq!(rt.state.dock.steer.text, "Keep the retries to three");
+    }
+
+    #[test]
     fn a_chiefs_ask_has_no_lead_page() {
         let rt = scene("ask");
         assert!(matches!(rt.state.selected, Some(Target::Question(_))));

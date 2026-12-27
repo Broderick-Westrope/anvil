@@ -192,6 +192,8 @@ pub enum SendKind {
 /// is dropped when the lead has moved on by the time it is due), and the lead's state now.
 pub struct Hold {
     pub target: Target,
+    /// The row whose dock the send took, which undo puts it back on.
+    pub origin: Target,
     pub handle: String,
     pub call: Call,
     pub parts: Vec<(String, Ink)>,
@@ -207,6 +209,7 @@ pub struct Hold {
 pub struct Action {
     pub id: u64,
     pub target: Target,
+    pub origin: Target,
     pub handle: String,
     pub call: Call,
     pub phase: Phase,
@@ -492,9 +495,9 @@ impl Actions {
     pub fn hold(&mut self, send: Hold, clock: f64) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        let Hold { target, handle, call, parts, dock, hides, kind, expect, state, ask } = send;
+        let Hold { target, origin, handle, call, parts, dock, hides, kind, expect, state, ask } = send;
         let phase = Phase::Held { due: clock + HOLD };
-        self.pending.push(Action { id, target, handle, call, phase, dock, hides, kind, expect, state, parts, ask });
+        self.pending.push(Action { id, target, origin, handle, call, phase, dock, hides, kind, expect, state, parts, ask });
         id
     }
 
@@ -659,6 +662,7 @@ mod tests {
     fn held(actions: &mut Actions, id: &str, clock: f64) -> u64 {
         let hold = Hold {
             target: Target::Permission(id.into()),
+            origin: Target::Permission(id.into()),
             handle: "@a".into(),
             call: call(id),
             parts: vec![("Denied".into(), Ink::Plain)],
