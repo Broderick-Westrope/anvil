@@ -488,6 +488,9 @@ impl State {
                 t.messages.iter_mut().chain(t.specialists.values_mut().flat_map(|steps| &mut steps.messages)).find(|m| m.id == id)
         {
             message.trimmed = false;
+            if message.call_id.is_empty() {
+                message.call_id = std::mem::take(&mut held.call_id);
+            }
             *held = message;
         }
         t.changed();
@@ -2158,6 +2161,28 @@ mod tests {
                 s.toggle_tool("c1");
             });
             assert_eq!(reads(&rt, "message.get").len(), 1, "a whole message isn't read again");
+        }
+
+        #[test]
+        fn a_message_read_whole_keeps_the_run_its_window_named() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "trimmed": true, "call_id": "call-1",
+                "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok (cut)"}}]});
+            let mut win = cut_bash(11).unwrap();
+            win.messages[1] = serde_json::from_value(result.clone()).unwrap();
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(win) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            let mut whole = result;
+            whole["trimmed"] = json!(false);
+            whole.as_object_mut().unwrap().remove("call_id");
+            feed(
+                &mut rt,
+                vec![Update::Whole { lead: "lead-lint".into(), id: "m2".into(), message: Some(serde_json::from_value(whole).unwrap()) }],
+            );
+            let held = &rt.state.timeline.as_ref().unwrap().messages[1];
+            assert!(!held.trimmed);
+            assert_eq!(held.call_id, "call-1", "message.get names no run");
         }
 
         fn cut_bash(updated_at: i64) -> Option<crate::api::BranchWindow> {
