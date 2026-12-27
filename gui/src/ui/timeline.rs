@@ -24,7 +24,8 @@ const BRIEF_LINES: usize = 3;
 
 /// `lead`'s timeline, when the selected lead's is held: a quiet line while the first window is
 /// read or when it couldn't be, else its turns oldest first, under "Show earlier" while older
-/// messages exist. Memoised on the timeline's version.
+/// messages exist. Memoised on the timeline's version, and each turn on its own
+/// (`timeline::turn_version`), so a streamed message builds only its turn again.
 pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let t = s.timeline.as_ref().filter(|t| t.lead == lead.session_id)?;
     let running = lead.display_state == DisplayState::Working;
@@ -57,9 +58,11 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         }
         let settled = timeline::settled(&t.messages, &lead.questions);
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
+        let shared = (format!("{settled:?}"), s.linking().version, running, scroll.clone());
         let view = View { s, t, settled: &settled, p, scroll };
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
-            out = out.child(view.turn(&turn));
+            let deps = (timeline::turn_version(&turn, t), shared.clone());
+            out = out.child(memo(format!("tl-turn-memo-{}", turn.key), deps, || view.turn(&turn)));
         }
         out
     }))

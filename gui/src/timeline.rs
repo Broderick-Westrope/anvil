@@ -562,6 +562,8 @@ pub fn duration_words(ms: i64) -> String {
 pub struct Turn<'a> {
     /// Its first message's ID.
     pub key: &'a str,
+    /// Its messages.
+    pub span: &'a [Message],
     pub marker: Option<Marker>,
     pub head: Vec<Item<'a>>,
     pub folded: Vec<Item<'a>>,
@@ -764,14 +766,33 @@ fn turn<'a>(
         let reply_item = items.pop();
         let folded = items.split_off(head_len);
         let counts = (!folded.is_empty()).then(|| Counts { duration_ms, unloaded, ..Counts::of(&folded) });
-        return Turn { key, marker, head: items, folded, reply: reply_item, after, counts };
+        return Turn { key, span: messages, marker, head: items, folded, reply: reply_item, after, counts };
     }
     if silent_wake(messages) {
         let counts = Some(Counts { duration_ms, ..Counts::of(&items) });
-        return Turn { key, marker, head: Vec::new(), folded: items, reply: None, after: Vec::new(), counts };
+        return Turn { key, span: messages, marker, head: Vec::new(), folded: items, reply: None, after: Vec::new(), counts };
     }
     let after = items.split_off(head_len);
-    Turn { key, marker, head: items, folded: Vec::new(), reply: None, after, counts: None }
+    Turn { key, span: messages, marker, head: items, folded: Vec::new(), reply: None, after, counts: None }
+}
+
+/// What a turn's drawing depends on in `t`, hashed: its messages and marker, which folds, rows
+/// and briefs are open, which messages are being read whole, and the steps of the specialists it
+/// called. A streamed message changes only its own turn's.
+pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}{:?}", turn.span, turn.marker).hash(&mut hasher);
+    t.open.hash(&mut hasher);
+    t.fetching.hash(&mut hasher);
+    for item in turn.head.iter().chain(&turn.folded).chain(&turn.after) {
+        if let Item::Tool(tool) = item
+            && let Some(session) = specialist_session(tool, tool.from)
+        {
+            format!("{:?}", t.specialists.get(&session)).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// A wake that wrote nothing: it starts with a notice, holds no message from a person, no text and
@@ -1078,6 +1099,21 @@ mod tests {
         assert!(turn.reply.is_some());
         let parts = turn.counts.as_ref().expect("a fold").parts();
         assert_eq!(parts.last(), Some(&("earlier steps not loaded".to_string(), false)), "{parts:?}");
+    }
+
+    #[test]
+    fn a_streamed_message_changes_only_its_own_turns_version() {
+        let mut messages = finished_run();
+        messages.push(injection("orchestrator", "follow_up", "Also cover ferry", "call-1"));
+        messages.push(msg("m7", "assistant", "message", 2_010, vec![text("Covering ferry")]));
+        let t = Timeline { messages: messages.clone(), ..Timeline::new("lead-tally") };
+        let before: Vec<u64> = turns(&t.messages, &[], true, true).iter().map(|turn| turn_version(turn, &t)).collect();
+        let mut grown = t.clone();
+        grown.put(msg("m7", "assistant", "message", 2_010, vec![text("Covering ferry, and tidepool")]));
+        let after: Vec<u64> = turns(&grown.messages, &[], true, true).iter().map(|turn| turn_version(turn, &grown)).collect();
+        assert_eq!(before.len(), 2);
+        assert_eq!(before[0], after[0], "the first turn is reused");
+        assert_ne!(before[1], after[1], "the streamed turn builds again");
     }
 
     #[test]
