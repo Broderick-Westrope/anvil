@@ -228,13 +228,41 @@ func (s *service) GetSubagentCall(ctx context.Context, id string) (SubagentCall,
 	if err != nil {
 		return SubagentCall{}, err
 	}
+	return subagentCallFromRow(row), nil
+}
+
+func (s *service) ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error) {
+	rows, err := s.q.ListSubagentCalls(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list the calls of %s: %w", sessionID, err)
+	}
+	var calls []SubagentCall
+	for _, row := range rows {
+		calls = append(calls, subagentCallFromRow(row))
+	}
+	return calls, nil
+}
+
+func (s *service) ListSubagentCallsByID(ctx context.Context, ids []string) ([]SubagentCall, error) {
+	rows, err := s.q.ListSubagentCallsByID(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list %d calls by ID: %w", len(ids), err)
+	}
+	var calls []SubagentCall
+	for _, row := range rows {
+		calls = append(calls, subagentCallFromRow(row))
+	}
+	return calls, nil
+}
+
+func subagentCallFromRow(row db.SubagentCall) SubagentCall {
 	return SubagentCall{
 		ID: row.ID, SessionID: row.SessionID, Kind: SubagentCallKind(row.Kind),
 		Cost: row.Cost, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt.Int64,
 		Background: row.Background == 1, State: SubagentCallState(row.State),
 		InstanceID: row.InstanceID, Pid: int(row.Pid), InstanceStartToken: row.InstanceStartToken,
 		Result: row.Result, NotifiedAt: row.NotifiedAt.Int64,
-	}, nil
+	}
 }
 
 // ListSubagentCallResults implements Service.

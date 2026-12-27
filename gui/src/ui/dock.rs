@@ -3,7 +3,7 @@
 
 use rune::{Cx, El, Key, KeyEvent, Span, Tx, col, el, icon, memo, rich, row, text, text_input};
 
-use super::fit::{flowing, prose};
+use super::fit::{clipped, flowing, prose};
 use super::sheet::{self, rendered};
 use super::shell::{self, ButtonLook, button, raised};
 use crate::actions::{self, Ink, Toast};
@@ -13,8 +13,7 @@ use crate::leads;
 use crate::model::Target;
 use crate::theme::{self, Palette, sans, serif};
 
-/// The bar for the selected row: a question waiting for an answer or a pending permission.
-pub fn bar(s: &State, p: &Palette) -> Option<El> {
+pub fn bar(s: &State, beside: bool, p: &Palette) -> Option<El> {
     let content = match &s.selected {
         Some(Target::Question(id)) => s.model.question(*id).filter(|q| q.answer_sent_at == 0).map(|q| question_bar(s, q, p)),
         Some(Target::Permission(id)) => s.model.permission(id).map(|_| permission_bar(s, p)),
@@ -23,13 +22,19 @@ pub fn bar(s: &State, p: &Palette) -> Option<El> {
     }?;
     Some(
         col().key("dock").instant_changes().w_full().items_center().child(el().w_full().h(1.0).fill(p.line)).child(
-            super::measured(content.w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.sizes.view_zoom()), s)
-                .px(theme::sheet_gutter(s.sizes.view_zoom()))
-                .pt(14.0)
-                .pb(16.0)
-                .min_h(68.0)
-                .items_center()
-                .gap(4.0),
+            super::measured(
+                content.w_full(),
+                theme::SHEET_MEASURE + if beside { theme::SIDE_EXTRA } else { 0.0 },
+                theme::sheet_gutter(s.sizes.view_zoom()),
+                s,
+            )
+            .pl(theme::sheet_gutter(s.sizes.view_zoom()))
+            .pr(theme::sheet_gutter(s.sizes.view_zoom()) + if beside { theme::SIDE_EXTRA } else { 0.0 })
+            .pt(14.0)
+            .pb(16.0)
+            .min_h(68.0)
+            .items_center()
+            .gap(4.0),
         ),
     )
 }
@@ -206,10 +211,15 @@ fn permission_bar(s: &State, p: &Palette) -> El {
                 .on_press(super::guard(|s: &mut State, tx: &mut Tx| s.send_followup(tx))),
         );
     }
-    let followup =
-        col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(
-            text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3).truncate(),
-        );
+    let hint = text("⌘Enter sends as deny with your question; the lead will ask again.").font(sans(12.0, 400.0)).color(p.ink3);
+    let mut under = row().w_full().gap(6.0).items_center();
+    if let Some(lead) = s.selected.as_ref().and_then(|t| s.lead_of(t)).filter(|_| !who.is_empty()) {
+        let link = text(who.clone()).key("dock-who").font(sans(12.0, 500.0)).color(p.accent).shrink_by(0.0);
+        under = under
+            .child(super::sheet::lead_link(link, lead.session_id.clone(), &who))
+            .child(text("·").font(sans(12.0, 400.0)).color(p.ink4));
+    }
+    let followup = col().grow(1.0).min_w(180.0).mr(12.0).gap(4.0).child(field).child(under.child(clipped(hint)));
     row()
         .flex_wrap()
         .justify_end()

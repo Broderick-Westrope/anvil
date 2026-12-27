@@ -2,6 +2,8 @@ package apiserver
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -30,6 +32,13 @@ type (
 		SessionID string `json:"session_id"`
 		LeafID    string `json:"leaf_id"`
 	}
+	branchPathParams struct {
+		SessionID string `json:"session_id"`
+		LeafID    string `json:"leaf_id"`
+		CallID    string `json:"call_id"`
+		Before    string `json:"before"`
+		Limit     int    `json:"limit"`
+	}
 	leafResult struct {
 		LeafID string `json:"leaf_id"`
 	}
@@ -46,6 +55,7 @@ func (s *Server) sessionMethods() map[string]method {
 		"session.carry_results":    {fn: handle(s.sessionCarryResults), mutates: true},
 		"message.list_user":        {fn: handle(s.messageListUser), agentAllowed: true},
 		"message.branch_path":      {fn: handle(s.messageBranchPath), agentAllowed: true},
+		"message.get":              {fn: handle(s.messageGet), agentAllowed: true},
 		"message.tree":             {fn: handle(s.messageTree), agentAllowed: true},
 		"message.write_metadata":   {fn: handle(s.messageWriteMetadata), mutates: true},
 	}
@@ -84,11 +94,22 @@ func (s *Server) messageListUser(ctx context.Context, _ *callContext, p listUser
 	return apiconv.Messages(msgs)
 }
 
-func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafParams) (api.Messages, error) {
+func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branchPathParams) (api.Messages, error) {
 	if err := s.app.Messages.FlushAll(ctx); err != nil {
 		return api.Messages{}, err
 	}
 	head := s.j.Head()
+	if p.Limit > 0 {
+		window, err := s.branchWindow(ctx, p)
+		window.Seq = s.j.Cursor(head)
+		return window, err
+	}
+	if p.CallID != "" {
+		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "call_id needs a limit"}
+	}
+	if p.Before != "" {
+		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "before needs a limit"}
+	}
 	msgs, err := s.ws.GetBranchPath(ctx, p.LeafID)
 	if err != nil {
 		return api.Messages{}, err
@@ -98,6 +119,21 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p leafPa
 		return api.Messages{}, err
 	}
 	return api.Messages{Messages: wire, Seq: s.j.Cursor(head)}, nil
+}
+
+func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {
+	err := s.app.Messages.Flush(ctx, p.ID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	msg, err := s.app.Messages.Get(ctx, p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.Message{}, &api.Error{Reason: api.ReasonNotFound, Message: "no message " + p.ID}
+	}
+	if err != nil {
+		return api.Message{}, err
+	}
+	return apiconv.Message(msg)
 }
 
 func (s *Server) messageTree(ctx context.Context, _ *callContext, p sessionRef) ([]api.Message, error) {

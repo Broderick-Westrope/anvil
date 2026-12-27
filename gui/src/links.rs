@@ -305,22 +305,26 @@ impl State {
     }
 
     pub fn open_lead(&mut self, id: &str) {
-        let row = self
+        let asks = self
             .groups()
             .into_iter()
             .flat_map(|g| g.items)
             .map(|item| item.target)
-            .filter(|t| !matches!(t, Target::Handled(_)))
-            .find(|t| self.lead_of(t).is_some_and(|l| l.session_id == id));
-        let target = match row {
-            Some(target) => target,
-            None if self.home.lead(id).is_some() => Target::Closed(id.to_string()),
-            None => {
-                self.actions.say("That lead isn't open here", self.clock);
-                return;
-            }
+            .find(|target| matches!(target, Target::Question(_)) && self.lead_of(target).is_some_and(|lead| lead.session_id == id));
+        if let Some(question) = asks {
+            self.open_row(question);
+            return;
+        }
+        let target = if self.model.lead(id).is_some() {
+            Target::Lead(id.to_string())
+        } else if self.home.lead(id).is_some() {
+            Target::Closed(id.to_string())
+        } else {
+            self.actions.say("That lead isn't open here", self.clock);
+            return;
         };
         self.open_row(target);
+        self.opened_page = Some(id.to_string());
     }
 }
 

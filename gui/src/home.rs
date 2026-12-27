@@ -445,6 +445,14 @@ impl State {
         }
     }
 
+    pub(crate) fn page_lead(&self) -> Option<&Lead> {
+        match self.selected.as_ref()? {
+            target @ (Target::Lead(_) | Target::Closed(_)) => self.lead_of(target),
+            Target::Question(id) => self.model.question(*id).filter(|q| !q.is_ask()).and_then(|q| self.model.lead(&q.lead_id)),
+            Target::Permission(_) | Target::Handled(_) => None,
+        }
+    }
+
     /// What is on screen and unseen: the selected sheet's lead, or, while the conversation shows
     /// (home, or the chief over a sheet), its unseen "Since you last looked" lines in view.
     fn on_screen(&self) -> Vec<Activity> {
@@ -1403,7 +1411,7 @@ mod headless {
         assert!(rt.find("focus-closed").is_some());
         assert!(rt.find("dock").is_none(), "no dock actions on a closed lead");
         for want in
-            ["Closed by the chief", "Fix tidepool sync dropping repos on slow fetches", "Cost $2.01", "Everything in the brief is covered."]
+            ["Closed by the chief", "Fix tidepool sync dropping repos on slow fetches", "$2.01", "Everything in the brief is covered."]
         {
             assert!(texts(&rt).iter().any(|t| t == want), "missing {want}: {:?}", texts(&rt));
         }

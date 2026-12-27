@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"regexp"
 	"strconv"
@@ -285,6 +286,17 @@ func TestAQuestionReachesTheChiefAndItsAnswerReachesTheLead(t *testing.T) {
 	call, err := f.env.sessions.GetSubagentCall(t.Context(), queuedResult(t, f.store, f.chief.ID).CallID)
 	require.NoError(t, err)
 	require.True(t, call.Background, "the answer resumed the lead as a background call")
+}
+
+func TestAnAskedQuestionsIDIsInItsResultsMetadata(t *testing.T) {
+	f := newLeadQuestionFixture(t)
+
+	resp := runTool(t, f.roleTool(t, config.AgentLead, chiefDepth-1, AskChiefToolName), f.leadID, map[string]string{"question": "Which branch?"})
+
+	require.False(t, resp.IsError, resp.Content)
+	id, err := strconv.ParseInt(askedID.FindStringSubmatch(resp.Content)[1], 10, 64)
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"question_id":%d}`, id), resp.Metadata)
 }
 
 func TestQuestionToolsBelongToTheirRoles(t *testing.T) {
@@ -1214,4 +1226,93 @@ func TestRecoveringQuestionsWithoutANoticeQueueDoesNothing(t *testing.T) {
 
 	require.NotPanics(t, func() { f.c.recoverQuestions(t.Context()) })
 	require.Zero(t, f.question(t, id).WakeHeldAt)
+}
+
+func (f *leadQuestionFixture) questionInjections(t *testing.T, id int64) []message.InjectionContent {
+	t.Helper()
+	msgs, err := f.env.messages.List(t.Context(), f.leadID)
+	require.NoError(t, err)
+	var found []message.InjectionContent
+	for _, msg := range msgs {
+		for _, inj := range msg.Injections() {
+			if inj.QuestionID == id {
+				found = append(found, inj)
+			}
+		}
+	}
+	return found
+}
+
+type questionVerdict struct {
+	tool   string
+	input  map[string]string
+	byUser bool
+}
+
+func (v questionVerdict) send(t *testing.T, f *leadQuestionFixture, id int64) string {
+	t.Helper()
+	if v.byUser {
+		_, err := f.c.AnswerLeadQuestion(t.Context(), id, v.input["text"])
+		require.NoError(t, err)
+		return ""
+	}
+	input := map[string]string{"id": fmt.Sprintf("q%d", id)}
+	maps.Copy(input, v.input)
+	resp := f.chiefTool(t, v.tool, input)
+	require.False(t, resp.IsError, resp.Content)
+	return resp.Content
+}
+
+var questionVerdicts = map[string]questionVerdict{
+	"an answer":     {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}},
+	"a user answer": {input: map[string]string{"text": "Use dev."}, byUser: true},
+	"a dismissal":   {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}},
+}
+
+func TestAStoppedLeadsResumeSaysWhetherTheUserAnswered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range questionVerdicts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			id := f.ask(t, "Which branch?")
+
+			tc.send(t, f, id)
+			f.eventuallyIdle(t)
+
+			got := f.questionInjections(t, id)
+			require.Len(t, got, 1)
+			require.Equal(t, message.InjectionKindResume, got[0].Kind)
+			require.Equal(t, tc.byUser, got[0].ByUser)
+		})
+	}
+}
+
+func TestARunningLeadsFollowUpSaysWhetherTheUserAnswered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range questionVerdicts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			id := f.ask(t, "Which branch?")
+			started, release := f.leadModel.hold()
+			defer release()
+			task, err := f.c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+			require.NoError(t, err)
+			resp := runTaskTool(t, task, f.chief.ID, TaskParams{Prompt: "keep going", Resume: f.handle, Description: "Fix the leak"})
+			require.False(t, resp.IsError, resp.Content)
+			<-started
+
+			if content := tc.send(t, f, id); !tc.byUser {
+				require.Contains(t, content, "still running, so your message was queued")
+			}
+			release()
+			f.eventuallyIdle(t)
+
+			got := f.questionInjections(t, id)
+			require.Len(t, got, 1)
+			require.Equal(t, message.InjectionKindFollowUp, got[0].Kind)
+			require.Equal(t, tc.byUser, got[0].ByUser)
+		})
+	}
 }

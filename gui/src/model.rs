@@ -33,6 +33,13 @@ pub enum Update {
     Brief { lead: String, line: Option<String> },
     /// `lead.artifacts` for a closed lead came back, or none when the read failed.
     Artifacts { lead: String, artifacts: Option<crate::api::LeadArtifacts> },
+    /// `message.branch_path` for a lead's timeline came back: its newest window, or the page
+    /// before `before`; none when the read failed.
+    Timeline { lead: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
+    /// `message.branch_path` for a specialist's call's steps came back, as `Timeline` does.
+    Steps { lead: String, call: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
+    /// `message.get` for a timeline message a window cut came back, or none when it failed.
+    Whole { lead: String, id: String, message: Option<crate::api::Message> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
     Session { lead: String, news: crate::transcript::SessionNews },
     /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
@@ -149,6 +156,9 @@ impl Model {
             | Update::Messages { .. }
             | Update::Brief { .. }
             | Update::Artifacts { .. }
+            | Update::Timeline { .. }
+            | Update::Whole { .. }
+            | Update::Steps { .. }
             | Update::Session { .. }
             | Update::ChiefLines { .. }
             | Update::Chief { .. }
@@ -901,6 +911,20 @@ pub fn asked_line(lead: &Lead) -> Option<String> {
         _ => return None,
     };
     let mut line = crate::readable::clip(&line, ASKED_MAX);
+    if !asked.via.is_empty() {
+        line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
+    }
+    Some(line)
+}
+
+pub fn asked_full(lead: &Lead) -> Option<String> {
+    let asked = lead.asked.as_ref()?;
+    let text = asked.text.trim();
+    let mut line = match asked.kind.as_str() {
+        "answer" => format!("You answered '{}': {text}", asked.question.trim()),
+        "prompt" => format!("You asked: {text}"),
+        _ => return None,
+    };
     if !asked.via.is_empty() {
         line.push_str(&format!(" via {}", handle(&asked.via, &asked.via)));
     }

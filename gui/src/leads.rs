@@ -98,9 +98,16 @@ impl State {
         }
     }
 
-    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary.
+    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary. The box is on
+    /// the lead's page and on its question's.
     pub fn send_steer(&mut self, tx: &mut Tx) {
-        let Some((id, _)) = self.lead_in(STEERABLE) else { return };
+        let steered = match &self.selected {
+            Some(Target::Question(_)) => self.page_lead(),
+            _ => self.selected_lead(),
+        };
+        let Some(id) = steered.filter(|lead| STEERABLE.contains(&lead.display_state)).map(|lead| lead.session_id.clone()) else {
+            return;
+        };
         let text = crate::compose::sendable(&self.dock.steer.text);
         if text.is_empty() {
             self.actions.say("Write a steer first", tx.clock());
@@ -278,7 +285,7 @@ mod tests {
 
     fn opened(rt: &rune::Runtime<State>) -> (usize, usize) {
         match &rt.state.sessions {
-            Sessions::Capture { opened, closed } => {
+            Sessions::Capture { opened, closed, .. } => {
                 let lead = |scope: &&String| scope.starts_with("session:lead-");
                 (opened.iter().filter(lead).count(), closed.iter().filter(lead).count())
             }
@@ -389,9 +396,10 @@ mod tests {
             .map(|n| json!({"id": format!("x{n}"), "role": "assistant", "session_id": "lead-gate", "created_at": 1,
                 "parts": [{"type": "tool_call", "data": {"id": format!("xc{n}"), "name": "bash", "input": json!({"command": "true", "description": format!("Extra step {n}")}).to_string(), "finished": true}}]}))
             .collect();
-        let news = more
-            .into_iter()
-            .map(|m| Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&serde_json::from_value(m).unwrap())) });
+        let news = more.into_iter().map(|m| {
+            let message: crate::api::Message = serde_json::from_value(m).unwrap();
+            Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&message), Box::new(message)) }
+        });
         feed(&mut rt, news.collect());
         assert!(!texts(&rt).iter().any(|t| t == "Find **/CODEOWNERS"), "the oldest line is past the latest five");
         assert!(texts(&rt).iter().any(|t| t == "Show all 11"));

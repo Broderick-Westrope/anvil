@@ -8,23 +8,28 @@ use super::review::{commit_list, folder, read_chips};
 use crate::api::{Lead, PullRequest, TouchedFile};
 use crate::app::State;
 use crate::copy::{self, CopyItem};
+use crate::model::ChangeLook;
 use crate::paths;
 use crate::reading::{self, ReadItem, Reading};
 use crate::theme::{Palette, mono, sans};
 
-/// What a closed lead touched across every run, from `lead.artifacts`: the PRs (`touched::prs`) the
-/// report's chips don't already show, then its own commits, then the files, under a quiet line
-/// when the reply is partial. Before the first reply a quiet line says it's reading or that the
-/// read failed, with none before the first read; empty when a whole reply holds nothing to show.
-/// Memoised like `reported`, whose chips it reads.
-pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
+/// What the card above Touched shows of the lead's PRs: its report's chips, and the review
+/// card's changes.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq)]
+pub(super) struct OnCard {
+    pub report: bool,
+    pub changes: bool,
+}
+
+pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Option<El> {
     let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
     if artifacts.is_none() && !failed && !s.artifacts_reading(lead) {
         return None;
     }
-    let open = s.touched_files_open(lead);
+    let (open, closed_open) = (s.touched_files_open(lead), s.touched_closed_open(lead));
     let key = format!("touched-{}", lead.session_id);
-    let deps = (lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, failed);
+    let on_card: Vec<String> = lead.changes.iter().filter_map(|change| change.pr.as_ref().map(|pr| pr.url.clone())).collect();
+    let deps = (shown, lead.result.clone(), s.linking().version, s.artifacts_replies(lead), open, closed_open, failed, on_card);
     Some(memo(key.clone(), deps, || {
         let head = super::sheet::section("Touched", p).key("touched-head");
         let note = |words: &str| text(words.to_string()).key("touched-note").font(sans(13.0, 400.0)).color(p.ink3).pb(4.0);
@@ -34,16 +39,24 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         };
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
+        let on_card = if shown.changes { reading::change_prs(&lead.changes) } else { Vec::new() };
         let in_report = |pr: &PullRequest| {
             let url = pr.url.trim_end_matches('/');
-            reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
+            (shown.report && reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url))))
+                || on_card.iter().any(|shown| shown.url.trim_end_matches('/').eq_ignore_ascii_case(url))
         };
         let prs = crate::touched::prs(artifacts);
-        let items: Vec<ReadItem> = prs
+        let (mut shut, mut live): (Vec<&PullRequest>, Vec<&PullRequest>) = prs
             .iter()
-            .filter(|pr| !in_report(pr))
-            .filter_map(|pr| reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| ReadItem::Pr(link)))
-            .collect();
+            .filter(|pr| !in_report(pr) && !reading::pr_links(&pr.url).is_empty())
+            .partition(|pr| matches!(ChangeLook::of_pr(pr), ChangeLook::Merged | ChangeLook::Closed));
+        if live.is_empty() {
+            live = std::mem::take(&mut shut);
+        }
+        let reviewed = shown.changes;
+        let shown = live.iter().chain(if closed_open { shut.as_slice() } else { &[] });
+        let items: Vec<ReadItem> =
+            shown.filter_map(|pr| reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| ReadItem::Pr(link))).collect();
         let mut parts = Vec::new();
         if artifacts.partial {
             parts.push(note(crate::touched::PARTIAL));
@@ -51,11 +64,27 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         if !items.is_empty() {
             parts.push(read_chips("touched-pr", &items, &prs, true, home, p));
         }
-        for (index, change) in artifacts.changes.iter().filter(|change| !change.commits.is_empty()).enumerate() {
+        if !shut.is_empty() {
+            let words = if closed_open { "Hide closed".to_string() } else { format!("+{} closed", shut.len()) };
+            parts.push(toggle("touched-closed", words, if closed_open { "Hide closed PRs" } else { "Show closed PRs" }, p, |s| {
+                s.toggle_touched_closed()
+            }));
+        }
+        for (index, change) in artifacts.changes.iter().filter(|change| !reviewed && !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
         }
         if !artifacts.files.is_empty() {
             parts.push(touched_files(&artifacts.files, open, home, p));
+        }
+        if !reviewed && !artifacts.recorded.is_empty() {
+            parts.push(
+                text(crate::review::recorded_words(&artifacts.recorded))
+                    .key("touched-recorded")
+                    .font(sans(13.0, 400.0))
+                    .color(p.ink3)
+                    .truncate()
+                    .mt(8.0),
+            );
         }
         if parts.is_empty() {
             return col().key(key);
@@ -117,18 +146,21 @@ fn touched_files(files: &[TouchedFile], open: bool, home: &std::path::Path, p: &
     let hidden = files.len().saturating_sub(crate::touched::FILES_SHOWN);
     if hidden > 0 {
         let words = if open { "Show fewer".to_string() } else { format!("+{hidden} more") };
-        list = list.child(
-            row()
-                .key("touched-more")
-                .label(if open { "Show fewer files" } else { "Show every file" })
-                .min_h(28.0)
-                .items_center()
-                .hover_group()
-                .focusable(true)
-                .press_on_return()
-                .child(text(words).key("touched-more/words").font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
-                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_touched_files())),
-        );
+        let label = if open { "Show fewer files" } else { "Show every file" };
+        list = list.child(toggle("touched-more", words, label, p, |s| s.toggle_touched_files()));
     }
     list
+}
+
+fn toggle(key: &str, words: String, label: &str, p: &Palette, press: fn(&mut State)) -> El {
+    row()
+        .key(key.to_string())
+        .label(label.to_string())
+        .min_h(28.0)
+        .items_center()
+        .hover_group()
+        .focusable(true)
+        .press_on_return()
+        .child(text(words).key(format!("{key}/words")).font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| press(s)))
 }

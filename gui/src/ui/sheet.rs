@@ -1,7 +1,7 @@
 //! The focus sheet: what the selected row is, as the mock's focus views show it, with the dock
 //! at its foot.
 
-use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, el, icon, memo, rich, row, text};
+use rune::{El, Icon, LinkPaint, ScrollSpec, Span, Tx, col, icon, memo, rich, row, text};
 use rune_kit::{Markdown, MarkdownStyle};
 
 use super::dock;
@@ -16,13 +16,17 @@ use crate::quote::Source;
 use crate::theme::{self, Palette, mono, sans, serif};
 use crate::today;
 
-pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
+pub fn focus_pane(s: &State, toast_spacer: Option<El>, width: f32, p: &Palette) -> El {
+    let side = s.page_lead().is_some() && width >= theme::SIDE_COLUMN_PANE;
     let body = match &s.selected {
-        Some(Target::Question(id)) => s.model.question(*id).map(|q| question_view(s, q, p)),
+        Some(Target::Question(id)) => s.model.question(*id).map(|q| match s.page_lead() {
+            Some(lead) => super::page::around(s, lead, question_view(s, q, p), side, p),
+            None => question_view(s, q, p),
+        }),
         Some(Target::Permission(id)) => s.model.permission(id).map(|perm| permission_view(s, perm, p)),
-        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::lead::view(s, lead, p)),
+        Some(Target::Lead(id)) => s.model.lead(id).map(|lead| super::page::page(s, lead, false, side, p)),
         Some(Target::Handled(id)) => s.handled.question(*id).map(|q| super::chief::handled_view(s, q, p)),
-        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::lead::closed(s, lead, p)),
+        Some(Target::Closed(id)) => s.home.lead(id).map(|lead| super::page::page(s, lead, true, side, p)),
         None => None,
     };
     let mut pane = col().key("focus").grow(1.0).min_w(0.0).h_full().my(theme::PANE_INSET).fill(p.page).radius(16.0);
@@ -33,7 +37,8 @@ pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
         Some(body) => {
             // A sheet's unkeyed contents would otherwise be matched by position to the last
             // sheet's and spring from their places; a new sheet lands whole, as the mock's does.
-            let page = super::measured(col().w_full(), theme::SHEET_MEASURE, theme::sheet_gutter(s.sizes.view_zoom()), s)
+            let measure = theme::SHEET_MEASURE + if side { theme::SIDE_EXTRA } else { 0.0 };
+            let page = super::measured(col().w_full(), measure, theme::sheet_gutter(s.sizes.view_zoom()), s)
                 .px(theme::sheet_gutter(s.sizes.view_zoom()))
                 .pt(40.0)
                 .pb(56.0)
@@ -56,7 +61,7 @@ pub fn focus_pane(s: &State, toast_spacer: Option<El>, p: &Palette) -> El {
         None => pane,
     };
     pane = pane.children(toast_spacer);
-    if let Some(bar) = dock::bar(s, p) {
+    if let Some(bar) = dock::bar(s, side, p) {
         pane = pane.child(bar);
     }
     pane
@@ -78,9 +83,7 @@ fn empty(s: &State, p: &Palette) -> El {
     out.child(text("Ask the chief to start a lead.").font(sans(13.0, 400.0)).color(p.ink3))
 }
 
-/// The kind line over the title: glyph and word in one colour, the lead's handle, and on the
-/// right what the lead has cost so far.
-pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f64, p: &Palette) -> El {
+pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, link: Option<String>, p: &Palette) -> El {
     let mut line = row()
         .key("focus-kind")
         .w_full()
@@ -91,23 +94,30 @@ pub(super) fn kind_line(glyph: &'static Icon, word: &str, handle: &str, cost: f6
         .child(text(word.to_string()).font(sans(13.0, 600.0)).color(p.ink2));
     if !handle.is_empty() {
         let named = format!("· {handle}");
-        line = line.child(
-            rich(named, vec![Span::new(0, "·".len()).color(p.ink4)])
-                .key("focus-handle")
-                .selectable(true)
-                .font(sans(13.0, 500.0))
-                .color(p.ink3)
-                .truncate(),
-        );
-    }
-    if shows_cost(cost) {
-        let amount = format!("{cost:.2}");
-        let line_text = format!("${amount}");
-        line = line
-            .child(el().grow(1.0))
-            .child(rich(line_text.clone(), vec![Span::new(1, line_text.len()).color(p.ink).bold()]).font(sans(13.0, 400.0)).color(p.ink3));
+        let dot = Span::new(0, "·".len()).color(p.ink4);
+        let handle_el = match link {
+            Some(lead) => lead_link(
+                rich(named.clone(), vec![dot, Span::new("· ".len(), named.len()).color(p.accent)])
+                    .key("focus-handle")
+                    .font(sans(13.0, 500.0))
+                    .color(p.ink3)
+                    .truncate(),
+                lead,
+                handle,
+            ),
+            None => rich(named, vec![dot]).key("focus-handle").selectable(true).font(sans(13.0, 500.0)).color(p.ink3).truncate(),
+        };
+        line = line.child(handle_el);
     }
     line
+}
+
+pub(super) fn lead_link(el: El, lead: String, handle: &str) -> El {
+    el.label(format!("Open {handle}"))
+        .help("Open this lead")
+        .focusable(true)
+        .press_on_return()
+        .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_lead(&lead)))
 }
 
 /// A cost worth showing: one that doesn't round to `$0.00`.
@@ -116,7 +126,11 @@ pub(super) fn shows_cost(cost: f64) -> bool {
 }
 
 pub(super) fn title(content: String, p: &Palette) -> El {
-    prose(text(content).key("focus-title").selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink)).pb(8.0)
+    keyed_title(content, "focus-title".to_string(), p)
+}
+
+pub(super) fn keyed_title(content: String, key: String, p: &Palette) -> El {
+    prose(text(content).key(key).selectable(true).font(serif(34.0, 450.0).lh(40.0).tracking(-0.41)).color(p.ink)).pb(8.0)
 }
 
 pub(super) fn subtitle(content: String, p: &Palette) -> El {
@@ -140,10 +154,6 @@ pub(super) fn section(name: &str, p: &Palette) -> El {
     text(name.to_string()).font(sans(13.0, 600.0).lh(16.0)).color(p.ink2).pt(40.0).pb(12.0)
 }
 
-fn lead_label(s: &State, session_id: &str) -> Option<String> {
-    s.model.lead(session_id).map(model::label)
-}
-
 fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     if q.is_ask() {
         return ask_view(s, q, p);
@@ -152,12 +162,14 @@ fn question_view(s: &State, q: &Question, p: &Palette) -> El {
     let mut out = col()
         .key("focus-question")
         .w_full()
-        .child(kind_line(&theme::HELP, "Question", &s.handle_of(&Target::Question(q.question_id)), 0.0, p))
+        .child(kind_line(
+            &theme::HELP,
+            "Question",
+            &s.handle_of(&Target::Question(q.question_id)),
+            s.model.lead(&q.lead_id).map(|lead| lead.session_id.clone()),
+            p,
+        ))
         .child(title(head, p));
-    if let Some(label) = lead_label(s, &q.lead_id) {
-        out = out.child(subtitle(label, p));
-    }
-    out = out.children(s.model.lead(&q.lead_id).and_then(|lead| asked(s.asked_or_brief_line(lead), p)));
     if !rest.is_empty() {
         out = out.child(message(s, &rest, p).mt(28.0));
     }
@@ -417,10 +429,10 @@ fn permission_view(s: &State, perm: &Permission, p: &Palette) -> El {
     let mut out = col()
         .key("focus-permission")
         .w_full()
-        .child(kind_line(&theme::SHIELD, "Permission request", named, 0.0, p))
+        .child(kind_line(&theme::SHIELD, "Permission request", named, lead.map(|lead| lead.session_id.clone()), p))
         .child(title(headline, p));
     if let Some(lead) = lead {
-        out = out.child(subtitle(model::label(lead), p));
+        out = out.child(subtitle(model::label(lead), p)).children(asked(s.asked_or_brief_line(lead), p));
     }
     if !perm.input.is_empty() {
         let prompt = if command { "$ " } else { "" };

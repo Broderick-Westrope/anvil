@@ -297,6 +297,13 @@ A prompt the user sent while their session was busy. It waits in admission and r
 - **Code:** `submission` with `isUserPrompt`, `QueuedItem` (`internal/agent/admission*.go`)
 - **Not:** injection or steer, which reach a run mid-turn; continuation, silent work and awaited turns, which share the queue but aren't the user's to see or change.
 
+## Run
+
+One task call of a lead or specialist, seen from its session: the first run starts it and each resume (the chief's, a question's answer, a job wake, a close) adds one, so a lead resumed twice has three runs. A branch window lists every run of its session and attributes each message to one, the first run owning the branch up to the first resume injection and each resume owning from its injection to the next.
+
+- **Code:** `subagent_calls` rows of the session (`session.ListSubagentCalls`); attributed by `runIndex` (`internal/workspace/apiserver/message_window.go`) and sent as `api.LeadRun`
+- **Not:** turn (one pass of the agent loop inside a run), attempt (one try within a run, ended by a failure or an interrupt).
+
 ## Runner Claim
 
 A `session_runners` row saying which live process runs a session, so a session runs in at most one process across hosts, standalone windows and `anvil run`. Admission claims it by conditional insert before admitting top-level work and releases it once the session has nothing running or queued; a stale claim is judged with `jobstore.InstanceDead`. Work in a session another live process holds fails with `wrong_host`.
@@ -438,10 +445,11 @@ An image a tool result carries as base64 data with an `image/*` type, from `view
 
 ## Turn
 
-One run of the agent loop for a prompt: the steps between the user's message (or a job wake) and the end of the agent's reply. Each step is one model request, its assistant message, and the tool results that follow.
+One pass of the agent loop for a prompt: the steps between the user's message (or a job wake) and the end of the agent's reply. Each step is one model request, its assistant message, and the tool results that follow.
 
 - **Code:** `agent.turn` (`internal/agent/turn.go`), which holds a turn's state and implements the stream callbacks; `usageKindTurn` marks its rows in `step_usage`
 - **Not:** step. A turn has one or more steps.
+- **Not:** run, which is one task call of a lead or specialist and can hold many turns.
 
 ## Turn Fold
 

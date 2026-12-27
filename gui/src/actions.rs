@@ -12,7 +12,7 @@ use rune::Waker;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::api::{DisplayState, Lead, LeadArtifacts, Message, Messages, Question, TurnTicket, UsageSummary};
+use crate::api::{BranchWindow, DisplayState, Lead, LeadArtifacts, Message, Messages, Question, TurnTicket, UsageSummary};
 use crate::app::Dock;
 use crate::chat;
 use crate::model::{Model, Target, Update};
@@ -192,6 +192,8 @@ pub enum SendKind {
 /// is dropped when the lead has moved on by the time it is due), and the lead's state now.
 pub struct Hold {
     pub target: Target,
+    /// The row whose dock the send took, which undo puts it back on.
+    pub origin: Target,
     pub handle: String,
     pub call: Call,
     pub parts: Vec<(String, Ink)>,
@@ -207,6 +209,7 @@ pub struct Hold {
 pub struct Action {
     pub id: u64,
     pub target: Target,
+    pub origin: Target,
     pub handle: String,
     pub call: Call,
     pub phase: Phase,
@@ -229,6 +232,20 @@ pub enum Read {
     Brief(String),
     /// `lead.artifacts` for a closed lead's Touched section and PR chips.
     Artifacts(String),
+    Timeline {
+        lead: String,
+        before: Option<String>,
+    },
+    Steps {
+        lead: String,
+        session: String,
+        call: String,
+        before: Option<String>,
+    },
+    Whole {
+        lead: String,
+        id: String,
+    },
     /// `lead.mark_viewed` for a lead at an activity time: the server's `lead.changed` clears the
     /// dot, and a failure comes back (the contract's reason, such as `forbidden`) so the mark is
     /// tried again.
@@ -377,6 +394,15 @@ impl Actions {
             Read::Artifacts(lead) => {
                 self.outbox.run::<LeadArtifacts>(call, move |reply| Some(Update::Artifacts { lead, artifacts: reply.ok() }))
             }
+            Read::Timeline { lead, before } => {
+                self.outbox.run::<BranchWindow>(call, move |reply| Some(Update::Timeline { lead, before, window: reply.ok() }))
+            }
+            Read::Steps { lead, call: subagent, before, .. } => {
+                self.outbox.run::<BranchWindow>(call, move |reply| Some(Update::Steps { lead, call: subagent, before, window: reply.ok() }))
+            }
+            Read::Whole { lead, id } => {
+                self.outbox.run::<Message>(call, move |reply| Some(Update::Whole { lead, id, message: reply.ok() }))
+            }
             Read::MarkViewed(activity) => self.outbox.run_wire::<Value>(call, move |reply| {
                 let failed = reply.err().map(|err| match err {
                     WireError::Call { reason, .. } => reason,
@@ -469,9 +495,9 @@ impl Actions {
     pub fn hold(&mut self, send: Hold, clock: f64) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        let Hold { target, handle, call, parts, dock, hides, kind, expect, state, ask } = send;
+        let Hold { target, origin, handle, call, parts, dock, hides, kind, expect, state, ask } = send;
         let phase = Phase::Held { due: clock + HOLD };
-        self.pending.push(Action { id, target, handle, call, phase, dock, hides, kind, expect, state, parts, ask });
+        self.pending.push(Action { id, target, origin, handle, call, phase, dock, hides, kind, expect, state, parts, ask });
         id
     }
 
@@ -636,6 +662,7 @@ mod tests {
     fn held(actions: &mut Actions, id: &str, clock: f64) -> u64 {
         let hold = Hold {
             target: Target::Permission(id.into()),
+            origin: Target::Permission(id.into()),
             handle: "@a".into(),
             call: call(id),
             parts: vec![("Denied".into(), Ink::Plain)],

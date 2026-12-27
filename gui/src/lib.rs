@@ -34,6 +34,7 @@ pub mod settings;
 pub mod sizing;
 pub mod theme;
 pub mod time;
+pub mod timeline;
 pub mod today;
 pub mod touched;
 pub mod transcript;

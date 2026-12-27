@@ -101,13 +101,15 @@ fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Upd
 pub struct Follow {
     /// The scope it follows.
     pub scope: String,
+    /// Whether it opened from a cursor, so it misses nothing after it.
+    pub cursor: bool,
     stop: Arc<AtomicBool>,
     conn: Arc<Mutex<Option<UnixStream>>>,
 }
 
 impl Follow {
-    fn new(scope: String) -> Follow {
-        Follow { scope, stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
+    fn new(scope: String, cursor: bool) -> Follow {
+        Follow { scope, cursor, stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
     }
 
     pub fn stop(&self) {
@@ -148,7 +150,7 @@ impl Stream {
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
 pub enum Sessions {
     Live { updates: Sender<Update>, waker: Waker },
-    Capture { opened: Vec<String>, closed: Vec<String> },
+    Capture { opened: Vec<String>, closed: Vec<String>, since: Vec<Option<String>> },
 }
 
 impl Sessions {
@@ -156,15 +158,18 @@ impl Sessions {
     /// filters and decodes what it reads (see [`transcript::news`] and [`chat::chief_news`]) and
     /// sends only that, as [`Update::Session`] or [`Update::Chief`].
     pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
-        let follow = Follow::new(stream.scope());
+        let follow = Follow::new(stream.scope(), since.is_some());
         match self {
-            Sessions::Capture { opened, .. } => opened.push(stream.scope()),
+            Sessions::Capture { opened, since: cursors, .. } => {
+                opened.push(stream.scope());
+                cursors.push(since);
+            }
             Sessions::Live { updates, waker } => {
                 let mut client = Client::new(socket, actions::client_id()).with_scopes(stream.scopes());
                 client.conn = Some(follow.conn.clone());
                 let (updates, waker, stop) = (updates.clone(), waker.clone(), follow.stop.clone());
                 let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
-                    let mut snapshots = 0;
+                    let mut snapshots = usize::from(since.is_some());
                     wire::follow_from(&client, &stop, since, &mut |msg| {
                         if stop.load(Ordering::Relaxed) {
                             return;
@@ -201,6 +206,7 @@ impl Sessions {
 mod tests {
     use super::*;
     use crate::chat::ChiefNews;
+    use crate::transcript::SessionNews;
     use crate::wire::fake::{events_response, fake_server, info_response};
 
     fn frame(seq: &str, kind: &str, scope: &str, data: &str) -> String {
@@ -241,5 +247,26 @@ mod tests {
             "the server records session.updated in the project scope: {}",
             lines[1]
         );
+    }
+
+    #[test]
+    fn a_snapshot_on_a_stream_opened_from_a_cursor_is_a_resync() {
+        let body =
+            [frame("e1.9", "resync", "", "{}"), frame("e1.9", "snapshot", "", r#"{"seq":"e1.9","scopes":{"session:lead-a":{}}}"#)].concat();
+        let (_dir, socket, _requests) = fake_server(vec![info_response(), events_response(&body)]);
+        let (tx, rx) = mpsc::channel();
+        let mut sessions = Sessions::Live { updates: tx, waker: Arc::new(|| {}) };
+        let follow = sessions.open(socket.to_str().unwrap(), Stream::Lead("lead-a".into()), Some("e1.4".into()));
+
+        let again = loop {
+            if let Update::Session { news: SessionNews::Snapshot { again, .. }, .. } =
+                rx.recv_timeout(Duration::from_secs(5)).expect("the lead's stream stalled")
+            {
+                break again;
+            }
+        };
+        sessions.close(follow);
+
+        assert!(again, "the timeline reads its window again");
     }
 }

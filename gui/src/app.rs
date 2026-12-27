@@ -107,6 +107,7 @@ pub struct State {
     pub receipts: Vec<Receipt>,
     /// The chief is slid in over a sheet. Never on home, where the conversation is the page.
     pub chief_open: bool,
+    pub opened_page: Option<String>,
     pub unread: crate::unread::Unread,
     pub ask_marks: crate::asks::AskMarks,
     pub linking: crate::links::Shared,
@@ -140,6 +141,7 @@ pub struct State {
     pub reviews: BTreeMap<String, crate::review::Review>,
     /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
     pub touched: BTreeMap<String, crate::touched::Touched>,
+    pub timeline: Option<crate::timeline::Timeline>,
     pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
@@ -182,7 +184,7 @@ impl State {
             usage_asked: None,
             followed: focus::Followed::default(),
             briefs: BTreeMap::new(),
-            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new() },
+            sessions: Sessions::Capture { opened: Vec::new(), closed: Vec::new(), since: Vec::new() },
             chosen_at: 0.0,
             presence: home::Presence { input_at: now, ..home::Presence::default() },
             seen: home::Seen::default(),
@@ -197,6 +199,7 @@ impl State {
             sheet_scroll: Rc::default(),
             receipts: Vec::new(),
             chief_open: false,
+            opened_page: None,
             unread: crate::unread::Unread::default(),
             ask_marks: crate::asks::AskMarks::default(),
             linking: crate::links::Shared::default(),
@@ -217,6 +220,7 @@ impl State {
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             touched: BTreeMap::new(),
+            timeline: None,
             compactions_open: BTreeSet::new(),
             overlays: Overlays::default(),
             notifier: Notifier::default(),
@@ -269,6 +273,9 @@ impl State {
                 Update::Messages { lead, seq, messages } => self.messages_arrived(&lead, seq, messages),
                 Update::Brief { lead, line } => self.brief_arrived(lead, line),
                 Update::Artifacts { lead, artifacts } => self.artifacts_arrived(&lead, artifacts),
+                Update::Timeline { lead, before, window } => self.timeline_arrived(&lead, before, window),
+                Update::Whole { lead, id, message } => self.whole_arrived(&lead, &id, message),
+                Update::Steps { lead, call, before, window } => self.steps_arrived(&lead, &call, before, window),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -362,6 +369,14 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     s.follow_selected();
     s.read_brief();
     changed |= s.read_artifacts();
+    if let Some(due) = s.artifacts_due() {
+        tx.wake_at(due);
+    }
+    changed |= s.read_timeline();
+    changed |= s.reread_steps();
+    if let Some(due) = s.timeline_due() {
+        tx.wake_at(due);
+    }
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {
@@ -548,6 +563,18 @@ fn kinds(s: &mut State, selected: Option<Target>) {
     s.ensure_cursor();
 }
 
+fn lead_page(s: &mut State, target: Target) {
+    scene(s, Some(target.clone()));
+    let lead = match &target {
+        Target::Lead(id) | Target::Closed(id) => id.clone(),
+        _ => return,
+    };
+    s.timeline = Some(fixture::timeline_of(&lead));
+    if let Some(artifacts) = fixture::page_artifacts(&lead) {
+        s.touched.insert(lead, crate::touched::Touched { artifacts: Some(artifacts), ..Default::default() });
+    }
+}
+
 /// The chief's todo list as Brodie's Today over the main fixture.
 fn today(s: &mut State, selected: Option<Target>) {
     scene(s, None);
@@ -703,7 +730,7 @@ pub fn spec() -> AppSpec<State> {
             ("lead-quote", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 let sentence = "Reviewer flagged one nit (a test name) and it was fixed.";
-                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/focus-lead/report-lead-lint/report/#0/b4";
+                let text = "#0/focus/focus-scroll-lead-lead-lint/#0/lead-page/lead-main/focus-lead/report-lead-lint/report/#0/b4";
                 s.scene_selection = Some((text.into(), 0..sentence.len()));
             }),
             ("home-quiet", |s| {
@@ -718,6 +745,18 @@ pub fn spec() -> AppSpec<State> {
                     Some(crate::unread::Mark { chief: "chief-topics".into(), id: "before".into(), at: before, read_at: before });
             }),
             ("home-closed-sheet", |s| scene(s, Some(Target::Closed("lead-tidepool".into())))),
+            ("lead-timeline", |s| {
+                scene(s, Some(Target::Lead("lead-lint".into())));
+                let mut timeline = fixture::lint_timeline();
+                timeline.open.extend(["turn:m1", "turn:m15", "brief:m1"].map(String::from));
+                timeline.open.extend(["c-edit", "c-test", "c-review", "c-count", "c-glob"].map(crate::timeline::tool_key));
+                s.timeline = Some(timeline);
+                let at = ui::sheet_scroll_key(&Target::Lead("lead-lint".into()));
+                s.sheet_scroll.borrow_mut().insert(at, 1700.0);
+            }),
+            ("lead-page-working", |s| lead_page(s, Target::Lead("lead-gate".into()))),
+            ("lead-page-done", |s| lead_page(s, Target::Lead("lead-lint".into()))),
+            ("lead-page-closed", |s| lead_page(s, Target::Closed("lead-tidepool".into()))),
             ("away-selected", |s| {
                 scene(s, Some(Target::Lead("lead-lint".into())));
                 s.presence.input_at = fixture::NOW - home::IDLE;
@@ -995,6 +1034,10 @@ mod tests {
             ("ask-plain", Target::Question(62)),
             ("permission-followup", Target::Permission("perm-1".into())),
             ("today-sheet", Target::Lead("lead-lint".into())),
+            ("lead-timeline", Target::Lead("lead-lint".into())),
+            ("lead-page-working", Target::Lead("lead-gate".into())),
+            ("lead-page-done", Target::Lead("lead-lint".into())),
+            ("lead-page-closed", Target::Closed("lead-tidepool".into())),
         ];
         let spec = spec();
         for (name, target) in want {
@@ -1108,7 +1151,7 @@ mod tests {
         assert!(rt.find("focus-lead").is_some());
         assert!(rt.find("dock-close").is_some());
         let texts = texts(&rt);
-        for want in ["Ready to review", "Cost $2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
+        for want in ["Ready to review", "$2.41", "PR #412", "Open", "checks passing", "+18", "\u{2212}1"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
     }
@@ -1951,15 +1994,16 @@ mod tests {
             assert_eq!(text_of(&rt, "focus-handle"), format!("· {handle}"), "{target:?}");
         }
         let rt = runtime(Some(Target::Question(41)));
-        assert_eq!(text_of(&rt, "focus-subtitle"), "Stop flaky e2e tests blocking the deploy gate", "a question keeps its title");
+        assert_eq!(text_of(&rt, "lead-title"), "Stop flaky e2e tests blocking the deploy gate", "a question's page header");
         assert_eq!(text_of(&rt, "focus-handle"), "· @pipeline-retry");
     }
 
     #[test]
     fn each_card_says_what_brodie_asked_beside_the_label() {
         let asked_of = |target: Target| {
+            let key = if matches!(target, Target::Question(_)) { "lead-asked" } else { "focus-asked" };
             let rt = runtime(Some(target));
-            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("focus-asked")).and_then(|e| e.text)
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).and_then(|e| e.text)
         };
         assert_eq!(
             asked_of(Target::Question(41)).as_deref(),
@@ -2075,7 +2119,7 @@ mod tests {
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Closed("lead-tidepool".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
         let socket = rt.state.model.chief_socket("chief-topics").unwrap();
-        assert_eq!(briefs(&rt), vec![(socket, json!({"session_id": "lead-tidepool"}))]);
+        assert_eq!(briefs(&rt), vec![(socket.clone(), json!({"session_id": "lead-tidepool"}))]);
 
         rt.update(|s: &mut State, _: &mut Tx| {
             s.brief_arrived("lead-tidepool".into(), Some("Fix tidepool's sync".into()));
@@ -2086,7 +2130,7 @@ mod tests {
 
         rt.update(|s: &mut State, _: &mut Tx| s.select(Some(Target::Permission("perm-1".into()))));
         rt.frame(crate::focus::DWELL + 0.05);
-        assert_eq!(briefs(&rt).len(), 1, "a permission's card draws no asked, so reads no brief");
+        assert_eq!(briefs(&rt)[1..], [(socket, json!({"session_id": "lead-flaky"}))], "a permission's card reads its lead's");
     }
 
     #[test]
@@ -2222,14 +2266,17 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_column_and_its_dock_share_the_pane_centre_at_every_width() {
+    fn a_lead_page_and_its_dock_share_the_pane_centre_at_every_width() {
         for width in [1280.0, 1600.0, 2300.0] {
             let rt = runtime_at((width, 900.0), Some(Target::Lead("lead-lint".into())));
             let pane = rect_of(&rt, "focus");
+            let page = rect_of(&rt, "lead-page");
             let column = rect_of(&rt, "focus-lead");
             let centre = |r: [f32; 4]| r[0] + r[2] / 2.0;
-            assert!((centre(pane) - centre(column)).abs() < 0.5, "{width}: column {column:?} off the centre of {pane:?}");
-            assert!((column[2] - theme::SHEET_MEASURE).abs() < 0.5, "{width}: column is {} wide", column[2]);
+            assert!((centre(pane) - centre(page)).abs() < 0.5, "{width}: page {page:?} off the centre of {pane:?}");
+            let room = pane[2] - 2.0 * theme::SHEET_GUTTER - theme::SIDE_EXTRA;
+            let want = theme::SHEET_MEASURE.min(room);
+            assert!((column[2] - want).abs() < 0.5, "{width}: column is {} wide, want {want}", column[2]);
             let accept = rect_of(&rt, "dock-close");
             assert!((accept[0] + accept[2] - (column[0] + column[2])).abs() < 0.5, "{width}: the dock ends where the column does");
         }
@@ -2299,6 +2346,8 @@ mod tests {
             w.kind == rune::OverflowKind::UnbreakableWord
                 && w.overflow_pt < INLINE_CODE_OVERSHOOT
                 && (w.path.ends_with("focus-scroll-question-57/#0/focus-question/focus-message/focus-message-body/b0")
+                    || w.path
+                        .ends_with("focus-scroll-question-57/#0/lead-page/lead-cards/focus-question/focus-message/focus-message-body/b0")
                     || w.path
                         .ends_with("focus-scroll-handled-20/#0/focus-handled/handled-answer/#!handled-answer%2Ftext/handled-answer-md/b0"))
         };

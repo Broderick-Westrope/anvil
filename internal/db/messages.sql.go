@@ -203,24 +203,34 @@ WITH RECURSIVE branch AS (
     UNION ALL
     SELECT p.id, p.parent_message_id, b.depth + 1
     FROM messages p JOIN branch b ON p.id = b.parent_message_id
-    WHERE b.depth < 10000
+    WHERE b.depth + 1 < CAST(?2 AS INTEGER)
 )
-SELECT id FROM branch ORDER BY depth DESC
+SELECT id, parent_message_id FROM branch ORDER BY depth DESC
 `
 
-func (q *Queries) GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error) {
-	rows, err := q.query(ctx, q.getBranchPathIDsStmt, getBranchPathIDs, leafID)
+type GetBranchPathIDsParams struct {
+	LeafID   string `json:"leaf_id"`
+	MaxDepth int64  `json:"max_depth"`
+}
+
+type GetBranchPathIDsRow struct {
+	ID              string         `json:"id"`
+	ParentMessageID sql.NullString `json:"parent_message_id"`
+}
+
+func (q *Queries) GetBranchPathIDs(ctx context.Context, arg GetBranchPathIDsParams) ([]GetBranchPathIDsRow, error) {
+	rows, err := q.query(ctx, q.getBranchPathIDsStmt, getBranchPathIDs, arg.LeafID, arg.MaxDepth)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []GetBranchPathIDsRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i GetBranchPathIDsRow
+		if err := rows.Scan(&i.ID, &i.ParentMessageID); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -55,6 +55,10 @@ impl Followed {
         self.transcript.as_mut().filter(|t| t.lead == lead)
     }
 
+    pub fn following(&self, lead: &str) -> bool {
+        self.of(lead).is_some() && self.follower.is_some()
+    }
+
     /// Lets the session go: closes its stream and drops its transcript.
     fn close(&mut self, sessions: &mut Sessions) {
         if let Some(follow) = self.follower.take() {
@@ -75,10 +79,12 @@ impl State {
         self.clock - self.chosen_at >= DWELL
     }
 
-    /// The selected lead whose sheet shows its session: working, waiting, idle or stopped.
-    fn followed_lead(&self) -> Option<(String, String)> {
-        let Some(Target::Lead(id)) = &self.selected else { return None };
-        let lead = self.model.lead(id)?;
+    pub(crate) fn followed_lead(&self) -> Option<(String, String)> {
+        let lead = match &self.selected {
+            Some(Target::Lead(id)) => self.model.lead(id)?,
+            Some(Target::Question(_)) => self.page_lead()?,
+            _ => return None,
+        };
         matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted)
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }
@@ -93,12 +99,10 @@ impl State {
         model::asked_or_brief(lead, brief)
     }
 
-    /// Reads the brief of the selected card's lead (an open or closed lead's, or a question's
-    /// asker's; a permission's card draws no asked) from its chief's host once the selection has
-    /// held, when the host doesn't say what Brodie asked in a form this GUI knows: once a run
-    /// when it's found, and again on a later selection when a read failed or found none.
     pub fn read_brief(&mut self) {
-        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_))) = &self.selected else { return };
+        let Some(target @ (Target::Lead(_) | Target::Question(_) | Target::Closed(_) | Target::Permission(_))) = &self.selected else {
+            return;
+        };
         let Some((lead, chief)) = self
             .lead_of(target)
             .filter(|lead| model::asked_line(lead).is_none())
@@ -174,11 +178,23 @@ impl State {
         true
     }
 
+    pub(crate) fn follow_from(&mut self, lead: &str, seq: &str) {
+        if seq.is_empty() || !self.followed.following(lead) || self.followed.follower.as_ref().is_some_and(|f| f.cursor) {
+            return;
+        }
+        let Some(socket) = self.model.socket_for(&Target::Lead(lead.to_string())) else { return };
+        if let Some(follow) = self.followed.follower.take() {
+            self.sessions.close(follow);
+        }
+        self.followed.follower = Some(self.sessions.open(&socket, Stream::Lead(lead.to_string()), Some(seq.to_string())));
+    }
+
     /// News from the stream; true when the sheet shows something new.
     pub fn session_news(&mut self, lead: &str, news: SessionNews) -> bool {
-        let Some(t) = self.followed.of_mut(lead) else { return false };
+        let timeline = self.timeline_news(lead, &news);
+        let Some(t) = self.followed.of_mut(lead) else { return timeline };
         let applied = t.apply(news);
-        let mut visible = applied.visible;
+        let mut visible = applied.visible | timeline;
         if let Some(call) = applied.lead_call {
             let before = self.receipts.clone();
             transcript::deliver(&mut self.receipts, &call);

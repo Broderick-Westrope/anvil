@@ -64,6 +64,12 @@ type questionDismissParams struct {
 	Reason string `json:"reason" description:"Why it needs no answer: the lead is told, or for your own ask, his record keeps it"`
 }
 
+// AskChiefResponseMetadata is an ask_chief result's metadata: the question
+// the call filed, which the serve window reads to settle its ask.
+type AskChiefResponseMetadata struct {
+	QuestionID int64 `json:"question_id"`
+}
+
 // questionNoticeID is the ID a question's notice is queued under.
 func questionNoticeID(id int64) string {
 	return fmt.Sprintf("q%d", id)
@@ -201,8 +207,9 @@ func (c *coordinator) askChiefTool() fantasy.AgentTool {
 			}
 			c.publishQuestion(q)
 			c.queueQuestion(q, true)
-			return fantasy.NewTextResponse(fmt.Sprintf(
-				"Asked the chief: question q%d. Its answer arrives as a message at a later step; keep working on anything that doesn't depend on it.", q.ID)), nil
+			return fantasy.WithResponseMetadata(fantasy.NewTextResponse(fmt.Sprintf(
+				"Asked the chief: question q%d. Its answer arrives as a message at a later step; keep working on anything that doesn't depend on it.", q.ID)),
+				AskChiefResponseMetadata{QuestionID: q.ID}), nil
 		})
 }
 

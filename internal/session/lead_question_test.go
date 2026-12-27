@@ -479,3 +479,22 @@ func TestQuestionStatesAndVerdictsKnowTheirValues(t *testing.T) {
 		require.Equal(t, want, v.Valid(), "verdict %q", v)
 	}
 }
+
+func TestListLeadQuestionsReturnsOneLeadsQuestionsOldestFirst(t *testing.T) {
+	t.Parallel()
+	f := newQuestionFixture(t)
+	later, err := f.store.CreateQuestion(t.Context(), f.lead.ID, "Ship it?", time.Unix(300, 0))
+	require.NoError(t, err)
+	earlier, err := f.store.CreateQuestion(t.Context(), f.lead.ID, "Which pool?", time.Unix(200, 0))
+	require.NoError(t, err)
+	_, err = f.store.CreateChiefAsk(t.Context(), f.chief.ID, "Elsewhere?", "", time.Unix(250, 0))
+	require.NoError(t, err)
+
+	got, err := f.store.ListLeadQuestions(t.Context(), f.lead.ID)
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, []int64{earlier.ID, later.ID}, []int64{got[0].ID, got[1].ID})
+	require.Equal(t, "Which pool?", got[0].Body)
+	require.Equal(t, session.QuestionOpen, got[0].State)
+}

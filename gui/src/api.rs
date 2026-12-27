@@ -444,6 +444,8 @@ pub struct Message {
     pub parts: Vec<Part>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub trimmed: bool,
+    pub call_id: String,
 }
 
 /// The parts of a message this client reads; any other type decodes as `Other`.
@@ -459,7 +461,19 @@ pub enum Part {
     /// A file or image sent with a prompt: its path, or its name when pasted.
     Binary(String),
     Compaction(Compaction),
+    Injection(Injection),
     Other,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Injection {
+    pub source: String,
+    pub kind: String,
+    pub text: String,
+    pub call_id: String,
+    pub question_id: i64,
+    pub by_user: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -505,6 +519,7 @@ impl<'de> Deserialize<'de> for Part {
                 "binary" => serde_json::from_value::<BinaryData>(data).ok().map(|b| Part::Binary(b.path)),
                 "finish" => serde_json::from_value::<FinishData>(data).ok().map(|f| Part::Finish { reason: f.reason, details: f.details }),
                 "compaction" => serde_json::from_value(data).ok().map(Part::Compaction),
+                "injection" => serde_json::from_value(data).ok().map(Part::Injection),
                 _ => None,
             }
         };
@@ -530,6 +545,7 @@ pub struct ToolResult {
     pub tool_call_id: String,
     pub name: String,
     pub content: String,
+    pub mime_type: String,
     pub metadata: String,
     pub is_error: bool,
     pub finished_at: i64,
@@ -541,6 +557,53 @@ pub struct ToolResult {
 pub struct Messages {
     pub messages: Vec<Message>,
     pub seq: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchWindow {
+    pub messages: Vec<Message>,
+    pub seq: String,
+    pub has_earlier: bool,
+    pub runs: Option<Vec<Run>>,
+    pub asks: Vec<BranchAsk>,
+    pub tasks: Vec<BranchTask>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Run {
+    pub call_id: String,
+    pub kind: String,
+    pub state: String,
+    pub created_at: i64,
+    pub finished_at: i64,
+    pub cost: f64,
+    pub opener_id: String,
+    pub opener_text: String,
+    pub source: String,
+    pub by_user: bool,
+    pub opened_at: i64,
+    pub opened_by: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchAsk {
+    pub tool_call_id: String,
+    pub question_id: i64,
+    pub state: String,
+    pub answer: String,
+    pub by_user: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchTask {
+    pub tool_call_id: String,
+    pub call_id: String,
+    pub session_id: String,
+    pub state: String,
 }
 
 /// The result of `lead.message`: `steer` when the running lead got it, `chief` when its chief
@@ -619,6 +682,17 @@ pub struct Todo {
     pub active_form: String,
 }
 
+/// What follows `name` where a line of Go source declares it, its spacing evened out and any
+/// comment dropped, so a pin test reads past gofmt's alignment.
+#[cfg(test)]
+pub(crate) fn go_decl(go: &str, name: &str) -> Option<String> {
+    go.lines().find_map(|line| {
+        let code = line.split("//").next()?.trim();
+        let mut words = code.strip_prefix("const ").unwrap_or(code).split_whitespace();
+        (words.next()? == name).then(|| words.collect::<Vec<_>>().join(" "))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +733,134 @@ mod tests {
                 (ty == "LeadState" && eq == "=" && parts.next().is_none_or(|rest| rest.starts_with("//"))).then_some(word)
             })
             .collect()
+    }
+
+    #[test]
+    fn an_injection_part_decodes_its_audit_record() {
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": "m9", "role": "user", "message_type": "subagent_injection", "trimmed": true,
+            "parts": [
+                {"type": "text", "data": {"text": "<injected_message source=\"orchestrator\">Add the ferry case</injected_message>"}},
+                {"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Add the ferry case", "call_id": "call-2", "question_id": 12}}
+            ]
+        }))
+        .unwrap();
+        assert!(message.trimmed);
+        assert_eq!(
+            message.parts[1],
+            Part::Injection(Injection {
+                source: "orchestrator".into(),
+                kind: "resume".into(),
+                text: "Add the ferry case".into(),
+                call_id: "call-2".into(),
+                question_id: 12,
+                ..Injection::default()
+            })
+        );
+    }
+
+    #[test]
+    fn an_injection_decodes_whether_brodie_wrote_it() {
+        let part: Part = serde_json::from_value(serde_json::json!({"type": "injection", "data": {"source": "orchestrator",
+            "kind": "resume", "text": "The user answered your question q12:\n\nYes", "question_id": 12, "by_user": true}}))
+        .unwrap();
+        let Part::Injection(inj) = part else { panic!("an injection") };
+        assert!(inj.by_user);
+    }
+
+    #[test]
+    fn a_branch_window_decodes_its_runs_and_whether_earlier_messages_exist() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "messages": [{"id": "m1", "role": "user"}], "seq": "e1.9", "has_earlier": true,
+            "runs": [{"call_id": "call-1", "kind": "new", "state": "completed", "created_at": 1000, "finished_at": 2000, "cost": 0.5}]
+        }))
+        .unwrap();
+        assert!(window.has_earlier);
+        assert_eq!(window.seq, "e1.9");
+        assert_eq!(window.messages.len(), 1);
+        assert_eq!(
+            window.runs.unwrap(),
+            [Run {
+                call_id: "call-1".into(),
+                kind: "new".into(),
+                state: "completed".into(),
+                created_at: 1000,
+                finished_at: 2000,
+                cost: 0.5,
+                ..Run::default()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_branch_window_decodes_each_runs_opener_and_its_asks() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "runs": [{"call_id": "call-2", "kind": "resume", "opener_id": "m40", "opener_text": "Promote the rule",
+                "source": "orchestrator", "by_user": true, "opened_at": 2005}],
+            "asks": [{"tool_call_id": "c-ask", "question_id": 12, "state": "answered", "answer": "Yes", "by_user": true}]
+        }))
+        .unwrap();
+        let run = &window.runs.unwrap()[0];
+        assert_eq!(
+            (run.opener_id.as_str(), run.opener_text.as_str(), run.source.as_str(), run.by_user, run.opened_at),
+            ("m40", "Promote the rule", "orchestrator", true, 2005)
+        );
+        assert_eq!(
+            window.asks,
+            [BranchAsk { tool_call_id: "c-ask".into(), question_id: 12, state: "answered".into(), answer: "Yes".into(), by_user: true }]
+        );
+    }
+
+    #[test]
+    fn a_branch_window_tells_runs_left_out_from_none_yet_and_decodes_who_opened_each() {
+        let older: BranchWindow = serde_json::from_value(serde_json::json!({"messages": []})).unwrap();
+        assert_eq!(older.runs, None);
+        let none_yet: BranchWindow = serde_json::from_value(serde_json::json!({"runs": []})).unwrap();
+        assert_eq!(none_yet.runs, Some(Vec::new()));
+        let woken: BranchWindow = serde_json::from_value(serde_json::json!({"runs": [{"call_id": "c", "opened_by": "job"}]})).unwrap();
+        assert_eq!(woken.runs.unwrap()[0].opened_by, "job");
+    }
+
+    #[test]
+    fn a_branch_window_decodes_its_specialist_tasks() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "tasks": [{"tool_call_id": "c-again", "call_id": "m17a$$c-again", "session_id": "m12$$c-review", "state": "running"}]
+        }))
+        .unwrap();
+        assert_eq!(
+            window.tasks,
+            [BranchTask {
+                tool_call_id: "c-again".into(),
+                call_id: "m17a$$c-again".into(),
+                session_id: "m12$$c-review".into(),
+                state: "running".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn the_injection_part_matches_gos_type_tag_and_fields() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/message/");
+        let message = std::fs::read_to_string(format!("{root}message.go")).unwrap();
+        assert_eq!(go_decl(&message, "injectionType").as_deref(), Some(r#"partType = "injection""#), "the injection part's type tag moved");
+        let injection = std::fs::read_to_string(format!("{root}injection.go")).unwrap();
+        for tag in [
+            r#"json:"source""#,
+            r#"json:"kind""#,
+            r#"json:"text""#,
+            r#"json:"call_id""#,
+            r#"json:"question_id,omitempty""#,
+            r#"json:"by_user,omitempty""#,
+        ] {
+            assert!(injection.contains(tag), "InjectionContent lost {tag}");
+        }
+        for (name, decl) in [
+            ("InjectionKindResume", r#"InjectionKind = "resume""#),
+            ("InjectionSourceHuman", r#"InjectionSource = "human""#),
+            ("InjectionSourceOrchestrator", r#"InjectionSource = "orchestrator""#),
+        ] {
+            assert_eq!(go_decl(&injection, name).as_deref(), Some(decl), "{name}");
+        }
     }
 
     #[test]

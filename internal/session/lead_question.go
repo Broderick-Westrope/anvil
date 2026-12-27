@@ -276,6 +276,18 @@ func (s *service) ListQuestions(ctx context.Context, filter QuestionFilter) ([]L
 	return questions, nil
 }
 
+func (s *service) ListLeadQuestions(ctx context.Context, leadSessionID string) ([]LeadQuestion, error) {
+	rows, err := s.q.ListLeadQuestions(ctx, leadSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list questions of %s: %w", leadSessionID, err)
+	}
+	var questions []LeadQuestion
+	for _, row := range rows {
+		questions = append(questions, fromQuestionRow(db.GetQuestionRow(row)))
+	}
+	return questions, nil
+}
+
 func (s *service) ListInFlightAnswers(ctx context.Context, chiefID string) ([]LeadQuestion, error) {
 	rows, err := s.q.ListInFlightAnswers(ctx, chiefID)
 	if err != nil {

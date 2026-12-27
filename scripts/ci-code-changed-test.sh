@@ -72,6 +72,10 @@ check true "gui: the start receipt it reads" "$mod\tinternal/agent/subagent_back
 check true "gui: the receipts it reads" "$mod\tinternal/agent/subagent_call.go\n" gui
 check true "gui: the message type it reads" "$mod\tinternal/message/content.go\n" gui
 check true "gui: the query limit it reads" "$mod\tinternal/db/sql/messages.sql\n" gui
+check true "gui: the turn cases it shares" "$mod\tinternal/message/testdata/turn_starts.json\n" gui
+check true "gui: the message parts it decodes" "$mod\tinternal/message/message.go\n" gui
+check true "gui: the injections it decodes" "$mod\tinternal/message/injection.go\n" gui
+check true "gui: the window limits it mirrors" "$mod\tinternal/workspace/apiserver/message_window.go\n" gui
 check true "gui: renamed out of gui" ":100644 100644 aaaaaaa bbbbbbb R100\tgui/a.rs\tdocs/a.rs\n" gui
 check false "gui: go only" "$mod\tinternal/x.go\n$mod\tgo.mod\n" gui
 check false "gui: prose only" "$mod\tAGENTS.md\n" gui

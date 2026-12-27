@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 
-use crate::api::{Message, Part, SubagentCall, ToolCall};
+use crate::api::{Message, Part, PartAppend, SubagentCall, ToolCall};
 use crate::readable::{self, Label, clip, field};
 use crate::wire::StreamMsg;
 
@@ -144,13 +144,15 @@ pub enum SessionNews {
         calls: Vec<SubagentCall>,
         again: bool,
     },
-    Message(SlimMessage),
+    Message(SlimMessage, Box<Message>),
+    /// Streamed text for a message, which only the timeline holds whole.
+    Append(PartAppend),
     Deleted(String),
     Call(SubagentCall),
 }
 
-/// Filters and decodes one stream message for `lead`; everything else (token appends, the
-/// chief's own messages, control) is dropped before it reaches the UI thread.
+/// Filters and decodes one stream message for `lead`; everything else (the chief's own
+/// messages, control) is dropped before it reaches the UI thread.
 pub fn news(lead: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<SessionNews> {
     match msg {
         StreamMsg::Snapshot(snapshot) => {
@@ -161,8 +163,9 @@ pub fn news(lead: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<Session
         StreamMsg::Event(event) => match event.kind.as_str() {
             "message.created" | "message.updated" => {
                 let message: Message = serde_json::from_value(event.data).ok()?;
-                (message.session_id == lead).then(|| SessionNews::Message(slim(&message)))
+                (message.session_id == lead).then(|| SessionNews::Message(slim(&message), Box::new(message)))
             }
+            "message.append" => serde_json::from_value(event.data).ok().map(SessionNews::Append),
             "message.deleted" => {
                 let session = event.data.get("session_id").and_then(Value::as_str).unwrap_or(lead);
                 let id = event.data.get("id").and_then(Value::as_str)?;
@@ -452,7 +455,7 @@ impl Transcript {
                 }
                 out.relist = again;
             }
-            SessionNews::Message(message) => {
+            SessionNews::Message(message, _) => {
                 out.visible = self.put(message, true);
                 self.trim();
             }
@@ -461,6 +464,7 @@ impl Transcript {
                 self.order.retain(|held| *held != id);
             }
             SessionNews::Call(call) => self.put_call(call, &mut out),
+            SessionNews::Append(_) => {}
         }
         if out.visible {
             self.refresh();
@@ -647,6 +651,12 @@ mod tests {
     use crate::api::{Event, PendingSteer};
     use serde_json::json;
 
+    impl SessionNews {
+        fn slim(slim: SlimMessage) -> SessionNews {
+            SessionNews::Message(slim, Box::default())
+        }
+    }
+
     fn sample() -> Transcript {
         let mut t = Transcript::new("lead-gate", "chief-topics");
         let list: crate::api::Messages = serde_json::from_value(crate::fixture::gate_messages()).unwrap();
@@ -741,11 +751,18 @@ mod tests {
     fn the_worker_forwards_only_what_the_sheet_shows() {
         let mut snapshots = 0;
         let appended = event("message.append", json!({"message_id": "m", "part": 0, "offset": 0, "text": "tok"}));
-        assert_eq!(news("l", appended, &mut snapshots), None);
+        assert_eq!(
+            news("l", appended, &mut snapshots),
+            Some(SessionNews::Append(PartAppend { message_id: "m".into(), part: 0, offset: 0, text: "tok".into() })),
+            "the timeline streams text"
+        );
         let chiefs = event("message.created", json!({"id": "c1", "session_id": "chief", "parts": []}));
         assert_eq!(news("l", chiefs, &mut snapshots), None);
-        let leads = event("message.created", json!({"id": "m1", "session_id": "l", "parts": []}));
-        assert!(matches!(news("l", leads, &mut snapshots), Some(SessionNews::Message(m)) if m.id == "m1"));
+        let leads = event("message.updated", json!({"id": "m1", "session_id": "l", "parts": [{"type": "text", "data": {"text": "Done"}}]}));
+        assert!(
+            matches!(news("l", leads, &mut snapshots), Some(SessionNews::Message(m, whole)) if m.id == "m1" && whole.parts == [Part::Text("Done".into())]),
+            "the timeline takes the whole message"
+        );
         let snapshot = || StreamMsg::Snapshot(serde_json::from_value(json!({"seq": "e1", "scopes": {}})).unwrap());
         assert_eq!(news("l", snapshot(), &mut snapshots), Some(SessionNews::Snapshot { calls: vec![], again: false }));
         assert_eq!(news("l", snapshot(), &mut snapshots), Some(SessionNews::Snapshot { calls: vec![], again: true }));
@@ -798,7 +815,7 @@ mod tests {
             description: "Review".into(),
         };
         let receipt = SlimResult { id: "t1".into(), receipt: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
-        t.apply(SessionNews::Message(SlimMessage { id: "m".into(), calls: vec![call], results: vec![receipt], reports: vec![], at: 0 }));
+        t.apply(SessionNews::slim(SlimMessage { id: "m".into(), calls: vec![call], results: vec![receipt], reports: vec![], at: 0 }));
         let state = |state: &str| {
             SessionNews::Call(SubagentCall { call_id: "t1".into(), parent_id: "l".into(), state: state.into(), ..SubagentCall::default() })
         };
@@ -831,7 +848,7 @@ mod tests {
         let receipt = |id: &str| SlimResult { id: id.into(), receipt: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
         let notice = |id: &str, at: i64, body: &str| {
             let report = readable::Report { handle: "rev-1".into(), state: "completed".into(), outcome: readable::outcome(body) };
-            SessionNews::Message(SlimMessage { id: id.into(), calls: vec![], results: vec![], reports: vec![report], at })
+            SessionNews::slim(SlimMessage { id: id.into(), calls: vec![], results: vec![], reports: vec![report], at })
         };
         let running = |id: &str, state: &str| {
             SessionNews::Call(SubagentCall {
@@ -843,7 +860,7 @@ mod tests {
         };
         let summaries = |t: &Transcript| t.specialists[0].calls.iter().map(|c| c.summary().to_string()).collect::<Vec<_>>();
 
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m1".into(),
             calls: vec![call("t1", 1_000, "reviewer", "")],
             results: vec![receipt("t1")],
@@ -851,7 +868,7 @@ mod tests {
             at: 1_000,
         }));
         t.apply(notice("n1", 5_000, "## Critical\n\n- one"));
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m2".into(),
             calls: vec![call("t2", 6_000, "", "rev-1")],
             results: vec![receipt("t2")],
@@ -863,7 +880,7 @@ mod tests {
         assert_eq!(t.specialists[0].state(), SpecState::Running);
 
         let queued = SlimResult { id: "t3".into(), queued: true, subagent_id: Some("rev-1".into()), ..SlimResult::default() };
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m3".into(),
             calls: vec![call("t3", 7_000, "", "rev-1")],
             results: vec![queued],
@@ -913,7 +930,7 @@ mod tests {
         let lead = |state: &str, at: i64| {
             SessionNews::Call(SubagentCall { session_id: "l".into(), state: state.into(), updated_at: at, ..SubagentCall::default() })
         };
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m1".into(),
             calls: vec![call("b1", "bash", None), call("t1", "task", Some("explorer"))],
             results: vec![SlimResult { id: "b1".into(), ..SlimResult::default() }],
@@ -923,7 +940,7 @@ mod tests {
         assert_eq!(t.specialists[0].state(), SpecState::Idle, "not while the lead isn't running");
         assert!(t.apply(lead("running", 1)).visible);
         assert_eq!(t.specialists[0].state(), SpecState::Running);
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m2".into(),
             calls: vec![call("b2", "bash", None)],
             results: vec![SlimResult { id: "b2".into(), ..SlimResult::default() }],
@@ -970,7 +987,7 @@ mod tests {
             finished_at,
             ..SlimResult::default()
         };
-        t.apply(SessionNews::Message(SlimMessage {
+        t.apply(SessionNews::slim(SlimMessage {
             id: "m".into(),
             calls: vec![call("r1", 1_000), call("r2", 2_000)],
             results: vec![result("r1", "Request changes", 9_000), result("r2", "Approve", 5_000)],
@@ -1049,7 +1066,7 @@ mod tests {
                 resume: String::new(),
                 description: "Wait for CI".into(),
             };
-            t.apply(SessionNews::Message(SlimMessage { id: format!("m{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
+            t.apply(SessionNews::slim(SlimMessage { id: format!("m{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
         }
         assert_eq!(t.steps.len(), 1);
         assert!(t.steps[0].repeats());
@@ -1070,7 +1087,7 @@ mod tests {
                 resume: String::new(),
                 description: "Run tests".into(),
             };
-            t.apply(SessionNews::Message(SlimMessage { id: format!("r{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
+            t.apply(SessionNews::slim(SlimMessage { id: format!("r{n}"), calls: vec![call], results: vec![], reports: vec![], at: 0 }));
         }
         assert_eq!(t.steps.len(), 2, "one description over different commands stays two lines");
     }
@@ -1089,27 +1106,15 @@ mod tests {
             description: String::new(),
         };
         for n in 0..(MAX_CALLS + 50) {
-            t.apply(SessionNews::Message(SlimMessage {
-                id: format!("m{n}"),
-                calls: vec![call(n)],
-                results: vec![],
-                reports: vec![],
-                at: 0,
-            }));
+            t.apply(SessionNews::slim(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![], at: 0 }));
         }
         assert_eq!(t.steps.len(), MAX_CALLS);
         assert_eq!(t.steps.last().unwrap().text(), format!("Step {}", MAX_CALLS + 49));
         let mut t = Transcript::new("l", "c");
         let task = SlimCall { task: Some("reviewer".into()), ..call(0) };
-        t.apply(SessionNews::Message(SlimMessage { id: "first".into(), calls: vec![task], results: vec![], reports: vec![], at: 0 }));
+        t.apply(SessionNews::slim(SlimMessage { id: "first".into(), calls: vec![task], results: vec![], reports: vec![], at: 0 }));
         for n in 1..(MAX_CALLS + 5) {
-            t.apply(SessionNews::Message(SlimMessage {
-                id: format!("m{n}"),
-                calls: vec![call(n)],
-                results: vec![],
-                reports: vec![],
-                at: 0,
-            }));
+            t.apply(SessionNews::slim(SlimMessage { id: format!("m{n}"), calls: vec![call(n)], results: vec![], reports: vec![], at: 0 }));
         }
         assert_eq!(t.specialists.len(), 1, "a task call past the window still counts");
         let relisted: Vec<SlimMessage> = std::iter::once(SlimMessage {

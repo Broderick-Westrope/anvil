@@ -164,6 +164,12 @@ type Service interface {
 	// ListSubagentCallResults returns the notices of sessionID's ended
 	// background calls, oldest first.
 	ListSubagentCallResults(ctx context.Context, sessionID string) ([]string, error)
+	// ListSubagentCalls returns the task calls that ran in sessionID,
+	// oldest first.
+	ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error)
+	// ListSubagentCallsByID returns the stored calls among ids, in no
+	// order; an unknown ID is left out.
+	ListSubagentCallsByID(ctx context.Context, ids []string) ([]SubagentCall, error)
 	FinishSubagentCall(ctx context.Context, id string) error
 	// EndBackgroundSubagentCall records how the background call id ended
 	// and its notice, only while instanceID is running it. It reports

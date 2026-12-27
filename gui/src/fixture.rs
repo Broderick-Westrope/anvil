@@ -517,6 +517,71 @@ pub fn gate_transcript() -> Transcript {
     t
 }
 
+pub fn lint_timeline() -> crate::timeline::Timeline {
+    let secs = |minutes: i64| (NOW - minutes * MIN) / 1000;
+    let message = |id: &str, role: &str, kind: &str, minutes: i64, parts: Vec<Value>| {
+        json!({"id": id, "role": role, "session_id": "lead-lint",
+        "message_type": kind, "parts": parts, "created_at": secs(minutes), "updated_at": secs(minutes)})
+    };
+    let text = |t: &str| json!({"type": "text", "data": {"text": t}});
+    let finish = |reason: &str| json!({"type": "finish", "data": {"reason": reason}});
+    let call = |id: &str, name: &str, input: Value| json!({"type": "tool_call", "data": {"id": id, "name": name, "input": input.to_string(), "finished": true}});
+    let result = |id: &str, name: &str, content: &str, error: bool, minutes: i64| {
+        json!({"type": "tool_result", "data": {"tool_call_id": id,
+        "name": name, "content": content, "is_error": error, "finished_at": NOW - minutes * MIN}})
+    };
+    let injected = |id: &str, minutes: i64, source: &str, kind: &str, words: &str, call_id: &str, question: i64| {
+        message(
+            id,
+            "user",
+            "subagent_injection",
+            minutes,
+            vec![
+                text(&format!("<injected_message source=\"{source}\">{words}</injected_message>")),
+                json!({"type": "injection", "data": {"source": source, "kind": kind, "text": words, "call_id": call_id, "question_id": question}}),
+            ],
+        )
+    };
+    let rules = "/Users/brodie/wt/tally-lint/lint/rules.go";
+    let review = "**Verdict: APPROVE** with one nit.\n\n## Suggestions\n\n- `rules_test.go:12`: name the test for the rule, not the file";
+    let mut trimmed =
+        message("m17", "tool", "message", 39, vec![result("c-count", "bash", "4\n(cut: 4 KB of gate names follow)", false, 39)]);
+    trimmed["trimmed"] = json!(true);
+    let mut window = json!({"seq": "e1.60", "has_earlier": false, "runs": [
+        {"call_id": "call-lint-1", "kind": "new", "state": "completed", "created_at": secs(120), "finished_at": secs(62), "cost": 1.80},
+        {"call_id": "call-lint-2", "kind": "resume", "state": "completed", "created_at": secs(40), "finished_at": secs(36), "cost": 0.61}
+    ], "messages": [
+        message("m1", "user", "message", 120, vec![text("Add a `gate-owner` lint rule to tally.\n\nEvery gate config in `gates/` needs an owner.\nStart it as a warning: the backlog is about a dozen gates.\nReport the PR when it's up.")]),
+        message("m2", "assistant", "message", 119, vec![text("Mapping tally's gate configs first."), call("c-glob", "glob", json!({"pattern": "gates/**/*.yaml"})), finish("tool_use")]),
+        message("m3", "tool", "message", 119, vec![result("c-glob", "glob", "gates/ferry.yaml\ngates/tidepool.yaml\ngates/tally.yaml", false, 119)]),
+        message("m4", "assistant", "message", 118, vec![call("c-ask", "ask_chief", json!({"question": "Should `gate-owner` fail CI from day one, or start as a warning?"})), finish("tool_use")]),
+        message("m5", "tool", "message", 118, vec![result("c-ask", "ask_chief", "Asked the chief: question q12. Its answer arrives as a message at a later step; keep working on anything that doesn't depend on it.", false, 118)]),
+        injected("m6", 110, "orchestrator", "follow_up", "The chief answered your question q12:\n\nStart it as a warning; promote it on 15 Jan.", "call-lint-1", 12),
+        message("m7", "assistant", "message", 100, vec![call("c-edit", "edit", json!({"file_path": rules, "old_string": "var rules = []Rule{}", "new_string": "var rules = []Rule{\n\tGateOwner{Severity: Warning},\n}"})), finish("tool_use")]),
+        message("m8", "tool", "message", 100, vec![result("c-edit", "edit", "Edited lint/rules.go", false, 100)]),
+        message("m9", "assistant", "message", 95, vec![call("c-test", "bash", json!({"command": "go test ./lint/... -run TestGateOwner", "description": "Run the lint tests"})), finish("tool_use")]),
+        message("m10", "tool", "message", 94, vec![result("c-test", "bash", "--- FAIL: TestGateOwner (0.01s)\n    rules_test.go:41: gates/ferry.yaml has no owner\nFAIL", true, 94)]),
+        injected("m11", 90, "human", "steer", "Skip the vendored gates under third_party/", "call-lint-1", 0),
+        message("m12", "assistant", "message", 80, vec![call("c-review", "task", json!({"subagent_type": "reviewer", "description": "Review the gate-owner rule", "prompt": "Review the rule."})), finish("tool_use")]),
+        message("m13", "tool", "message", 70, vec![result("c-review", "task", review, false, 70)]),
+        message("m14", "assistant", "message", 62, vec![text("Added `gate-owner` as a warning, promoting to an error on 15 Jan: https://github.com/example/tally/pull/412"), finish("end_turn")]),
+        injected("m15", 40, "orchestrator", "resume", "Brodie wants `gate-owner` to be an error once fewer than five gates lack an owner.\n\nCount them and promote it if so.", "call-lint-2", 0),
+        message("m16", "assistant", "message", 39, vec![call("c-count", "bash", json!({"command": "tally lint --rule gate-owner --count", "description": "Count gates without an owner"})), finish("tool_use")]),
+        trimmed,
+        message("m18", "assistant", "message", 36, vec![text("Four gates lack an owner now, so `gate-owner` is an error from today."), finish("end_turn")]),
+    ]});
+    window["asks"] = json!([{"tool_call_id": "c-ask", "question_id": 12, "state": "answered", "answer": "Start it as a warning; promote it on 15 Jan."}]);
+    window["tasks"] =
+        json!([{"tool_call_id": "c-review", "call_id": "m12$$c-review", "session_id": "m12$$c-review", "state": "completed"}]);
+    for (at, message) in window["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
+        message["call_id"] = json!(if at < 14 { "call-lint-1" } else { "call-lint-2" });
+    }
+    let window: crate::api::BranchWindow = serde_json::from_value(stretch(window)).expect("fixture timeline");
+    let mut timeline = crate::timeline::Timeline::new("lead-lint");
+    timeline.take_newest(window);
+    timeline
+}
+
 /// Steers sent to `lead-gate`: one delivered, one still waiting for its next tool boundary.
 pub fn gate_receipts() -> Vec<Receipt> {
     vec![
@@ -698,6 +763,34 @@ pub fn artifacts() -> BTreeMap<String, crate::api::LeadArtifacts> {
         .into_iter()
         .map(|(lead, value)| (lead.to_string(), serde_json::from_value(stretch(value)).expect("fixture artifacts")))
         .collect()
+}
+
+pub fn page_artifacts(lead: &str) -> Option<crate::api::LeadArtifacts> {
+    let ago = |minutes: i64| NOW - minutes * MIN;
+    let file = |path: &str, minutes: i64, edits: i64| json!({"path": path, "first_at": ago(minutes + 10), "last_at": ago(minutes), "edits": edits});
+    let value = match lead {
+        "lead-gate" => json!({
+            "changes": [{
+                "repo": "/Users/brodie/dev/tally", "worktree": "/Users/brodie/wt/gate-owners", "branch": "gate-owners", "base": "main",
+                "pr": {"number": 415, "url": "https://github.com/example/tally/pull/415", "state": "open", "draft": true, "checks": "pending"},
+                "commits": [{"sha": "c0ffee1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b", "subject": "Map gate owners from CODEOWNERS", "committed_at": ago(5), "pushed": false}]
+            }],
+            "prs": [{"number": 402, "url": "https://github.com/example/tally/pull/402", "state": "closed"}],
+            "recorded": [{"repo": "/Users/brodie/notes/tally", "worktree": "/Users/brodie/notes/tally",
+                "files": [{"path": "open.md", "added": 2, "deleted": 0}]}],
+            "files": [file("/Users/brodie/wt/gate-owners/gates/owners.go", 4, 3), file("/Users/brodie/wt/gate-owners/gates/owners_test.go", 6, 1)]
+        }),
+        "lead-lint" => json!({
+            "prs": [{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open", "checks": "success"}],
+            "files": [file("/Users/brodie/wt/tally-lint/lint/config.go", 30, 2), file("/Users/brodie/wt/tally-lint/lint/rules/gate-owner.yaml", 40, 1)]
+        }),
+        _ => return artifacts().remove(lead),
+    };
+    Some(serde_json::from_value(stretch(value)).expect("fixture page artifacts"))
+}
+
+pub fn timeline_of(lead: &str) -> crate::timeline::Timeline {
+    crate::timeline::Timeline { lead: lead.to_string(), ..lint_timeline() }
 }
 
 pub const MARKDOWN_DRAFT: &str = "## Before the gate lands\n\

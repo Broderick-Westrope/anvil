@@ -94,7 +94,12 @@ fn line(s: &State, lead: &Lead, p: &Palette) -> El {
                                 .shrink_by(1000.0),
                         ),
                 )
-                .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate()),
+                .child(text(model::label(lead)).key(part("brief")).font(serif(15.0, 400.0).lh(21.0)).color(p.ink2).truncate())
+                .children(
+                    Some(s.asked_or_brief_line(lead))
+                        .filter(|asked| !asked.is_empty())
+                        .map(|asked| text(asked).key(part("asked")).font(sans(12.5, 400.0).lh(18.0)).color(p.ink3).truncate()),
+                ),
         )
         .child(super::age_cell(model::age(s.now, closed_time(lead)), sans(12.5, 500.0).lh(20.0), p).key(part("age")))
         .child(settle_button(part("settle"), lead.session_id.clone(), p))

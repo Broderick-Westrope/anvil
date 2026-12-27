@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -217,10 +218,11 @@ func (p *pendingState) endFlush(snap Message, err error) bool {
 type service struct {
 	*pubsub.Broker[Message]
 	// revision numbers every published snapshot; see [Message.Revision].
-	revision atomic.Uint64
-	conn     *sql.DB
-	q        db.Querier
-	debounce time.Duration
+	revision   atomic.Uint64
+	conn       *sql.DB
+	q          db.Querier
+	debounce   time.Duration
+	branchPage int64
 
 	mu      sync.Mutex
 	pending map[string]*pendingState
@@ -248,10 +250,11 @@ func WithConn(conn *sql.DB) ServiceOption {
 
 func NewService(q db.Querier, opts ...ServiceOption) Service {
 	s := &service{
-		Broker:   pubsub.NewBroker[Message](),
-		q:        q,
-		debounce: defaultUpdateDebounce,
-		pending:  make(map[string]*pendingState),
+		Broker:     pubsub.NewBroker[Message](),
+		q:          q,
+		debounce:   defaultUpdateDebounce,
+		branchPage: branchPathPage,
+		pending:    make(map[string]*pendingState),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -831,12 +834,31 @@ func (s *service) GetBranchPath(ctx context.Context, leafMessageID string) ([]Me
 	return messages, nil
 }
 
+const branchPathPage = 10000
+
 func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error) {
-	ids, err := s.q.GetBranchPathIDs(ctx, leafMessageID)
-	if err != nil {
-		return nil, fmt.Errorf("get branch path IDs to %s: %w", leafMessageID, err)
+	var path []string
+	seen := map[string]struct{}{}
+	for next := leafMessageID; next != ""; {
+		rows, err := s.q.GetBranchPathIDs(ctx, db.GetBranchPathIDsParams{LeafID: next, MaxDepth: s.branchPage})
+		if err != nil {
+			return nil, fmt.Errorf("get branch path IDs to %s: %w", leafMessageID, err)
+		}
+		next = ""
+		for i, row := range slices.Backward(rows) {
+			if _, ok := seen[row.ID]; ok {
+				slices.Reverse(path)
+				return path, nil
+			}
+			seen[row.ID] = struct{}{}
+			path = append(path, row.ID)
+			if i == 0 {
+				next = row.ParentMessageID.String
+			}
+		}
 	}
-	return ids, nil
+	slices.Reverse(path)
+	return path, nil
 }
 
 // GetBranchPathTail returns at most limit messages of the branch

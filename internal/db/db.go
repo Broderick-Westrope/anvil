@@ -252,6 +252,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listInstanceSessionRunnersStmt, err = db.PrepareContext(ctx, listInstanceSessionRunners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInstanceSessionRunners: %w", err)
 	}
+	if q.listLeadQuestionsStmt, err = db.PrepareContext(ctx, listLeadQuestions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLeadQuestions: %w", err)
+	}
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
 	}
@@ -302,6 +305,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSubagentCallResultsStmt, err = db.PrepareContext(ctx, listSubagentCallResults); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentCallResults: %w", err)
+	}
+	if q.listSubagentCallsStmt, err = db.PrepareContext(ctx, listSubagentCalls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubagentCalls: %w", err)
+	}
+	if q.listSubagentCallsByIDStmt, err = db.PrepareContext(ctx, listSubagentCallsByID); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubagentCallsByID: %w", err)
 	}
 	if q.listUndeliveredBackgroundJobEventsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundJobEvents: %w", err)
@@ -793,6 +802,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listInstanceSessionRunnersStmt: %w", cerr)
 		}
 	}
+	if q.listLeadQuestionsStmt != nil {
+		if cerr := q.listLeadQuestionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLeadQuestionsStmt: %w", cerr)
+		}
+	}
 	if q.listMessagesBySessionStmt != nil {
 		if cerr := q.listMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
@@ -876,6 +890,16 @@ func (q *Queries) Close() error {
 	if q.listSubagentCallResultsStmt != nil {
 		if cerr := q.listSubagentCallResultsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSubagentCallResultsStmt: %w", cerr)
+		}
+	}
+	if q.listSubagentCallsStmt != nil {
+		if cerr := q.listSubagentCallsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubagentCallsStmt: %w", cerr)
+		}
+	}
+	if q.listSubagentCallsByIDStmt != nil {
+		if cerr := q.listSubagentCallsByIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubagentCallsByIDStmt: %w", cerr)
 		}
 	}
 	if q.listUndeliveredBackgroundJobEventsStmt != nil {
@@ -1168,6 +1192,7 @@ type Queries struct {
 	listCloseBlockersStmt                       *sql.Stmt
 	listInFlightAnswersStmt                     *sql.Stmt
 	listInstanceSessionRunnersStmt              *sql.Stmt
+	listLeadQuestionsStmt                       *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
 	listMessagesBySessionAndTypeStmt            *sql.Stmt
 	listNewestMessagesBySessionStmt             *sql.Stmt
@@ -1185,6 +1210,8 @@ type Queries struct {
 	listSessionResumeMarkersStmt                *sql.Stmt
 	listSessionsByWorkingDirStmt                *sql.Stmt
 	listSubagentCallResultsStmt                 *sql.Stmt
+	listSubagentCallsStmt                       *sql.Stmt
+	listSubagentCallsByIDStmt                   *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUndeliveredQuestionsStmt                *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
@@ -1302,6 +1329,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCloseBlockersStmt:                       q.listCloseBlockersStmt,
 		listInFlightAnswersStmt:                     q.listInFlightAnswersStmt,
 		listInstanceSessionRunnersStmt:              q.listInstanceSessionRunnersStmt,
+		listLeadQuestionsStmt:                       q.listLeadQuestionsStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
 		listMessagesBySessionAndTypeStmt:            q.listMessagesBySessionAndTypeStmt,
 		listNewestMessagesBySessionStmt:             q.listNewestMessagesBySessionStmt,
@@ -1319,6 +1347,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionResumeMarkersStmt:                q.listSessionResumeMarkersStmt,
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
 		listSubagentCallResultsStmt:                 q.listSubagentCallResultsStmt,
+		listSubagentCallsStmt:                       q.listSubagentCallsStmt,
+		listSubagentCallsByIDStmt:                   q.listSubagentCallsByIDStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUndeliveredQuestionsStmt:                q.listUndeliveredQuestionsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,

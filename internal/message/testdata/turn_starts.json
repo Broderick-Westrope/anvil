@@ -1,0 +1,68 @@
+[
+  {
+    "name": "a person's message after a reply",
+    "prev": {"role": "assistant", "parts": [{"type": "text", "data": {"text": "done"}}, {"type": "finish", "data": {"reason": "end_turn"}}]},
+    "cur": {"role": "user", "parts": [{"type": "text", "data": {"text": "do it"}}]},
+    "want": true
+  },
+  {
+    "name": "a branch summary mid-run",
+    "prev": {"role": "tool", "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "content": "ok"}}]},
+    "cur": {"role": "user", "message_type": "branch_summary", "parts": [{"type": "branch_summary", "data": {"summary": "did it"}}]},
+    "want": true
+  },
+  {
+    "name": "a user message of another type mid-run",
+    "prev": {"role": "tool", "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "content": "ok"}}]},
+    "cur": {"role": "user", "message_type": "label", "parts": [{"type": "text", "data": {"text": "marked"}}]},
+    "want": true
+  },
+  {
+    "name": "a compaction",
+    "prev": {"role": "tool", "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "content": "ok"}}]},
+    "cur": {"role": "assistant", "message_type": "compaction", "parts": [{"type": "finish", "data": {"reason": "end_turn"}}]},
+    "want": true
+  },
+  {
+    "name": "an assistant message",
+    "prev": {"role": "user", "parts": [{"type": "text", "data": {"text": "do it"}}]},
+    "cur": {"role": "assistant", "parts": [{"type": "text", "data": {"text": "on it"}}, {"type": "finish", "data": {"reason": "end_turn"}}]},
+    "want": false
+  },
+  {
+    "name": "a steer after a reply",
+    "prev": {"role": "assistant", "parts": [{"type": "text", "data": {"text": "done"}}, {"type": "finish", "data": {"reason": "end_turn"}}]},
+    "cur": {"role": "user", "message_type": "subagent_injection", "parts": [{"type": "injection", "data": {"source": "human", "kind": "steer", "text": "also this", "call_id": "call-1"}}]},
+    "want": true
+  },
+  {
+    "name": "a steer after a cancelled call",
+    "prev": {"role": "assistant", "parts": [{"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{}", "finished": true}}, {"type": "finish", "data": {"reason": "canceled"}}]},
+    "cur": {"role": "user", "message_type": "subagent_injection", "parts": [{"type": "injection", "data": {"source": "human", "kind": "steer", "text": "also this", "call_id": "call-1"}}]},
+    "want": false
+  },
+  {
+    "name": "a steer after a reply still streaming its calls",
+    "prev": {"role": "assistant", "parts": [{"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{}", "finished": false}}]},
+    "cur": {"role": "user", "message_type": "subagent_injection", "parts": [{"type": "injection", "data": {"source": "human", "kind": "steer", "text": "also this", "call_id": "call-1"}}]},
+    "want": false
+  },
+  {
+    "name": "a retry carried in a plain message, run over",
+    "prev": {"role": "assistant", "parts": [{"type": "finish", "data": {"reason": "error"}}]},
+    "cur": {"role": "user", "parts": [{"type": "injection", "data": {"source": "harness", "kind": "retry", "text": "go on", "call_id": "call-1", "attempt": 1, "max_attempts": 3}}]},
+    "want": true
+  },
+  {
+    "name": "a job event mid-run",
+    "prev": {"role": "assistant", "parts": [{"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{}", "finished": true}}, {"type": "finish", "data": {"reason": "tool_use"}}]},
+    "cur": {"role": "user", "message_type": "job_event", "parts": [{"type": "text", "data": {"text": "- Job 019 exited"}}]},
+    "want": false
+  },
+  {
+    "name": "a steer after a metadata entry",
+    "prev": {"role": "system", "message_type": "model_change", "parts": []},
+    "cur": {"role": "user", "message_type": "subagent_injection", "parts": [{"type": "injection", "data": {"source": "human", "kind": "steer", "text": "also this", "call_id": "call-1"}}]},
+    "want": true
+  }
+]

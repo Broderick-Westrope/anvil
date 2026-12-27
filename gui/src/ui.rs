@@ -9,11 +9,13 @@ mod field;
 mod fit;
 mod home;
 mod lead;
+mod page;
 mod palette;
 mod review;
 mod settings;
 mod sheet;
 mod shell;
+mod timeline;
 mod today;
 mod touched;
 
@@ -51,7 +53,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             col().key("queue").w(queue).h_full().child(top_bar(s, inset, queue, &p)).child(queue_list(s, &p)).children(hosts_footer(s, &p)),
         )
-        .child(sheet::focus_pane(s, pane_spacer, &p))
+        .child(sheet::focus_pane(s, pane_spacer, width - queue - rail, &p))
         .children(s.selected.is_some().then(|| chief::rail(s, &p)));
     window
         .children(chief::overlay(s, theme::chief_width(width), chief_spacer, &p))

@@ -7,7 +7,7 @@ use rune::{Color, Cycle, El, Span, Tx, col, el, icon, memo, rich, row, text, tex
 use super::change_glyph;
 use super::fit::{clipped, flowing, prose};
 use super::lead::box_keys;
-use super::sheet::{asked, body, kind_line, kvline, shows_cost, title};
+use super::sheet::body;
 use crate::api::{Lead, LeadChange, PullRequest};
 use crate::app::{Mode, State};
 use crate::copy::{self, CopyItem};
@@ -18,9 +18,8 @@ use crate::review::{self, Checks};
 use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
-    let unnamed = if lead.changes.is_empty() { "Done" } else { "Ready to review" };
     let prs = || reading::change_prs(&lead.changes);
-    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", "Ready to review", unnamed, &prs, p));
+    let mut out = col().key("focus-lead").w_full().child(reported(s, lead, "report", &prs, p));
     if !lead.changes.is_empty() {
         out = out.child(changes(s, lead, p));
     }
@@ -49,30 +48,10 @@ pub fn done(s: &State, lead: &Lead, p: &Palette) -> El {
     out
 }
 
-/// The top of a finished lead's sheet: the kind line (`named` when the report names something
-/// to review, else `unnamed`), the title, the cost, what to review as chips (a PR's state from
-/// `prs`), then the report. Memoised on what it shows, so a report's paths are checked and `prs`
-/// gathered once rather than every frame.
-pub(super) fn reported(
-    s: &State,
-    lead: &Lead,
-    key: &str,
-    named: &'static str,
-    unnamed: &'static str,
-    prs: &dyn Fn() -> Vec<PullRequest>,
-    p: &Palette,
-) -> El {
-    let (label, handle) = (model::label(lead), model::lead_handle(lead));
-    let asked_or_brief = s.asked_or_brief_line(lead);
+pub(super) fn reported(s: &State, lead: &Lead, key: &str, prs: &dyn Fn() -> Vec<PullRequest>, p: &Palette) -> El {
     let deps = (
         lead.result.clone(),
         s.linking().version,
-        label.clone(),
-        asked_or_brief.clone(),
-        handle.clone(),
-        format!("{:.2}", lead.cost),
-        named,
-        unnamed,
         s.artifacts_replies(lead),
         lead.changes
             .iter()
@@ -83,12 +62,7 @@ pub(super) fn reported(
     memo(format!("{key}-{}", lead.session_id), deps, || {
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
-        let word = if reading.named || !reading.items.is_empty() { named } else { unnamed };
-        let mut out =
-            col().w_full().child(kind_line(&theme::DONE, word, &handle, 0.0, p)).child(title(label, p)).children(asked(asked_or_brief, p));
-        if shows_cost(lead.cost) {
-            out = out.child(kvline("Cost", &format!("${:.2}", lead.cost), p));
-        }
+        let mut out = col().w_full();
         if !reading.items.is_empty() {
             out = out.child(read_chips("read", &reading.items, &prs(), false, home, p).pt(20.0));
         }

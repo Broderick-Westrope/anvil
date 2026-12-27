@@ -5,7 +5,7 @@
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
 use super::fit::{clipped, prose};
-use super::sheet::{asked, kind_line, kvline, section, title};
+use super::sheet::{kvline, section};
 use super::shell::{ButtonLook, card, small_button};
 use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
@@ -28,12 +28,7 @@ pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {
 }
 
 fn failed(s: &State, lead: &Lead, p: &Palette) -> El {
-    let mut out = col()
-        .key("focus-lead")
-        .w_full()
-        .child(kind_line(&theme::X_CIRCLE, "Error", &model::lead_handle(lead), 0.0, p))
-        .child(title(model::label(lead), p))
-        .children(asked(s.asked_or_brief_line(lead), p));
+    let mut out = col().key("focus-lead").w_full();
     if !lead.result.trim().is_empty() {
         out = out.child(section("The failure", p)).child(failure(&lead.result, p));
     }
@@ -63,20 +58,8 @@ fn failure(result: &str, p: &Palette) -> El {
 }
 
 fn running(s: &State, lead: &Lead, p: &Palette) -> El {
-    let (glyph, word): (&'static Icon, &str) = match lead.display_state {
-        DisplayState::Idle => (&theme::DASH, "Idle"),
-        DisplayState::Waiting => (&theme::CLOCK, "Waiting"),
-        DisplayState::Interrupted => (&theme::STOP, "Stopped"),
-        DisplayState::Working | DisplayState::Unknown => (&theme::DOT, "Working"),
-        // `view` draws these elsewhere, and a closed lead leaves the model.
-        DisplayState::Error | DisplayState::Done | DisplayState::Closed => (&theme::DOT, "Working"),
-    };
     let stopped = lead.display_state == DisplayState::Interrupted;
-    let mut out = col()
-        .key("focus-lead")
-        .w_full()
-        .child(kind_line(glyph, word, &model::lead_handle(lead), lead.cost, p))
-        .child(title(model::label(lead), p));
+    let mut out = col().key("focus-lead").w_full();
     if lead.created_at > 0 {
         out = out.child(kvline("Started", &clock(lead.created_at), p));
     }
@@ -367,15 +350,7 @@ fn receipt_row(text_: &str, state: ReceiptState, p: &Palette) -> El {
         }))
 }
 
-/// A lead the chief closed itself, opened from home, read-only (the mock's `viewDone` on a
-/// closed lead): its brief, cost and what it reported, then Touched. The server drops a closed
-/// lead's changes, so its PR chips take their state from `lead.artifacts`.
 pub fn closed(s: &State, lead: &Lead, p: &Palette) -> El {
-    let word = if lead.closed_by == "chief" { "Closed by the chief" } else { "Closed" };
     let prs = || s.artifacts(lead).map(crate::touched::prs).unwrap_or_default();
-    col()
-        .key("focus-closed")
-        .w_full()
-        .child(super::review::reported(s, lead, "closed-result", word, word, &prs, p))
-        .children(super::touched::touched(s, lead, p))
+    col().key("focus-closed").w_full().child(super::review::reported(s, lead, "closed-result", &prs, p))
 }

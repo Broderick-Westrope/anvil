@@ -29,9 +29,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now'));
 -- name: GetSubagentCall :one
 SELECT * FROM subagent_calls WHERE id = ? LIMIT 1;
 
+-- name: ListSubagentCallsByID :many
+SELECT * FROM subagent_calls WHERE id IN (sqlc.slice(ids));
+
 -- name: ListSubagentCallResults :many
 SELECT result FROM subagent_calls
 WHERE session_id = ? AND result != ''
+ORDER BY created_at, rowid;
+
+-- name: ListSubagentCalls :many
+SELECT * FROM subagent_calls
+WHERE session_id = ?
 ORDER BY created_at, rowid;
 
 -- name: AddSessionCost :execrows
