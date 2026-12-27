@@ -64,6 +64,8 @@ type questionDismissParams struct {
 	Reason string `json:"reason" description:"Why it needs no answer: the lead is told, or for your own ask, his record keeps it"`
 }
 
+// AskChiefResponseMetadata is an ask_chief result's metadata: the question
+// the call filed, which the serve window reads to settle its ask.
 type AskChiefResponseMetadata struct {
 	QuestionID int64 `json:"question_id"`
 }
