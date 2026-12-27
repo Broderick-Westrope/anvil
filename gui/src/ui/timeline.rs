@@ -149,16 +149,12 @@ impl View<'_> {
     fn marker(&self, marker: &Marker) -> El {
         let p = self.p;
         let key = format!("tl-run-{}", marker.run);
-        let mut out = col()
+        col()
             .key(key.clone())
             .w_full()
             .pt(12.0)
             .gap(2.0)
-            .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
-        if marker.by.is_some() && !marker.line.is_empty() {
-            out = out.child(clipped(text(marker.line.clone()).key(format!("{key}/line")).font(sans(13.0, 400.0)).color(p.ink3)).w_full());
-        }
-        out
+            .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)))
     }
 
     fn earlier(&self, marker: &Marker) -> El {

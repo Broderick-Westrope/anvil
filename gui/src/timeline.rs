@@ -769,7 +769,7 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     }
     if start == 0 && whole && role(opener) == Role::Human {
         let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
-        return Some(Marker { run: 1, by: None, at, line: readable::first_line(&text_of(opener)), continued: false });
+        return Some(Marker { run: 1, by: None, at, line: String::new(), continued: false });
     }
     if !new_run(messages, start) {
         return None;
@@ -779,10 +779,10 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
     let opened_before = !runs[run].opener_id.is_empty() && runs[run].opener_id != opener.id;
     Some(match injections(opener).find(|inj| inj.kind == "resume") {
-        Some(inj) => Marker { by: Opener::of(Some(&runs[run]), Some(inj)), line: readable::first_line(&inj.text), ..marker },
+        Some(inj) => Marker { by: Opener::of(Some(&runs[run]), Some(inj)), ..marker },
         None if start == 0 && opened_before => return None,
         None if start == 0 => Marker { continued: true, ..marker },
-        None => Marker { line: readable::first_line(&text_of(opener)), ..marker },
+        None => marker,
     })
 }
 
@@ -1355,11 +1355,11 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert_eq!(
             turns[0].marker,
-            Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into(), continued: false })
+            Some(Marker { run: 1, by: None, at: 1_000_000, line: String::new(), continued: false })
         );
         assert_eq!(
             turns[1].marker,
-            Some(Marker { run: 2, by: Some(Opener::Chief), at: 2_005_000, line: "Promote the rule to an error".into(), continued: false })
+            Some(Marker { run: 2, by: Some(Opener::Chief), at: 2_005_000, line: String::new(), continued: false })
         );
         assert_eq!(texts(&turns[1].head), ["The chief: Promote the rule to an error\nonce the backlog is under five"]);
     }
@@ -2271,7 +2271,8 @@ mod tests {
             let time = |minutes: i64| crate::ui::clock(crate::fixture::NOW - minutes * 60_000);
             assert!(all.contains(&format!("Run 1 · {}", time(120))), "{all:?}");
             assert!(all.contains(&format!("Run 2 · resumed by the chief · {}", time(40))), "{all:?}");
-            assert!(all.iter().any(|t| t.starts_with("Brodie wants `gate-owner` to be an error")), "the resume's first line");
+            assert!(rt.find("tl-prompt-m15-The chief").is_some(), "what the chief resumed it with");
+            assert!(rt.find("tl-run-2/line").is_none(), "the marker doesn't repeat the prompt under it");
             assert!(all.iter().any(|t| t.starts_with("Four gates lack an owner now")), "the latest text shows: {all:?}");
         }
 
