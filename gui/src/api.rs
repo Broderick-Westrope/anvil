@@ -833,7 +833,14 @@ mod tests {
         let message = std::fs::read_to_string(format!("{root}message.go")).unwrap();
         assert!(message.contains(r#"injectionType           partType = "injection""#), "the injection part's type tag moved");
         let injection = std::fs::read_to_string(format!("{root}injection.go")).unwrap();
-        for tag in [r#"json:"source""#, r#"json:"kind""#, r#"json:"text""#, r#"json:"call_id""#, r#"json:"question_id,omitempty""#, r#"json:"by_user,omitempty""#] {
+        for tag in [
+            r#"json:"source""#,
+            r#"json:"kind""#,
+            r#"json:"text""#,
+            r#"json:"call_id""#,
+            r#"json:"question_id,omitempty""#,
+            r#"json:"by_user,omitempty""#,
+        ] {
             assert!(injection.contains(tag), "InjectionContent lost {tag}");
         }
         for kind in [r#"InjectionKindResume InjectionKind = "resume""#, r#"InjectionSourceHuman        InjectionSource = "human""#] {

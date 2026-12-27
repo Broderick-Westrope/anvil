@@ -79,8 +79,7 @@ impl Timeline {
 
     pub fn take_newest(&mut self, window: BranchWindow) -> Vec<String> {
         let held = std::mem::take(&mut self.messages);
-        let newer: BTreeSet<String> =
-            self.changed_at.iter().filter(|(_, at)| **at > self.read_at).map(|(id, _)| id.clone()).collect();
+        let newer: BTreeSet<String> = self.changed_at.iter().filter(|(_, at)| **at > self.read_at).map(|(id, _)| id.clone()).collect();
         let (messages, kept_earlier, recut) = merge_newest(held, self.loaded, window.messages, &newer);
         if !kept_earlier {
             self.has_earlier = window.has_earlier;
@@ -2390,7 +2389,12 @@ mod tests {
         #[test]
         fn an_ask_answered_after_it_left_the_newest_window_settles_from_its_question() {
             let mut rt = gate_loaded();
-            let ask = |state: &str| crate::api::BranchAsk { tool_call_id: "c-ask".into(), question_id: 71, state: state.into(), ..Default::default() };
+            let ask = |state: &str| crate::api::BranchAsk {
+                tool_call_id: "c-ask".into(),
+                question_id: 71,
+                state: state.into(),
+                ..Default::default()
+            };
             let mut win = window(vec![message("m1", "lead-gate", 10, "Mapping")], false).unwrap();
             win.asks = vec![ask("open")];
             feed(&mut rt, vec![Update::Timeline { lead: "lead-gate".into(), before: None, window: Some(win) }]);

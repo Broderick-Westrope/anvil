@@ -166,23 +166,25 @@ impl View<'_> {
     fn marker(&self, marker: &Marker) -> El {
         let p = self.p;
         let key = format!("tl-run-{}", marker.run);
+        let heading = marker.heading(&clock_on(marker.at, self.s.wall()));
         col()
             .key(key.clone())
             .w_full()
             .pt(12.0)
             .gap(2.0)
-            .child(prose(text(marker.heading(&clock_on(marker.at, self.s.wall()))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)))
+            .child(prose(text(heading).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)))
     }
 
     fn earlier(&self, marker: &Marker) -> El {
         let p = self.p;
         let key = format!("tl-run-{}", marker.run);
+        let heading = marker.heading(&clock_on(marker.at, self.s.wall()));
         let out = col()
             .key(key.clone())
             .w_full()
             .pt(12.0)
             .gap(2.0)
-            .child(prose(text(marker.heading(&clock_on(marker.at, self.s.wall()))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
+            .child(prose(text(heading).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
         if marker.line.is_empty() {
             return out;
         }
