@@ -245,9 +245,14 @@ impl View<'_> {
         }
         let steps = timeline::specialist_session(tool, tool.from).map(|session| self.steps(&key, &session));
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
-        if let Some(holder) = tool.holder.filter(|m| m.trimmed) {
-            let note = if self.t.fetching.contains(&holder.id) { timeline::READING_WHOLE } else { timeline::UNREAD_WHOLE };
+        let trimmed = tool.trimmed();
+        if !trimmed.is_empty() {
+            let reading = trimmed.iter().any(|id| self.t.fetching.contains(*id));
+            let note = if reading { timeline::READING_WHOLE } else { timeline::UNREAD_WHOLE };
             detail = detail.child(quiet(&format!("{key}/whole"), note, p));
+            if reading {
+                return col().key(format!("{key}/open")).w_full().gap(6.0).child(line).children(steps).child(detail);
+            }
         }
         for (at, (name, part)) in timeline::detail(tool).into_iter().enumerate() {
             detail = detail.child(text(name).key(format!("{key}/label-{at}")).font(sans(12.0, 600.0)).color(p.ink3));

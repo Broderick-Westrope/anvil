@@ -259,16 +259,23 @@ impl State {
         t.changed();
     }
 
-    /// Opens or shuts a tool row. Opening one whose result `message.branch_path` trimmed reads
-    /// that message whole with `message.get`, once; opening a specialist's reads the newest
-    /// window of its own session, once.
+    /// Opens or shuts a tool row. Opening one whose call or result `message.branch_path` trimmed
+    /// reads that message whole with `message.get`, once; opening a specialist's reads the
+    /// newest window of its own session, once.
     pub fn toggle_tool(&mut self, call_id: &str) {
         let key = tool_key(call_id);
         self.toggle_fold(&key);
         let Some(t) = self.timeline.as_ref().filter(|t| t.open.contains(&key)) else { return };
         let held = || t.messages.iter().chain(t.specialists.values().flat_map(|steps| &steps.messages));
-        let holder = held().find(|m| m.trimmed && m.parts.iter().any(|part| matches!(part, Part::ToolResult(r) if r.tool_call_id == call_id)));
-        let whole = holder.map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id));
+        let holds = |m: &Message| {
+            m.parts.iter().any(|part| match part {
+                Part::ToolResult(r) => r.tool_call_id == call_id,
+                Part::ToolCall(call) => call.id == call_id,
+                _ => false,
+            })
+        };
+        let whole: Vec<String> =
+            held().filter(|m| m.trimmed && holds(m)).map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id)).collect();
         let result = held().flat_map(|m| &m.parts).find_map(|part| match part {
             Part::ToolResult(r) if r.tool_call_id == call_id => Some(r),
             _ => None,
@@ -280,12 +287,12 @@ impl State {
                     _ => None,
                 })
             })
-            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from }, from))
+            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }, from))
             .filter(|session| !t.specialists.contains_key(session));
         let lead = t.lead.clone();
         let Some((_, chief, _)) = self.timeline_lead() else { return };
         let Some(socket) = self.model.chief_socket(&chief) else { return };
-        if let Some(id) = whole {
+        for id in whole {
             let call = Call { socket: socket.clone(), method: "message.get".into(), params: json!({"id": id}) };
             self.actions.read(call, Read::Whole { lead: lead.clone(), id: id.clone() });
             if let Some(t) = self.timeline.as_mut() {
@@ -442,7 +449,8 @@ pub enum Item<'a> {
 }
 
 /// A tool call with its result, the message holding that result (which `message.branch_path` may
-/// have trimmed), whether it still runs, and the ID of the message holding the call.
+/// have trimmed), whether it still runs, the ID of the message holding the call, and whether
+/// that message came trimmed (a large input left `{}`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool<'a> {
     pub call: &'a ToolCall,
@@ -450,6 +458,16 @@ pub struct Tool<'a> {
     pub holder: Option<&'a Message>,
     pub running: bool,
     pub from: &'a str,
+    pub from_trimmed: bool,
+}
+
+impl Tool<'_> {
+    /// The IDs of the trimmed messages its detail needs whole: its call's, then its result's.
+    pub fn trimmed(&self) -> Vec<&str> {
+        let call = self.from_trimmed.then_some(self.from);
+        let result = self.holder.filter(|m| m.trimmed).map(|m| m.id.as_str());
+        call.into_iter().chain(result).collect()
+    }
 }
 
 impl Tool<'_> {
@@ -725,6 +743,7 @@ fn turn<'a>(
                                 holder: found.map(|(_, m)| *m),
                                 running: found.is_none() && !ended && running,
                                 from: id,
+                                from_trimmed: message.trimmed,
                             }));
                         }
                         _ => {}
@@ -1246,7 +1265,7 @@ mod tests {
     }
 
     fn tool_of<'a>(call: &'a ToolCall, result: Option<&'a ToolResult>) -> Tool<'a> {
-        Tool { call, result, holder: None, running: false, from: "" }
+        Tool { call, result, holder: None, running: false, from: "", from_trimmed: false }
     }
 
     fn a_call(name: &str, input: Value) -> ToolCall {
@@ -1576,6 +1595,34 @@ mod tests {
             assert_eq!(first.parts[0], crate::api::Part::Text("Mapped the gates".into()), "an update replaces the held copy");
             feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Deleted("m2".into()) }]);
             assert_eq!(held(&rt), ["m1"]);
+        }
+
+        #[test]
+        fn opening_a_row_whose_call_came_trimmed_reads_it_whole_before_drawing_its_detail() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let call = json!({"id": "m1", "role": "assistant", "session_id": "lead-lint", "created_at": 10, "trimmed": true, "parts": [
+                {"type": "tool_call", "data": {"id": "c1", "name": "edit", "input": "{}", "finished": true}}]});
+            let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "parts": [
+                {"type": "tool_result", "data": {"tool_call_id": "c1", "name": "edit", "content": "Edited"}}]});
+            let mut win = window(vec![call.clone(), result], false).unwrap();
+            win.runs = vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }];
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(win) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.get"), [(CHIEF.to_string(), json!({"id": "m1"}))]);
+            let texts = |rt: &rune::Runtime<State>| -> Vec<String> { rt.elements().into_iter().filter_map(|e| e.text).collect() };
+            assert!(texts(&rt).contains(&super::super::READING_WHOLE.to_string()));
+            assert!(rt.find("tl-tool-c1/part-1").is_none(), "no diff drawn from the trimmed input");
+            let mut whole = call;
+            whole["trimmed"] = json!(false);
+            whole["parts"][0]["data"]["input"] = json!(json!({"file_path": "/w/a.go", "old_string": "warn", "new_string": "error"}).to_string());
+            feed(
+                &mut rt,
+                vec![Update::Whole { lead: "lead-lint".into(), id: "m1".into(), message: Some(serde_json::from_value(whole).unwrap()) }],
+            );
+            assert!(rt.find("tl-tool-c1/part-1").is_some(), "the diff, once whole");
+            assert!(!texts(&rt).contains(&super::super::READING_WHOLE.to_string()));
         }
 
         #[test]
