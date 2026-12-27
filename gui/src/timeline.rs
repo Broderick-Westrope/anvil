@@ -25,6 +25,12 @@ pub const LIMIT: usize = 200;
 /// `maxWindowToolOutput`, so a streamed copy is cut as a window's is.
 pub const SHUT_OUTPUT: usize = 4096;
 
+/// The host's `maxWindowToolMetadata`, `maxWindowToolInput` and `maxWindowInputField`: a held
+/// copy of a shut row drops bigger metadata, and keeps a bigger input's short fields.
+const SHUT_METADATA: usize = 1024;
+const SHUT_INPUT: usize = 4096;
+const SHUT_INPUT_FIELD: usize = 512;
+
 pub const CALL_SETTLE: f64 = 0.5;
 
 pub const STEPS_EVERY: f64 = 5.0;
@@ -243,15 +249,48 @@ fn merge_newest(
 fn cut_outputs(message: &mut Message) -> bool {
     let mut cut = false;
     for part in &mut message.parts {
-        if let Part::ToolResult(r) = part
-            && r.content.len() > SHUT_OUTPUT
-        {
-            let at = (0..=SHUT_OUTPUT).rev().find(|at| r.content.is_char_boundary(*at)).unwrap_or(0);
-            r.content.truncate(at);
-            cut = true;
+        match part {
+            Part::ToolResult(r) => {
+                if r.content.len() > SHUT_OUTPUT {
+                    truncate_at_char(&mut r.content, SHUT_OUTPUT);
+                    cut = true;
+                }
+                if r.metadata.len() > SHUT_METADATA {
+                    r.metadata.clear();
+                    cut = true;
+                }
+            }
+            Part::ToolCall(call) if call.input.len() > SHUT_INPUT => {
+                call.input = cut_input(&call.input, if call.name == "ask_chief" { "question" } else { "" });
+                cut = true;
+            }
+            _ => {}
         }
     }
     cut
+}
+
+fn truncate_at_char(text: &mut String, max: usize) {
+    let at = (0..=max).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+    text.truncate(at);
+}
+
+/// The host's `trimInput`: each field but `keep` whose JSON is over `SHUT_INPUT_FIELD` bytes
+/// is cut, a string to that many bytes and an array or object emptied.
+fn cut_input(input: &str, keep: &str) -> String {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(input) else { return "{}".into() };
+    for (_, value) in fields.iter_mut().filter(|(key, _)| *key != keep) {
+        if value.to_string().len() <= SHUT_INPUT_FIELD {
+            continue;
+        }
+        match value {
+            serde_json::Value::String(text) => truncate_at_char(text, SHUT_INPUT_FIELD),
+            serde_json::Value::Array(items) => items.clear(),
+            serde_json::Value::Object(inner) => inner.clear(),
+            _ => {}
+        }
+    }
+    serde_json::Value::Object(fields).to_string()
 }
 
 fn prepend(earlier: Vec<Message>, mut held: Vec<Message>) -> Vec<Message> {
@@ -880,6 +919,52 @@ mod tests {
         open.put(output());
         assert_eq!(content(&open), long);
         assert!(!open.messages[0].trimmed);
+    }
+
+    #[test]
+    fn a_streamed_outputs_big_metadata_is_dropped_as_a_window_drops_it() {
+        let mut part = result("c1", "edit", "Edited", false, 0);
+        part["data"]["metadata"] = json!("m".repeat(1025));
+        let mut t = Timeline::new("lead-tally");
+        t.put(msg("m3", "tool", "message", 1_011, vec![part]));
+        assert!(matches!(&t.messages[0].parts[0], Part::ToolResult(r) if r.metadata.is_empty()));
+        assert!(t.messages[0].trimmed);
+        let mut small = result("c2", "bash", "ok", false, 0);
+        small["data"]["metadata"] = json!("m".repeat(1024));
+        t.put(msg("m4", "tool", "message", 1_012, vec![small]));
+        assert!(matches!(&t.messages[1].parts[0], Part::ToolResult(r) if r.metadata.len() == 1024));
+        assert!(!t.messages[1].trimmed);
+    }
+
+    #[test]
+    fn a_streamed_calls_big_input_keeps_its_short_fields_as_a_window_does() {
+        let input = json!({"file_path": "/w/a.go", "content": format!("{}é{}", "x".repeat(511), "y".repeat(5000)),
+            "edits": vec!["e".repeat(600)], "opts": {"k": "v".repeat(600)}, "n": 3});
+        let mut t = Timeline::new("lead-tally");
+        t.put(msg("m2", "assistant", "message", 1_010, vec![call("c1", "write", input)]));
+        let Part::ToolCall(held) = &t.messages[0].parts[0] else { panic!() };
+        let got: Value = serde_json::from_str(&held.input).unwrap();
+        assert_eq!(got, json!({"file_path": "/w/a.go", "content": "x".repeat(511), "edits": [], "opts": {}, "n": 3}));
+        assert!(t.messages[0].trimmed);
+    }
+
+    #[test]
+    fn a_streamed_ask_keeps_its_question_whole() {
+        let question = "q".repeat(5000);
+        let mut t = Timeline::new("lead-tally");
+        t.put(msg("m2", "assistant", "message", 1_010, vec![call("c1", "ask_chief", json!({"question": question}))]));
+        let Part::ToolCall(held) = &t.messages[0].parts[0] else { panic!() };
+        assert_eq!(serde_json::from_str::<Value>(&held.input).unwrap(), json!({"question": question}));
+    }
+
+    #[test]
+    fn a_streamed_calls_small_input_is_kept_whole() {
+        let input = json!({"command": "c".repeat(4000)});
+        let mut t = Timeline::new("lead-tally");
+        t.put(msg("m2", "assistant", "message", 1_010, vec![call("c1", "bash", input.clone())]));
+        let Part::ToolCall(held) = &t.messages[0].parts[0] else { panic!() };
+        assert_eq!(held.input, input.to_string());
+        assert!(!t.messages[0].trimmed);
     }
 
     #[test]
