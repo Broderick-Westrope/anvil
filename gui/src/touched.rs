@@ -412,6 +412,24 @@ mod tests {
     }
 
     #[test]
+    fn a_working_lead_shows_every_pr_since_its_card_shows_none() {
+        let mut rt = runtime(gate());
+        let lead = json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",
+            "label": "Map deploy-gate owners from CODEOWNERS", "display_state": "working", "last_activity_at": crate::fixture::NOW,
+            "result": "Opened https://github.com/example/docs/pull/7",
+            "changes": [{"repo": "/w/gate", "worktree": "/w/gate", "pr": {"number": 412, "url": "https://github.com/example/gate/pull/412", "state": "open"}}]});
+        let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-gate".into(), data: lead, ..Default::default() };
+        rt.state.model.apply(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/gate/owners.go"]);
+        artifacts["changes"] = json!([{"repo": "/w/gate", "worktree": "/w/gate",
+            "pr": {"number": 412, "url": "https://github.com/example/gate/pull/412", "state": "open"}}]);
+        artifacts["prs"] = json!([{"number": 7, "url": "https://github.com/example/docs/pull/7", "state": "open"}]);
+        feed(&mut rt, "lead-gate", Some(artifacts));
+        assert_eq!(chip_names(&rt, "touched-pr"), ["PR #412", "PR #7"]);
+    }
+
+    #[test]
     fn touched_says_its_reading_until_the_first_reply() {
         let mut rt = runtime(tidepool());
         assert!(!touched(&rt, "lead-tidepool"), "nothing before the read");

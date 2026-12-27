@@ -13,7 +13,15 @@ use crate::paths;
 use crate::reading::{self, ReadItem, Reading};
 use crate::theme::{Palette, mono, sans};
 
-pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
+/// What the card above Touched shows of the lead's PRs: its report's chips, and the review
+/// card's changes.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq)]
+pub(super) struct OnCard {
+    pub report: bool,
+    pub changes: bool,
+}
+
+pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Option<El> {
     let (artifacts, failed) = (s.artifacts(lead), s.artifacts_failed(lead));
     if artifacts.is_none() && !failed && !s.artifacts_reading(lead) {
         return None;
@@ -22,6 +30,7 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let key = format!("touched-{}", lead.session_id);
     let on_card: Vec<String> = lead.changes.iter().filter_map(|change| change.pr.as_ref().map(|pr| pr.url.clone())).collect();
     let deps = (
+        shown,
         lead.result.clone(),
         s.linking().version,
         s.artifacts_replies(lead),
@@ -40,10 +49,10 @@ pub(super) fn touched(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         };
         let home = &s.linking().home_dir;
         let reading = Reading::of(lead.result.trim(), home);
-        let on_card = reading::change_prs(&lead.changes);
+        let on_card = if shown.changes { reading::change_prs(&lead.changes) } else { Vec::new() };
         let in_report = |pr: &PullRequest| {
             let url = pr.url.trim_end_matches('/');
-            reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url)))
+            (shown.report && reading.items.iter().any(|item| matches!(item, ReadItem::Pr(link) if link.url.eq_ignore_ascii_case(url))))
                 || on_card.iter().any(|shown| shown.url.trim_end_matches('/').eq_ignore_ascii_case(url))
         };
         let prs = crate::touched::prs(artifacts);

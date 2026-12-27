@@ -2,6 +2,7 @@ use rune::{El, Icon, Span, Tx, col, el, icon, memo, rich, row, text};
 
 use super::fit::prose;
 use super::sheet::{keyed_title, shows_cost};
+use super::touched::OnCard;
 use crate::api::{DisplayState, Lead};
 use crate::app::State;
 use crate::model;
@@ -10,17 +11,19 @@ use crate::theme::{self, Palette, sans};
 
 pub fn page(s: &State, lead: &Lead, closed: bool, beside: bool, p: &Palette) -> El {
     let card = if closed { super::lead::closed(s, lead, p) } else { super::lead::view(s, lead, p) };
-    layout(s, lead, header(s, lead, "focus", p), card, beside, p)
+    let done = !closed && lead.display_state == DisplayState::Done;
+    let shown = OnCard { report: closed || done, changes: done };
+    layout(s, lead, header(s, lead, "focus", p), card, shown, beside, p)
 }
 
 pub fn around(s: &State, lead: &Lead, card: El, beside: bool, p: &Palette) -> El {
     let live = matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted);
     let card = if live { col().key("lead-cards").w_full().child(card).child(super::lead::view(s, lead, p).mt(24.0)) } else { card };
-    layout(s, lead, header(s, lead, "lead", p), card, beside, p)
+    layout(s, lead, header(s, lead, "lead", p), card, OnCard::default(), beside, p)
 }
 
-fn layout(s: &State, lead: &Lead, header: El, card: El, beside: bool, p: &Palette) -> El {
-    let touched = super::touched::touched(s, lead, p);
+fn layout(s: &State, lead: &Lead, header: El, card: El, shown: OnCard, beside: bool, p: &Palette) -> El {
+    let touched = super::touched::touched(s, lead, shown, p);
     let timeline = super::timeline::timeline(s, lead, p);
     if !beside {
         return col().key("lead-page").w_full().child(header).children(touched).child(card).children(timeline);
