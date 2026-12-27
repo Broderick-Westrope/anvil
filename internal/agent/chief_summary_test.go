@@ -405,8 +405,11 @@ func TestAChiefOnTheHourCacheSummarisesWarmHalfAnHourAfterATurn(t *testing.T) {
 	require.NoError(t, a.Summarize(t.Context(), sess.ID, nil))
 
 	calls := model.recorded()
-	summary := calls[len(calls)-1]
-	require.Contains(t, textOf(summary.Prompt[len(summary.Prompt)-1]), "<compaction_request>")
+	idx := slices.IndexFunc(calls, func(call fantasy.Call) bool {
+		return len(call.Prompt) > 0 && strings.Contains(textOf(call.Prompt[len(call.Prompt)-1]), "<compaction_request>")
+	})
+	require.GreaterOrEqual(t, idx, 0, "the run's title call can land after the summary, so find the summary by its request")
+	summary := calls[idx]
 	require.Equal(t, hourCacheTTL, summary.Headers[hourCacheHeader])
 	require.NotEmpty(t, markedMessages(summary.Prompt))
 }
