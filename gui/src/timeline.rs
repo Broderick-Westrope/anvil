@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     fn run(call_id: &str, at: i64) -> Run {
-        Run { call_id: call_id.into(), kind: "new".into(), state: "completed".into(), created_at: at, finished_at: 0, cost: 0.0 }
+        Run { call_id: call_id.into(), kind: "new".into(), state: "completed".into(), created_at: at, ..Run::default() }
     }
 
     fn texts(items: &[Item]) -> Vec<String> {

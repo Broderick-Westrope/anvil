@@ -573,7 +573,8 @@ pub struct Messages {
 
 /// The result of `message.branch_path {session_id, limit, before}`: a window of a session's
 /// branch, oldest first, starting where a turn starts; whether older messages come before it;
-/// and the session's calls (runs), each a task call that started or resumed it.
+/// the session's calls (runs), each a task call that started or resumed it; and the window's
+/// `ask_chief` calls, each with the question it filed.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BranchWindow {
@@ -581,9 +582,13 @@ pub struct BranchWindow {
     pub seq: String,
     pub has_earlier: bool,
     pub runs: Vec<Run>,
+    pub asks: Vec<BranchAsk>,
 }
 
-/// One call of a lead: `kind` new or resume. Times are Unix seconds; `finished_at` 0 while it runs.
+/// One call of a lead: `kind` new or resume, and the message that opened it (`opener_id`, the
+/// first 300 characters of the brief or resume prompt as `opener_text`, the injection's `source`,
+/// empty for the first run, and whether Brodie wrote it). Times are Unix seconds; `finished_at` 0
+/// while it runs.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Run {
@@ -593,6 +598,23 @@ pub struct Run {
     pub created_at: i64,
     pub finished_at: i64,
     pub cost: f64,
+    pub opener_id: String,
+    pub opener_text: String,
+    pub source: String,
+    pub by_user: bool,
+    pub opened_at: i64,
+}
+
+/// An `ask_chief` call in a branch window and the question it filed: `state` open, proposed,
+/// answered or dismissed, with the answer and whether Brodie gave it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchAsk {
+    pub tool_call_id: String,
+    pub question_id: i64,
+    pub state: String,
+    pub answer: String,
+    pub by_user: bool,
 }
 
 /// The result of `lead.message`: `steer` when the running lead got it, `chief` when its chief
@@ -766,8 +788,28 @@ mod tests {
                 state: "completed".into(),
                 created_at: 1000,
                 finished_at: 2000,
-                cost: 0.5
+                cost: 0.5,
+                ..Run::default()
             }]
+        );
+    }
+
+    #[test]
+    fn a_branch_window_decodes_each_runs_opener_and_its_asks() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "runs": [{"call_id": "call-2", "kind": "resume", "opener_id": "m40", "opener_text": "Promote the rule",
+                "source": "orchestrator", "by_user": true, "opened_at": 2005}],
+            "asks": [{"tool_call_id": "c-ask", "question_id": 12, "state": "answered", "answer": "Yes", "by_user": true}]
+        }))
+        .unwrap();
+        let run = &window.runs[0];
+        assert_eq!(
+            (run.opener_id.as_str(), run.opener_text.as_str(), run.source.as_str(), run.by_user, run.opened_at),
+            ("m40", "Promote the rule", "orchestrator", true, 2005)
+        );
+        assert_eq!(
+            window.asks,
+            [BranchAsk { tool_call_id: "c-ask".into(), question_id: 12, state: "answered".into(), answer: "Yes".into(), by_user: true }]
         );
     }
 
