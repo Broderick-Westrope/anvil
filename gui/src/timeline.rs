@@ -2911,10 +2911,11 @@ mod tests {
             assert!(all.contains(&format!("Run 2 · resumed by the chief · {}", time(40))), "{all:?}");
             assert!(!all.iter().any(|t| t.contains("(continued)")), "{all:?}");
             for run in [1, 2] {
-                assert!(rt.find(&format!("tl-run-{run}/earlier")).is_some(), "run {run}'s unloaded steps");
+                assert!(rt.find(&format!("tl-run-{run}/earlier")).is_none(), "run {run}'s marker reads nothing");
             }
-            assert!(rt.find("timeline-earlier").is_none(), "each marker's line reads earlier");
-            press(&mut rt, "tl-run-2/earlier");
+            let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[1]).expect(key);
+            assert!(top("timeline-earlier") > top("tl-run-2"), "one Show earlier at the edge of what's held, under the markers");
+            press(&mut rt, "timeline-earlier");
             let reads: Vec<_> =
                 rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
             assert_eq!(reads, [serde_json::json!({"session_id": "lead-lint", "limit": 200, "before": "m16"})]);

@@ -28,8 +28,9 @@ const STEPS_UNAVAILABLE: &str = "Its steps aren't available";
 const EARLIER_STEPS: &str = "Earlier steps not loaded";
 
 /// `lead`'s timeline, when the selected lead's is held: a quiet line while the first window is
-/// read or when it couldn't be, else its turns oldest first, under "Show earlier" while older
-/// messages exist. Memoised on the timeline's version, and each turn on its own
+/// read or when it couldn't be, else its turns oldest first, under the markers of runs opened
+/// before what's held and then "Show earlier" while older messages exist. Memoised on the
+/// timeline's version, and each turn on its own
 /// (`timeline::turn_version`), so a streamed message builds only its turn again.
 pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let t = s.timeline.as_ref().filter(|t| t.lead == lead.session_id)?;
@@ -46,8 +47,13 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             let words = if t.failed { "Couldn't be read" } else { "Reading…" };
             return out.child(quiet("timeline-note", words, p));
         }
-        let earlier = timeline::earlier_markers(&t.messages, &t.runs, t.has_earlier);
-        if t.has_earlier && earlier.is_empty() {
+        let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
+        let shared = (s.linking().version, running, scroll.clone(), answering);
+        let view = View { s, t, p, scroll, answering };
+        for marker in &timeline::earlier_markers(&t.messages, &t.runs, t.has_earlier) {
+            out = out.child(view.earlier(marker));
+        }
+        if t.has_earlier {
             let words = if t.reading_earlier { "Reading…" } else { "Show earlier" };
             out = out.child(
                 row()
@@ -61,12 +67,6 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
                     .child(text(words).font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
                     .on_press(super::guard(|s: &mut State, _: &mut Tx| s.show_earlier())),
             );
-        }
-        let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
-        let shared = (s.linking().version, running, scroll.clone(), answering);
-        let view = View { s, t, p, scroll, answering };
-        for marker in &earlier {
-            out = out.child(view.earlier(marker));
         }
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
             let deps = (timeline::turn_version(&turn, t), shared.clone());
@@ -180,30 +180,25 @@ impl View<'_> {
         out
     }
 
-    /// A run opened before the window: its marker, its opener's first lines, and the line that
-    /// reads the steps between it and what's held.
+    /// A run opened before the window: its marker and its opener's first lines.
     fn earlier(&self, marker: &Marker) -> El {
         let p = self.p;
         let key = format!("tl-run-{}", marker.run);
-        let mut out = col()
+        let out = col()
             .key(key.clone())
             .w_full()
             .pt(12.0)
             .gap(2.0)
             .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
-        if !marker.line.is_empty() {
-            out = out.child(col().key(format!("{key}/line")).w_full().child(rendered(
-                self.s,
-                &marker.line,
-                Look::muted(sans(13.0, 400.0).lh(19.5), p),
-                p,
-            )));
+        if marker.line.is_empty() {
+            return out;
         }
-        out.child(
-            earlier_steps(&format!("{key}/earlier"), self.t.reading_earlier, p)
-                .mt(4.0)
-                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.show_earlier())),
-        )
+        out.child(col().key(format!("{key}/line")).w_full().child(rendered(
+            self.s,
+            &marker.line,
+            Look::muted(sans(13.0, 400.0).lh(19.5), p),
+            p,
+        )))
     }
 
     fn item(&self, item: &Item) -> El {
