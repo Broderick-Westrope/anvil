@@ -400,6 +400,7 @@ func TestAChiefOnTheHourCacheSummarisesWarmHalfAnHourAfterATurn(t *testing.T) {
 	sess := newTestSession(t, env)
 	_, err := a.Run(t.Context(), SessionAgentCall{SessionID: sess.ID, Prompt: "hello"})
 	require.NoError(t, err)
+	a.WaitBackgroundJobs()
 	a.now = func() time.Time { return time.Now().Add(30 * time.Minute) }
 
 	require.NoError(t, a.Summarize(t.Context(), sess.ID, nil))
