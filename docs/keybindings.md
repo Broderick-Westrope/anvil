@@ -12,7 +12,7 @@
 | `esc` | Cancel the running turn (press twice). Queued prompts are kept and paused, never cleared; a notice says so, and the queue dialog resumes or clears them. Drilled into a subagent, it cancels only that subagent (see below). Background subagents keep running; cancel each from its drill-in. |
 | `alt+q` | Open the queue dialog (also "Edit Queue" in the palette, next to "Pause Queue" or "Resume Queue" and "Clear Queue") |
 | `ctrl+c` | Close a popup, clear the prompt, cancel the agent (keeping queued prompts, paused), or quit, in that order |
-| `ctrl+y` | Cycle yolo mode: off, auto, standard, full |
+| `ctrl+y` | Cycle yolo mode: off, auto, standard (full only with `--yolo=full`) |
 | `ctrl+q` | Cycle the bouncer: off, shadow, enforce |
 | `ctrl+b` | Toggle the sidebar |
 | `ctrl+t` (`ctrl+space`) | Toggle the to-do and queue pills |

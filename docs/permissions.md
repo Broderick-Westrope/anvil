@@ -162,7 +162,8 @@ Running with `--yolo` turns every `ask` into `allow` while still honouring
 entirely, including `deny` and `confirm` rules and the [bouncer](#bouncer).
 Be very, very careful with these.
 
-`ctrl+y` cycles yolo off, auto, standard, and full while Anvil is running.
+`ctrl+y` cycles yolo off, auto, and standard while Anvil is running; only
+`--yolo=full` sets full, and a press from full turns yolo off.
 The editor gutter shows the current level: an amber ` A ` for auto, an amber
 ` ! ` for standard and a red `!!!` for full.
 
@@ -202,8 +203,10 @@ under [yolo auto](#yolo-auto).
 ### Yolo auto
 
 `--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts,
-like Claude Code's auto mode. It approves every `ask` as standard yolo
-does, but never asks you anything: a `deny` or `confirm` rule, or an
+in the spirit of Claude Code's auto mode but without its classifier: only
+your rules (and the bouncer, if you run one) decide what's risky, so
+anything no `deny` or `confirm` rule names runs. It approves every `ask` as
+standard yolo does, but never asks you anything: a `deny` or `confirm` rule, or an
 enforcing bouncer's deny, blocks the call. The block doesn't end the turn,
 exactly as in `anvil run` above. The agent is told not to try another way,
 to carry on with the rest of the task, and to list the step as blocked in

@@ -119,12 +119,24 @@ func TestEditorPromptRefreshesOnCycle(t *testing.T) {
 	require.Equal(t, []string{" ◇  ", " A  "}, gutter(m, true)[:2])
 	m.cycleYoloLevel()
 	require.Equal(t, []string{" ◇  ", " !  "}, gutter(m, true)[:2])
-	m.cycleYoloLevel()
-	require.Equal(t, []string{" ◇  ", "!!! "}, gutter(m, true)[:2])
 	m.cycleBouncerMode()
 	m.cycleBouncerMode()
 	m.cycleYoloLevel()
 	require.Equal(t, "  > ", gutter(m, true)[0])
+}
+
+func TestCycleYoloLevelNeverReachesFull(t *testing.T) {
+	t.Parallel()
+	ws := &testWorkspace{}
+	m := newPromptTestUI(t, ws)
+	var seen []config.YoloLevel
+	for range 4 {
+		seen = append(seen, m.cycleYoloLevel())
+	}
+	require.Equal(t, []config.YoloLevel{config.YoloAuto, config.YoloStandard, config.YoloOff, config.YoloAuto}, seen)
+
+	ws.yolo = config.YoloFull
+	require.Equal(t, config.YoloOff, m.cycleYoloLevel(), "a press leaves full, which only --yolo=full sets")
 }
 
 func TestModePlaceholder(t *testing.T) {
