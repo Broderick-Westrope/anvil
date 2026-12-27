@@ -576,10 +576,11 @@ impl State {
             held().filter(|m| m.trimmed && holds(m)).map(|m| m.id.clone()).filter(|id| !t.fetching.contains_key(id)).collect();
         let clock = self.clock;
         let t = self.timeline.as_mut().expect("held");
-        if let Some(task) = t.tasks.get(call_id).filter(|task| task.state == RUNNING)
+        if let Some(task) = t.tasks.get(call_id)
             && let Some(steps) = t.specialists.get_mut(&task.call_id).filter(|steps| !steps.reading)
+            && (task.state == RUNNING || steps.failed)
         {
-            (steps.reread_at, steps.ticking) = (Some(clock), true);
+            (steps.reread_at, steps.ticking) = (Some(clock), task.state == RUNNING);
         }
         self.fetch_whole(whole);
         self.reread_steps();
@@ -2596,6 +2597,21 @@ mod tests {
             rt.frame(super::super::STEPS_EVERY + 0.1);
             rt.frame(1.0 / 60.0);
             assert_eq!(branch_reads(&rt).len(), 2, "not once its row is shut");
+        }
+
+        #[test]
+        fn a_specialists_failed_steps_read_is_tried_again_when_its_row_is_reopened() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            assert_eq!(branch_reads(&rt).len(), 1);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                s.steps_arrived("lead-lint", "m12$$c-review", None, None);
+            });
+            rt.frame(1.0 / 60.0);
+            press(&mut rt, "tl-tool-c-review");
+            press(&mut rt, "tl-tool-c-review");
+            assert_eq!(branch_reads(&rt).len(), 2, "reopening reads its steps again");
         }
 
         #[test]
