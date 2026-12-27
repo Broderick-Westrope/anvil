@@ -451,6 +451,20 @@ mod tests {
     }
 
     #[test]
+    fn a_done_leads_question_page_shows_its_commits_and_recorded_since_no_review_card_does() {
+        let mut rt = runtime(Target::Question(41));
+        lead_changed(&mut rt, "lead-retry", "pipeline-retry", "done", crate::fixture::NOW);
+        dwell(&mut rt);
+        let mut artifacts = files(&["/w/retry/runner.go"]);
+        artifacts["changes"] = json!([{"repo": "/w/retry", "worktree": "/w/retry",
+            "commits": [{"sha": "4be1c0d9e8f7", "subject": "Cap retries", "pushed": true}]}]);
+        artifacts["recorded"] = json!([{"repo": "/w/notes", "worktree": "/w/notes", "files": [{"path": "retry.md"}]}]);
+        feed(&mut rt, "lead-retry", Some(artifacts));
+        assert!(rt.find("touched-change-0/commits").is_some(), "{:?}", texts(&rt));
+        assert!(rt.find("touched-recorded").is_some());
+    }
+
+    #[test]
     fn a_working_lead_shows_every_pr_since_its_card_shows_none() {
         let mut rt = runtime(gate());
         let lead = json!({"session_id": "lead-gate", "chief_session_id": "chief-topics", "handle": "gate-owners",

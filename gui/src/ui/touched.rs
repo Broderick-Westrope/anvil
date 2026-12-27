@@ -5,7 +5,7 @@ use rune::{El, Tx, col, memo, row, text};
 
 use super::fit::clipped;
 use super::review::{commit_list, folder, read_chips};
-use crate::api::{DisplayState, Lead, PullRequest, TouchedFile};
+use crate::api::{Lead, PullRequest, TouchedFile};
 use crate::app::State;
 use crate::copy::{self, CopyItem};
 use crate::model::ChangeLook;
@@ -37,7 +37,6 @@ pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Opt
         open,
         closed_open,
         failed,
-        lead.display_state.as_str(),
         on_card,
     );
     Some(memo(key.clone(), deps, || {
@@ -63,6 +62,7 @@ pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Opt
         if live.is_empty() {
             live = std::mem::take(&mut shut);
         }
+        let reviewed = shown.changes;
         let shown = live.iter().chain(if closed_open { shut.as_slice() } else { &[] });
         let items: Vec<ReadItem> =
             shown.filter_map(|pr| reading::pr_links(&pr.url).into_iter().next().map(|(_, link)| ReadItem::Pr(link))).collect();
@@ -79,7 +79,6 @@ pub(super) fn touched(s: &State, lead: &Lead, shown: OnCard, p: &Palette) -> Opt
                 s.toggle_touched_closed()
             }));
         }
-        let reviewed = lead.display_state == DisplayState::Done;
         for (index, change) in artifacts.changes.iter().filter(|change| !reviewed && !change.commits.is_empty()).enumerate() {
             parts.push(commit_list(change, &format!("touched-change-{index}"), 0.0, p));
         }
