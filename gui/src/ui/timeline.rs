@@ -30,9 +30,22 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             return col().key(key).w_full().pt(16.0).child(quiet("timeline-note", timeline::TOO_OLD, p));
         }
         let mut out = col().key(key).w_full().child(section("Timeline", p).key("timeline-head"));
+        if !t.loaded && t.failed && !t.reading {
+            return out.child(
+                row()
+                    .key("timeline-retry")
+                    .label("Read the timeline again")
+                    .min_h(28.0)
+                    .items_center()
+                    .hover_group()
+                    .focusable(true)
+                    .press_on_return()
+                    .child(text("Couldn't be read · Retry").font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2))
+                    .on_press(super::guard(|s: &mut State, _: &mut Tx| s.retry_timeline())),
+            );
+        }
         if !t.loaded {
-            let words = if t.failed { "Couldn't be read" } else { "Reading…" };
-            return out.child(quiet("timeline-note", words, p));
+            return out.child(quiet("timeline-note", "Reading…", p));
         }
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
         let shared = (s.linking().version, running, scroll.clone(), answering);

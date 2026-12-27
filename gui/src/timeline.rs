@@ -22,6 +22,10 @@ pub const CALL_SETTLE: f64 = 0.5;
 
 pub const STEPS_EVERY: f64 = 5.0;
 
+/// How long after each failed first read the newest window is read again, seconds; the last
+/// repeats.
+pub const RETRY_AFTER: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+
 #[derive(Clone, Debug, Default)]
 pub struct Timeline {
     pub lead: String,
@@ -38,6 +42,7 @@ pub struct Timeline {
     pub questions: Vec<(i64, String)>,
     pub reading_earlier: bool,
     pub failed: bool,
+    pub failures: usize,
     pub open: BTreeSet<String>,
     /// Messages being read whole, each with the `revision` its read went at.
     pub fetching: BTreeMap<String, u64>,
@@ -283,6 +288,10 @@ impl State {
             let t = self.timeline.as_mut().expect("held");
             (t.reading, t.followed) = (reading, followed);
             t.reread_at = None;
+            if !t.loaded {
+                t.changed();
+                return true;
+            }
             return changed;
         }
         let mut timeline = Timeline::new(&lead);
@@ -291,6 +300,15 @@ impl State {
         timeline.questions = questions;
         self.timeline = Some(timeline);
         true
+    }
+
+    /// Reads the newest window again now, after a failed first read.
+    pub fn retry_timeline(&mut self) {
+        let clock = self.clock;
+        if let Some(t) = self.timeline.as_mut().filter(|t| t.failed && !t.reading) {
+            t.reread_at = Some(clock);
+            self.read_timeline();
+        }
     }
 
     pub fn timeline_due(&self) -> Option<f64> {
@@ -402,7 +420,7 @@ impl State {
             (None, Some(window)) => {
                 let seq = window.seq.clone();
                 t.reading = false;
-                t.failed = false;
+                (t.failed, t.failures) = (false, 0);
                 let recut = t.take_newest(window);
                 t.changed();
                 self.follow_from(lead, &seq);
@@ -412,6 +430,10 @@ impl State {
             (None, None) => {
                 t.reading = false;
                 t.failed = !t.loaded;
+                if t.failed {
+                    t.reread_at = Some(self.clock + RETRY_AFTER[t.failures.min(RETRY_AFTER.len() - 1)]);
+                    t.failures += 1;
+                }
             }
             (Some(before), window) => {
                 t.reading_earlier = false;
@@ -1880,6 +1902,38 @@ mod tests {
             let mut rt = runtime(Target::Closed("lead-tidepool".into()));
             rt.frame(DWELL + 0.05);
             assert_eq!(reads(&rt, "message.branch_path"), [(CHIEF.to_string(), json!({"session_id": "lead-tidepool", "limit": 200}))]);
+        }
+
+        fn fails(rt: &mut rune::Runtime<State>) {
+            feed(rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: None }]);
+        }
+
+        #[test]
+        fn a_failed_first_read_is_tried_again_after_2_5_15_then_every_30_seconds() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            for (n, wait) in [2.0, 5.0, 15.0, 30.0, 30.0].into_iter().enumerate() {
+                fails(&mut rt);
+                rt.frame(wait - 0.1);
+                assert_eq!(reads(&rt, "message.branch_path").len(), n + 1, "not before {wait}s");
+                rt.frame(0.15);
+                assert_eq!(reads(&rt, "message.branch_path").len(), n + 2, "after {wait}s");
+            }
+        }
+
+        #[test]
+        fn a_failed_first_read_says_so_and_retries_when_pressed() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            fails(&mut rt);
+            assert!(rt.find("timeline-retry").is_some(), "a retry line");
+            let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+            assert!(texts.contains(&"Couldn't be read · Retry".to_string()), "{texts:?}");
+            rt.click("timeline-retry");
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+            assert!(texts.contains(&"Reading…".to_string()), "{texts:?}");
         }
 
         #[test]
