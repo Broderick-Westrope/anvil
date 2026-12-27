@@ -661,8 +661,8 @@ func (c *coordinator) runTaskAttempts(ctx context.Context, tc *taskCall, session
 	case tc.params.Resume != nil:
 		next = tc.injection(message.InjectionContent{
 			Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, Text: tc.params.Prompt,
-			QuestionID: tc.params.question.id, QuestionSentAt: tc.params.question.sentAt, Dismissed: tc.params.question.dismissed,
-			ByUser: tc.params.answeredByUser, Answer: tc.params.question.answer,
+			QuestionID: tc.params.question.id, QuestionSentAt: tc.params.question.sentAt,
+			ByUser: tc.params.answeredByUser,
 		})
 	}
 	for {

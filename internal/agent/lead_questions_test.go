@@ -1244,11 +1244,9 @@ func (f *leadQuestionFixture) questionInjections(t *testing.T, id int64) []messa
 }
 
 type questionVerdict struct {
-	tool          string
-	input         map[string]string
-	byUser        bool
-	wantDismissed bool
-	wantAnswer    string
+	tool   string
+	input  map[string]string
+	byUser bool
 }
 
 func (v questionVerdict) send(t *testing.T, f *leadQuestionFixture, id int64) string {
@@ -1266,12 +1264,12 @@ func (v questionVerdict) send(t *testing.T, f *leadQuestionFixture, id int64) st
 }
 
 var questionVerdicts = map[string]questionVerdict{
-	"an answer":     {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}, wantAnswer: "Use main."},
-	"a user answer": {input: map[string]string{"text": "Use dev."}, byUser: true, wantAnswer: "Use dev."},
-	"a dismissal":   {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}, wantDismissed: true},
+	"an answer":     {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}},
+	"a user answer": {input: map[string]string{"text": "Use dev."}, byUser: true},
+	"a dismissal":   {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}},
 }
 
-func TestAStoppedLeadsResumeSaysWhetherItDismisses(t *testing.T) {
+func TestAStoppedLeadsResumeSaysWhetherTheUserAnswered(t *testing.T) {
 	t.Parallel()
 	for name, tc := range questionVerdicts {
 		t.Run(name, func(t *testing.T) {
@@ -1285,14 +1283,12 @@ func TestAStoppedLeadsResumeSaysWhetherItDismisses(t *testing.T) {
 			got := f.questionInjections(t, id)
 			require.Len(t, got, 1)
 			require.Equal(t, message.InjectionKindResume, got[0].Kind)
-			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
 			require.Equal(t, tc.byUser, got[0].ByUser)
-			require.Equal(t, tc.wantAnswer, got[0].Answer)
 		})
 	}
 }
 
-func TestARunningLeadsFollowUpSaysWhetherItDismisses(t *testing.T) {
+func TestARunningLeadsFollowUpSaysWhetherTheUserAnswered(t *testing.T) {
 	t.Parallel()
 	for name, tc := range questionVerdicts {
 		t.Run(name, func(t *testing.T) {
@@ -1316,9 +1312,7 @@ func TestARunningLeadsFollowUpSaysWhetherItDismisses(t *testing.T) {
 			got := f.questionInjections(t, id)
 			require.Len(t, got, 1)
 			require.Equal(t, message.InjectionKindFollowUp, got[0].Kind)
-			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
 			require.Equal(t, tc.byUser, got[0].ByUser)
-			require.Equal(t, tc.wantAnswer, got[0].Answer)
 		})
 	}
 }

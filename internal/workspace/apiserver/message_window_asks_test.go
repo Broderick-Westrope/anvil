@@ -51,7 +51,7 @@ func TestAWindowSettlesAnAskByTheQuestionItsResultNames(t *testing.T) {
 	settleQuestion(t, h, id, "answered", "the main one")
 	appendAsk(t, h, leadID, "a1", "Which pool?", id)
 	appendInjection(t, h, leadID, message.InjectionContent{
-		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, ByUser: true, Answer: "the main one",
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, ByUser: true,
 	})
 
 	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
@@ -89,7 +89,7 @@ func TestAWindowSettlesADismissedAsk(t *testing.T) {
 	settleQuestion(t, h, id, "dismissed", "already shipped")
 	appendAsk(t, h, leadID, "a1", "Ship it?", id)
 	appendInjection(t, h, leadID, message.InjectionContent{
-		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, Dismissed: true,
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id,
 	})
 
 	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})

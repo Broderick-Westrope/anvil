@@ -138,8 +138,6 @@ func (o *ownQuestions) settle(d questionDelivery) (sentAnswer, bool) {
 
 type questionDelivery struct {
 	id, sentAt int64
-	dismissed  bool
-	answer     string
 }
 
 // createQuestion asks the chief body from leadID, as this process's own.
@@ -429,7 +427,6 @@ func (c *coordinator) answerQuestion(ctx context.Context, q session.LeadQuestion
 	if byUser {
 		who = "user"
 	}
-	delivery.answer = text
 	opts := resumeOptions{question: delivery, answeredByUser: byUser}
 	resp, err := c.sendToLead(ctx, q, fmt.Sprintf("The %s answered your question q%d:\n\n%s", who, q.ID, text), opts, toolCallID)
 	if err != nil || resp.IsError {
@@ -635,7 +632,6 @@ func (c *coordinator) questionDismissTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
-			delivery.dismissed = true
 			c.publishQuestions(ctx, []int64{q.ID})
 			resp, err := refusedAsText(c.sendToLead(ctx, q, fmt.Sprintf("The chief dismissed your question q%d: %s", q.ID, params.Reason), resumeOptions{question: delivery}, call.ID))
 			if err != nil || resp.IsError {

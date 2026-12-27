@@ -61,10 +61,8 @@ type InjectionContent struct {
 	Reason string `json:"reason,omitempty"`
 	// QuestionID is the lead question the message answers, which becomes
 	// answered when the message is persisted, or dismisses.
-	QuestionID int64  `json:"question_id,omitempty"`
-	Dismissed  bool   `json:"dismissed,omitempty"`
-	ByUser     bool   `json:"by_user,omitempty"`
-	Answer     string `json:"answer,omitempty"`
+	QuestionID int64 `json:"question_id,omitempty"`
+	ByUser     bool  `json:"by_user,omitempty"`
 	// QuestionSentAt is the answer_sent_at of the answer or dismissal the
 	// message carries, which tells it from a later one to the same
 	// question. It isn't stored.
