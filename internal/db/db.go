@@ -252,6 +252,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listInstanceSessionRunnersStmt, err = db.PrepareContext(ctx, listInstanceSessionRunners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInstanceSessionRunners: %w", err)
 	}
+	if q.listLeadQuestionsStmt, err = db.PrepareContext(ctx, listLeadQuestions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLeadQuestions: %w", err)
+	}
 	if q.listMessagesBySessionStmt, err = db.PrepareContext(ctx, listMessagesBySession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListMessagesBySession: %w", err)
 	}
@@ -796,6 +799,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listInstanceSessionRunnersStmt: %w", cerr)
 		}
 	}
+	if q.listLeadQuestionsStmt != nil {
+		if cerr := q.listLeadQuestionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLeadQuestionsStmt: %w", cerr)
+		}
+	}
 	if q.listMessagesBySessionStmt != nil {
 		if cerr := q.listMessagesBySessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listMessagesBySessionStmt: %w", cerr)
@@ -1176,6 +1184,7 @@ type Queries struct {
 	listCloseBlockersStmt                       *sql.Stmt
 	listInFlightAnswersStmt                     *sql.Stmt
 	listInstanceSessionRunnersStmt              *sql.Stmt
+	listLeadQuestionsStmt                       *sql.Stmt
 	listMessagesBySessionStmt                   *sql.Stmt
 	listMessagesBySessionAndTypeStmt            *sql.Stmt
 	listNewestMessagesBySessionStmt             *sql.Stmt
@@ -1311,6 +1320,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCloseBlockersStmt:                       q.listCloseBlockersStmt,
 		listInFlightAnswersStmt:                     q.listInFlightAnswersStmt,
 		listInstanceSessionRunnersStmt:              q.listInstanceSessionRunnersStmt,
+		listLeadQuestionsStmt:                       q.listLeadQuestionsStmt,
 		listMessagesBySessionStmt:                   q.listMessagesBySessionStmt,
 		listMessagesBySessionAndTypeStmt:            q.listMessagesBySessionAndTypeStmt,
 		listNewestMessagesBySessionStmt:             q.listNewestMessagesBySessionStmt,

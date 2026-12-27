@@ -220,3 +220,19 @@ FROM sessions WHERE sessions.id = sqlc.arg(chief_session_id);
 UPDATE lead_questions SET state = sqlc.arg(state), answer = sqlc.arg(answer), dismissal = sqlc.arg(dismissal),
     resolved_at = sqlc.arg(resolved_at), updated_at = MAX(updated_at + 1, sqlc.arg(resolved_at))
 WHERE id = sqlc.arg(id) AND lead_session_id = chief_session_id AND state IN ('open', 'proposed');
+
+-- name: ListLeadQuestions :many
+SELECT
+    q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
+    CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
+    CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
+    CAST(COALESCE(l.command, '') AS TEXT) AS command,
+    CAST(COALESCE(l.interactive, 0) AS INTEGER) AS interactive
+FROM lead_questions q
+LEFT JOIN subagents sa ON sa.session_id = q.lead_session_id
+LEFT JOIN sessions s ON s.id = q.lead_session_id
+LEFT JOIN leads l ON l.session_id = q.lead_session_id
+WHERE q.lead_session_id = ?
+ORDER BY q.created_at, q.id;

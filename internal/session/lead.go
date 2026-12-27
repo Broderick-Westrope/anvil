@@ -195,6 +195,9 @@ type Leads interface {
 	// ListQuestions returns the questions filter matches, newest first.
 	// It fails with ErrQuestionListLimit when filter.Limit isn't positive.
 	ListQuestions(ctx context.Context, filter QuestionFilter) ([]LeadQuestion, error)
+	// ListLeadQuestions returns the questions leadSessionID asked, oldest
+	// first.
+	ListLeadQuestions(ctx context.Context, leadSessionID string) ([]LeadQuestion, error)
 	// ListInFlightAnswers returns chiefID's questions with an answer sent
 	// and not yet read.
 	ListInFlightAnswers(ctx context.Context, chiefID string) ([]LeadQuestion, error)

@@ -549,6 +549,92 @@ func (q *Queries) ListInFlightAnswers(ctx context.Context, chiefSessionID string
 	return items, nil
 }
 
+const listLeadQuestions = `-- name: ListLeadQuestions :many
+SELECT
+    q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
+    q.answer_sent_at, q.wake_held_at, q.wake_held_reason, q.created_at, q.resolved_at, q.notified_at,
+    q.chief_verdict, q.chief_reason, q.updated_at,
+    CAST(COALESCE(sa.handle, '') AS TEXT) AS handle,
+    CAST(COALESCE(s.title, '') AS TEXT) AS lead_title,
+    CAST(COALESCE(l.command, '') AS TEXT) AS command,
+    CAST(COALESCE(l.interactive, 0) AS INTEGER) AS interactive
+FROM lead_questions q
+LEFT JOIN subagents sa ON sa.session_id = q.lead_session_id
+LEFT JOIN sessions s ON s.id = q.lead_session_id
+LEFT JOIN leads l ON l.session_id = q.lead_session_id
+WHERE q.lead_session_id = ?
+ORDER BY q.created_at, q.id
+`
+
+type ListLeadQuestionsRow struct {
+	ID             int64         `json:"id"`
+	LeadSessionID  string        `json:"lead_session_id"`
+	ChiefSessionID string        `json:"chief_session_id"`
+	Body           string        `json:"body"`
+	State          string        `json:"state"`
+	Proposal       string        `json:"proposal"`
+	Answer         string        `json:"answer"`
+	Dismissal      int64         `json:"dismissal"`
+	AnswerSentAt   sql.NullInt64 `json:"answer_sent_at"`
+	WakeHeldAt     sql.NullInt64 `json:"wake_held_at"`
+	WakeHeldReason string        `json:"wake_held_reason"`
+	CreatedAt      int64         `json:"created_at"`
+	ResolvedAt     sql.NullInt64 `json:"resolved_at"`
+	NotifiedAt     sql.NullInt64 `json:"notified_at"`
+	ChiefVerdict   string        `json:"chief_verdict"`
+	ChiefReason    string        `json:"chief_reason"`
+	UpdatedAt      int64         `json:"updated_at"`
+	Handle         string        `json:"handle"`
+	LeadTitle      string        `json:"lead_title"`
+	Command        string        `json:"command"`
+	Interactive    int64         `json:"interactive"`
+}
+
+func (q *Queries) ListLeadQuestions(ctx context.Context, leadSessionID string) ([]ListLeadQuestionsRow, error) {
+	rows, err := q.query(ctx, q.listLeadQuestionsStmt, listLeadQuestions, leadSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLeadQuestionsRow{}
+	for rows.Next() {
+		var i ListLeadQuestionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LeadSessionID,
+			&i.ChiefSessionID,
+			&i.Body,
+			&i.State,
+			&i.Proposal,
+			&i.Answer,
+			&i.Dismissal,
+			&i.AnswerSentAt,
+			&i.WakeHeldAt,
+			&i.WakeHeldReason,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.NotifiedAt,
+			&i.ChiefVerdict,
+			&i.ChiefReason,
+			&i.UpdatedAt,
+			&i.Handle,
+			&i.LeadTitle,
+			&i.Command,
+			&i.Interactive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenQuestions = `-- name: ListOpenQuestions :many
 SELECT
     q.id, q.lead_session_id, q.chief_session_id, q.body, q.state, q.proposal, q.answer, q.dismissal,
