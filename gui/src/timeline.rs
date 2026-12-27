@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{BranchAsk, BranchTask, BranchWindow, Injection, Message, Part, Run, SubagentCall, ToolCall, ToolResult};
+use crate::api::{BranchAsk, BranchTask, BranchWindow, Injection, Message, Part, PartAppend, Run, SubagentCall, ToolCall, ToolResult};
 use crate::app::State;
 use crate::readable;
 use crate::transcript::SessionNews;
@@ -103,6 +103,19 @@ impl Timeline {
                 self.messages.push(message);
                 true
             }
+        }
+    }
+
+    /// Lands streamed text in a held message's text part when it lines up with what the part
+    /// holds, as the chief's conversation does; anything else waits for the message's update.
+    pub fn append(&mut self, append: &PartAppend) -> bool {
+        let Some(held) = self.messages.iter_mut().find(|m| m.id == append.message_id) else { return false };
+        match held.parts.get_mut(append.part) {
+            Some(Part::Text(text)) if text.len() == append.offset => {
+                text.push_str(&append.text);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -360,6 +373,7 @@ impl State {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         let changed = match news {
             SessionNews::Message(_, message) => t.put((**message).clone()),
+            SessionNews::Append(append) => t.append(append),
             SessionNews::Deleted(id) => {
                 let before = t.messages.len();
                 t.messages.retain(|m| &m.id != id);
@@ -1999,6 +2013,24 @@ mod tests {
             assert_eq!(first.parts[0], crate::api::Part::Text("Mapped the gates".into()), "an update replaces the held copy");
             feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Deleted("m2".into()) }]);
             assert_eq!(held(&rt), ["m1"]);
+        }
+
+        fn streamed(id: &str, part: usize, offset: usize, words: &str) -> Update {
+            let append = crate::api::PartAppend { message_id: id.into(), part, offset, text: words.into() };
+            Update::Session { lead: "lead-gate".into(), news: SessionNews::Append(append) }
+        }
+
+        fn first_text(rt: &rune::Runtime<State>) -> crate::api::Part {
+            rt.state.timeline.as_ref().unwrap().messages[0].parts[0].clone()
+        }
+
+        #[test]
+        fn streamed_text_grows_the_held_message_where_it_lines_up() {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![streamed("m1", 0, 7, " the gates")]);
+            assert_eq!(first_text(&rt), crate::api::Part::Text("Mapping the gates".into()));
+            feed(&mut rt, vec![streamed("m1", 0, 40, " lost"), streamed("m1", 1, 0, "finish"), streamed("m9", 0, 0, "unheld")]);
+            assert_eq!(first_text(&rt), crate::api::Part::Text("Mapping the gates".into()), "what doesn't line up waits for the update");
         }
 
         fn own_call(lead: &str, call_id: &str, state: &str) -> Update {

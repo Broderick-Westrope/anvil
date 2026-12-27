@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 
-use crate::api::{Message, Part, SubagentCall, ToolCall};
+use crate::api::{Message, Part, PartAppend, SubagentCall, ToolCall};
 use crate::readable::{self, Label, clip, field};
 use crate::wire::StreamMsg;
 
@@ -145,12 +145,14 @@ pub enum SessionNews {
         again: bool,
     },
     Message(SlimMessage, Box<Message>),
+    /// Streamed text for a message, which only the timeline holds whole.
+    Append(PartAppend),
     Deleted(String),
     Call(SubagentCall),
 }
 
-/// Filters and decodes one stream message for `lead`; everything else (token appends, the
-/// chief's own messages, control) is dropped before it reaches the UI thread.
+/// Filters and decodes one stream message for `lead`; everything else (the chief's own
+/// messages, control) is dropped before it reaches the UI thread.
 pub fn news(lead: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<SessionNews> {
     match msg {
         StreamMsg::Snapshot(snapshot) => {
@@ -163,6 +165,7 @@ pub fn news(lead: &str, msg: StreamMsg, snapshots: &mut usize) -> Option<Session
                 let message: Message = serde_json::from_value(event.data).ok()?;
                 (message.session_id == lead).then(|| SessionNews::Message(slim(&message), Box::new(message)))
             }
+            "message.append" => serde_json::from_value(event.data).ok().map(SessionNews::Append),
             "message.deleted" => {
                 let session = event.data.get("session_id").and_then(Value::as_str).unwrap_or(lead);
                 let id = event.data.get("id").and_then(Value::as_str)?;
@@ -461,6 +464,7 @@ impl Transcript {
                 self.order.retain(|held| *held != id);
             }
             SessionNews::Call(call) => self.put_call(call, &mut out),
+            SessionNews::Append(_) => {}
         }
         if out.visible {
             self.refresh();
@@ -747,7 +751,11 @@ mod tests {
     fn the_worker_forwards_only_what_the_sheet_shows() {
         let mut snapshots = 0;
         let appended = event("message.append", json!({"message_id": "m", "part": 0, "offset": 0, "text": "tok"}));
-        assert_eq!(news("l", appended, &mut snapshots), None);
+        assert_eq!(
+            news("l", appended, &mut snapshots),
+            Some(SessionNews::Append(PartAppend { message_id: "m".into(), part: 0, offset: 0, text: "tok".into() })),
+            "the timeline streams text"
+        );
         let chiefs = event("message.created", json!({"id": "c1", "session_id": "chief", "parts": []}));
         assert_eq!(news("l", chiefs, &mut snapshots), None);
         let leads = event("message.updated", json!({"id": "m1", "session_id": "l", "parts": [{"type": "text", "data": {"text": "Done"}}]}));
