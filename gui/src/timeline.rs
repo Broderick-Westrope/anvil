@@ -219,7 +219,8 @@ fn merge_newest(
     let mut recut = Vec::new();
     for message in window.iter_mut().filter(|m| m.trimmed) {
         let Some(whole) = held.iter().find(|h| h.id == message.id && !h.trimmed) else { continue };
-        if whole.updated_at != message.updated_at {
+        let text = |p: &&Part| matches!(p, Part::Text(_));
+        if whole.updated_at != message.updated_at || !whole.parts.iter().filter(text).eq(message.parts.iter().filter(text)) {
             recut.push(message.id.clone());
             continue;
         }
@@ -1260,22 +1261,35 @@ mod tests {
     #[test]
     fn a_newest_window_keeps_a_held_whole_copy_over_its_cut_one_until_the_message_changes() {
         let mut t = Timeline::new("lead-tally");
-        let cut = |updated_at: i64| Message {
+        let cut = |updated_at: i64, said: &str| Message {
             trimmed: true,
             updated_at,
             call_id: "call-1".into(),
-            ..msg("m1", "tool", "message", 5, vec![text("cut")])
+            ..msg("m1", "tool", "message", 5, vec![text(said), result("c1", "bash", "cut", false, 0)])
         };
         let window =
             |message: Message| BranchWindow { messages: vec![message], runs: Some(vec![run("call-1", 1)]), ..BranchWindow::default() };
-        t.take_newest(window(cut(5)));
-        t.messages[0] = Message { call_id: String::new(), ..msg("m1", "tool", "message", 5, vec![text("whole")]) };
-        assert!(t.take_newest(window(cut(5))).is_empty(), "nothing to read again");
+        let whole = msg("m1", "tool", "message", 5, vec![text("Ran it"), result("c1", "bash", "whole", false, 0)]);
+        t.take_newest(window(cut(5, "Ran it")));
+        t.messages[0] = Message { call_id: String::new(), ..whole.clone() };
+        assert!(t.take_newest(window(cut(5, "Ran it"))).is_empty(), "nothing to read again");
         assert!(!t.messages[0].trimmed);
-        assert_eq!(t.messages[0].parts, [Part::Text("whole".into())]);
+        assert_eq!(t.messages[0].parts, whole.parts);
         assert_eq!(t.messages[0].call_id, "call-1", "the window's run");
-        assert_eq!(t.take_newest(window(cut(9))), ["m1"], "changed since it was read whole");
+        assert_eq!(t.take_newest(window(cut(9, "Ran it"))), ["m1"], "changed since it was read whole");
         assert!(t.messages[0].trimmed);
+    }
+
+    #[test]
+    fn a_newest_window_whose_text_differs_from_a_held_whole_copy_in_the_same_second_replaces_it() {
+        let mut t = Timeline::new("lead-tally");
+        let whole = msg("m1", "tool", "message", 5, vec![text("Ran it"), result("c1", "bash", "whole", false, 0)]);
+        t.messages = vec![whole];
+        t.loaded = true;
+        let cut = Message { trimmed: true, ..msg("m1", "tool", "message", 5, vec![text("Ran on"), result("c1", "bash", "cut", false, 0)]) };
+        let recut = t.take_newest(BranchWindow { messages: vec![cut], runs: Some(Vec::new()), ..BranchWindow::default() });
+        assert_eq!(recut, ["m1"]);
+        assert_eq!(t.messages[0].parts[0], Part::Text("Ran on".into()));
     }
 
     fn by_user(mut message: Message) -> Message {
