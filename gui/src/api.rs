@@ -573,7 +573,8 @@ pub struct Messages {
 
 /// The result of `message.branch_path {session_id, limit, before}`: a window of a session's
 /// branch, oldest first, starting where a turn starts; whether older messages come before it;
-/// the session's calls (runs), each a task call that started or resumed it; the window's
+/// the session's calls (runs), each a task call that started or resumed it, `None` from a host
+/// too old to send them and empty before its first; the window's
 /// `ask_chief` calls, each with the question it filed; and its specialists' task calls, each with
 /// the run and session it started or resumed. With `call_id` it is a window of that run's
 /// messages alone, `has_earlier` saying earlier ones of that run exist.
@@ -583,15 +584,16 @@ pub struct BranchWindow {
     pub messages: Vec<Message>,
     pub seq: String,
     pub has_earlier: bool,
-    pub runs: Vec<Run>,
+    pub runs: Option<Vec<Run>>,
     pub asks: Vec<BranchAsk>,
     pub tasks: Vec<BranchTask>,
 }
 
-/// One call of a lead: `kind` new or resume, and the message that opened it (`opener_id`, the
-/// first 300 characters of the brief or resume prompt as `opener_text`, the injection's `source`,
-/// empty for the first run, and whether Brodie wrote it). Times are Unix seconds; `finished_at` 0
-/// while it runs.
+/// One call of a lead: `kind` new or resume, the message that opened it (`opener_id`, the first
+/// 300 characters of the brief or resume prompt as `opener_text`, a job wake's its job notice,
+/// the injection's `source`, empty for the first run, and whether Brodie wrote it), and who opened
+/// it, `opened_by` (`brief`, `chief`, `you`, `job` or `anvil`; empty from an older host). Times are
+/// Unix seconds; `finished_at` 0 while it runs.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Run {
@@ -606,6 +608,7 @@ pub struct Run {
     pub source: String,
     pub by_user: bool,
     pub opened_at: i64,
+    pub opened_by: String,
 }
 
 /// An `ask_chief` call in a branch window and the question it filed: `state` open, proposed,
@@ -796,7 +799,7 @@ mod tests {
         assert_eq!(window.seq, "e1.9");
         assert_eq!(window.messages.len(), 1);
         assert_eq!(
-            window.runs,
+            window.runs.unwrap(),
             [Run {
                 call_id: "call-1".into(),
                 kind: "new".into(),
@@ -817,7 +820,7 @@ mod tests {
             "asks": [{"tool_call_id": "c-ask", "question_id": 12, "state": "answered", "answer": "Yes", "by_user": true}]
         }))
         .unwrap();
-        let run = &window.runs[0];
+        let run = &window.runs.unwrap()[0];
         assert_eq!(
             (run.opener_id.as_str(), run.opener_text.as_str(), run.source.as_str(), run.by_user, run.opened_at),
             ("m40", "Promote the rule", "orchestrator", true, 2005)
@@ -826,6 +829,16 @@ mod tests {
             window.asks,
             [BranchAsk { tool_call_id: "c-ask".into(), question_id: 12, state: "answered".into(), answer: "Yes".into(), by_user: true }]
         );
+    }
+
+    #[test]
+    fn a_branch_window_tells_runs_left_out_from_none_yet_and_decodes_who_opened_each() {
+        let older: BranchWindow = serde_json::from_value(serde_json::json!({"messages": []})).unwrap();
+        assert_eq!(older.runs, None);
+        let none_yet: BranchWindow = serde_json::from_value(serde_json::json!({"runs": []})).unwrap();
+        assert_eq!(none_yet.runs, Some(Vec::new()));
+        let woken: BranchWindow = serde_json::from_value(serde_json::json!({"runs": [{"call_id": "c", "opened_by": "job"}]})).unwrap();
+        assert_eq!(woken.runs.unwrap()[0].opened_by, "job");
     }
 
     #[test]

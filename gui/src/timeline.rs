@@ -18,8 +18,8 @@ pub const READING_WHOLE: &str = "Output cut short; reading it whole…";
 /// An opened row's note when its trimmed output couldn't be read whole.
 pub const UNREAD_WHOLE: &str = "Output cut short; the whole of it couldn't be read";
 
-/// The timeline's one line from a host that answers `message.branch_path` without runs, which
-/// every lead has on a host that windows it.
+/// The timeline's one line from a host that answers `message.branch_path` leaving runs out, which
+/// a host that windows it always sends, empty before a lead's first.
 pub const TOO_OLD: &str = "This host is too old to show the timeline";
 
 /// Lines of the brief shown before it's opened, and on run 1's marker when the window lacks it.
@@ -50,7 +50,8 @@ pub struct Timeline {
     pub has_earlier: bool,
     /// The newest window has come back.
     pub loaded: bool,
-    /// It came back without runs, from a host too old to window the branch.
+    /// It came back with no runs at all, not even none yet, from a host too old to window the
+    /// branch.
     pub too_old: bool,
     /// Whether the lead's sheet followed its stream when the newest read went: a change reads
     /// the newest window again.
@@ -110,8 +111,8 @@ impl Timeline {
         self.take_asks(window.asks);
         self.take_tasks(window.tasks);
         self.messages = messages;
-        self.too_old = window.runs.is_empty();
-        self.runs = window.runs;
+        self.too_old = window.runs.is_none();
+        self.runs = window.runs.unwrap_or_default();
         self.loaded = true;
         recut
     }
@@ -122,8 +123,8 @@ impl Timeline {
         self.has_earlier = window.has_earlier;
         self.take_asks(window.asks);
         self.take_tasks(window.tasks);
-        if !window.runs.is_empty() {
-            self.runs = window.runs;
+        if let Some(runs) = window.runs {
+            self.runs = runs;
         }
     }
 
@@ -608,12 +609,41 @@ impl Who {
             Who::Anvil => "Anvil",
         }
     }
+}
 
-    fn by(self) -> &'static str {
+/// Who opened a run after the first, as its marker says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Opener {
+    Chief,
+    You,
+    /// One of the lead's background jobs ended and woke it.
+    Job,
+    Anvil,
+}
+
+impl Opener {
+    fn words(self) -> &'static str {
         match self {
-            Who::Brief | Who::Chief => "the chief",
-            Who::You => "you",
-            Who::Anvil => "Anvil",
+            Opener::Chief => "resumed by the chief",
+            Opener::You => "resumed by you",
+            Opener::Job => "woken by a job",
+            Opener::Anvil => "restarted by Anvil",
+        }
+    }
+
+    /// Who opened `run` by its `opened_by`, or, from a host that doesn't send it, by who wrote
+    /// `inj`, its opening injection, if known.
+    fn of(run: Option<&Run>, inj: Option<&Injection>) -> Option<Opener> {
+        match run.map_or("", |run| run.opened_by.as_str()) {
+            "chief" => Some(Opener::Chief),
+            "you" => Some(Opener::You),
+            "job" => Some(Opener::Job),
+            "anvil" => Some(Opener::Anvil),
+            _ => inj.map(|inj| match who(inj) {
+                Who::Brief | Who::Chief => Opener::Chief,
+                Who::You => Opener::You,
+                Who::Anvil => Opener::Anvil,
+            }),
         }
     }
 }
@@ -629,25 +659,25 @@ pub fn who(inj: &Injection) -> Who {
     }
 }
 
-/// Where a run starts: its number from 1, who resumed it (none for the first), when (Unix ms) and
+/// Where a run starts: its number from 1, who opened it (none for the first), when (Unix ms) and
 /// the first line of what it was started or resumed with; or, `continued`, a run whose start lies
 /// before the window held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub run: usize,
-    pub by: Option<Who>,
+    pub by: Option<Opener>,
     pub at: i64,
     pub line: String,
     pub continued: bool,
 }
 
 impl Marker {
-    /// "Run 2 · resumed by the chief · 14:02", with `time` the marker's time as shown, or "Run 2
-    /// (continued)".
+    /// "Run 2 · resumed by the chief · 14:02" (or woken by a job, restarted by Anvil), with `time`
+    /// the marker's time as shown, or "Run 2 (continued)".
     pub fn heading(&self, time: &str) -> String {
         match self.by {
             _ if self.continued => format!("Run {} (continued)", self.run),
-            Some(by) => format!("Run {} · resumed by {} · {time}", self.run, by.by()),
+            Some(by) => format!("Run {} · {} · {time}", self.run, by.words()),
             None => format!("Run {} · {time}", self.run),
         }
     }
@@ -871,8 +901,8 @@ fn new_run(messages: &[Message], at: usize) -> bool {
 
 /// The marker over the turn starting at `messages[start]`: run 1 at the brief when the window
 /// starts the session (`whole`), and wherever `call_id` moves to another of `runs` (oldest
-/// first), resumed by whoever a resume prompt there names, else continued from before the
-/// window when it's the window's first message.
+/// first), opened by whoever its run's `opened_by` or else a resume prompt there names, else
+/// continued from before the window when it's the window's first message.
 fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Option<Marker> {
     let opener = &messages[start];
     if runs.is_empty() {
@@ -890,7 +920,7 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
     let opened_before = !runs[run].opener_id.is_empty() && runs[run].opener_id != opener.id;
     Some(match injections(opener).find(|inj| inj.kind == "resume") {
-        Some(inj) => Marker { by: Some(who(inj)), line: readable::first_line(&inj.text), ..marker },
+        Some(inj) => Marker { by: Opener::of(Some(&runs[run]), Some(inj)), line: readable::first_line(&inj.text), ..marker },
         None if start == 0 && opened_before => return None,
         None if start == 0 => Marker { continued: true, ..marker },
         None => Marker { line: readable::first_line(&text_of(opener)), ..marker },
@@ -899,7 +929,7 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
 
 /// The markers of the runs a cut window (`has_earlier`) opened before it, oldest first, each from
 /// what `runs` say of its opener: run 1 with the brief's first [`BRIEF_LINES`] lines, a later run
-/// with its prompt's first line and who resumed it. A run whose opener the window holds keeps
+/// with its prompt's first line and who opened it. A run whose opener the window holds keeps
 /// its marker in place, so none shows twice; a host that doesn't name openers gives none.
 pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) -> Vec<Marker> {
     if !has_earlier {
@@ -921,8 +951,12 @@ pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) ->
                 let line = run.opener_text.trim().lines().take(BRIEF_LINES).collect::<Vec<_>>().join("\n");
                 return Some(Marker { line, ..marker });
             }
-            let by = (run.by_user || !run.source.is_empty())
-                .then(|| who(&Injection { source: run.source.clone(), by_user: run.by_user, ..Injection::default() }));
+            let inj = (run.by_user || !run.source.is_empty()).then(|| Injection {
+                source: run.source.clone(),
+                by_user: run.by_user,
+                ..Injection::default()
+            });
+            let by = Opener::of(Some(run), inj.as_ref());
             Some(Marker { by, line: readable::first_line(&run.opener_text), ..marker })
         })
         .collect()
@@ -1055,7 +1089,7 @@ pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut ids: BTreeSet<&str> = BTreeSet::new();
     shape(turn.span, &mut ids, &mut hasher);
-    turn.marker.as_ref().map(|m| (m.run, m.by.map(Who::word), m.at, &m.line, m.continued)).hash(&mut hasher);
+    turn.marker.as_ref().map(|m| (m.run, m.by, m.at, &m.line, m.continued)).hash(&mut hasher);
     for item in turn.head.iter().chain(&turn.folded).chain(&turn.after) {
         if let Item::Tool(tool) = item
             && let Some(ask) = t.asks.get(&tool.call.id)
@@ -1498,7 +1532,7 @@ mod tests {
         );
         assert_eq!(
             turns[1].marker,
-            Some(Marker { run: 2, by: Some(Who::Chief), at: 2_005_000, line: "Promote the rule to an error".into(), continued: false })
+            Some(Marker { run: 2, by: Some(Opener::Chief), at: 2_005_000, line: "Promote the rule to an error".into(), continued: false })
         );
         assert_eq!(texts(&turns[1].head), ["The chief: Promote the rule to an error\nonce the backlog is under five"]);
     }
@@ -1540,15 +1574,16 @@ mod tests {
         let messages = in_run(messages, "call-2");
         let turns = turns(&messages, &[run("call-1", 1_000), run("call-2", 2_005)], false, false);
         let marker = turns[0].marker.clone().expect("a marker");
-        assert_eq!((marker.run, marker.by, marker.continued), (2, Some(Who::You), false));
+        assert_eq!((marker.run, marker.by, marker.continued), (2, Some(Opener::You), false));
     }
 
     #[test]
     fn a_marker_reads_who_resumed_the_run() {
-        let resumed = Marker { run: 2, by: Some(Who::Chief), at: 0, line: String::new(), continued: false };
+        let resumed = Marker { run: 2, by: Some(Opener::Chief), at: 0, line: String::new(), continued: false };
         assert_eq!(resumed.heading("14:02"), "Run 2 · resumed by the chief · 14:02");
         assert_eq!(
-            Marker { by: Some(who(&Injection { source: "human".into(), ..Injection::default() })), ..resumed.clone() }.heading("14:02"),
+            Marker { by: Opener::of(None, Some(&Injection { source: "human".into(), ..Injection::default() })), ..resumed.clone() }
+                .heading("14:02"),
             "Run 2 · resumed by you · 14:02"
         );
         assert_eq!(Marker { run: 1, by: None, ..resumed }.heading("09:10"), "Run 1 · 09:10");
@@ -1587,6 +1622,33 @@ mod tests {
         assert_eq!(markers[1].at, 2_000_000);
         let turns = turns(&messages, &runs, false, false);
         assert_eq!(turns[0].marker, None, "run 3's marker is up front, not again as continued");
+    }
+
+    #[test]
+    fn a_marker_says_who_opened_its_run_by_opened_by_over_its_source() {
+        let (messages, runs) = resumed_twice();
+        let cases =
+            [("chief", "resumed by the chief"), ("you", "resumed by you"), ("job", "woken by a job"), ("anvil", "restarted by Anvil")];
+        for (opened_by, words) in cases {
+            let runs: Vec<Run> = runs
+                .iter()
+                .cloned()
+                .map(|r| Run { opened_by: opened_by.into(), source: "human".into(), by_user: opened_by != "chief", ..r })
+                .collect();
+            let markers = earlier_markers(&messages, &runs, true);
+            assert_eq!(markers[1].heading("14:02"), format!("Run 2 · {words} · 14:02"), "{opened_by}");
+        }
+    }
+
+    #[test]
+    fn a_marker_in_place_says_who_opened_its_run_by_opened_by_over_its_injection() {
+        let (mut messages, mut runs) = resumed_twice();
+        let mut resume = injection("orchestrator", "resume", "A background job you left running ended", "call-3");
+        resume.id = "m90".into();
+        messages.insert(0, resume);
+        runs[2].opened_by = "job".into();
+        let turns = turns(&messages, &runs, false, false);
+        assert_eq!(turns[0].marker.as_ref().map(|m| m.heading("14:02")), Some("Run 3 · woken by a job · 14:02".into()));
     }
 
     #[test]
@@ -1688,7 +1750,7 @@ mod tests {
         let mut asked = an_ask("open", "", false);
         let window = |asks: Vec<BranchAsk>, id: &str| BranchWindow {
             messages: vec![msg(id, "user", "message", 5, vec![text("Go")])],
-            runs: vec![run("call-1", 1)],
+            runs: Some(vec![run("call-1", 1)]),
             asks,
             has_earlier: true,
             ..BranchWindow::default()
@@ -1712,7 +1774,8 @@ mod tests {
             call_id: "call-1".into(),
             ..msg("m1", "tool", "message", 5, vec![text("cut")])
         };
-        let window = |message: Message| BranchWindow { messages: vec![message], runs: vec![run("call-1", 1)], ..BranchWindow::default() };
+        let window =
+            |message: Message| BranchWindow { messages: vec![message], runs: Some(vec![run("call-1", 1)]), ..BranchWindow::default() };
         t.take_newest(window(cut(5)));
         t.messages[0] = Message { call_id: String::new(), ..msg("m1", "tool", "message", 5, vec![text("whole")]) };
         assert!(t.take_newest(window(cut(5))).is_empty(), "nothing to read again");
@@ -1913,6 +1976,18 @@ mod tests {
             assert!(texts.contains(&super::super::TOO_OLD.to_string()), "{texts:?}");
             assert!(!texts.contains(&"Timeline".to_string()), "no empty Timeline: {texts:?}");
             assert!(!texts.contains(&"Hi".to_string()));
+        }
+
+        #[test]
+        fn a_window_with_no_runs_yet_is_from_a_host_that_windows() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let mut win = window(vec![message("m1", "lead-lint", 10, "Hi")], false);
+            win.as_mut().unwrap().runs = Some(Vec::new());
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: win }]);
+            let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+            assert!(!texts.contains(&super::super::TOO_OLD.to_string()), "{texts:?}");
+            assert!(texts.contains(&"Hi".to_string()), "{texts:?}");
         }
 
         fn lint_changed(rt: &mut rune::Runtime<State>, state: &str) {
@@ -2196,7 +2271,7 @@ mod tests {
             let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "parts": [
                 {"type": "tool_result", "data": {"tool_call_id": "c1", "name": "edit", "content": "Edited"}}]});
             let mut win = window(vec![call.clone(), result], false).unwrap();
-            win.runs = vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }];
+            win.runs = Some(vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }]);
             feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(win) }]);
             rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
             rt.frame(1.0 / 60.0);
@@ -2254,7 +2329,7 @@ mod tests {
             let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "updated_at": updated_at, "trimmed": true,
                 "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok (cut)"}}]});
             let mut win = window(vec![call, result], false)?;
-            win.runs = vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }];
+            win.runs = Some(vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }]);
             Some(win)
         }
 
@@ -2710,7 +2785,7 @@ mod tests {
             let held = rt.state.timeline.as_ref().unwrap();
             let window = crate::api::BranchWindow {
                 messages: held.messages.clone(),
-                runs: held.runs.clone(),
+                runs: Some(held.runs.clone()),
                 tasks: vec![task],
                 ..Default::default()
             };
