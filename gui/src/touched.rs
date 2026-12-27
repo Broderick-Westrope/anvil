@@ -36,6 +36,9 @@ pub struct Touched {
     pub reading: bool,
     pub asked_at: Option<f64>,
     pub asked_of: Option<(i64, DisplayState)>,
+    /// Whether the read out went for a lead that works now or did at the read before it, so its
+    /// reply, partial or not, may hold files a whole one doesn't.
+    pub grows: bool,
     /// When the last whole (not partial) reply came, on the window clock.
     pub whole_at: Option<f64>,
     /// How many replies have changed `artifacts`: the Touched section's and report's memo key.
@@ -82,6 +85,8 @@ impl State {
         self.actions
             .read(Call { socket, method: "lead.artifacts".into(), params: json!({"session_id": lead}) }, Read::Artifacts(lead.clone()));
         let touched = self.touched.entry(lead).or_default();
+        let working = |of: Option<(i64, DisplayState)>| of.is_some_and(|(_, state)| state == DisplayState::Working);
+        touched.grows = working(touched.asked_of) || working(Some(now));
         touched.asked = Some(self.chosen_at);
         touched.asked_at = Some(self.clock);
         touched.asked_of = Some(now);
@@ -90,8 +95,9 @@ impl State {
     }
 
     pub fn artifacts_arrived(&mut self, lead: &str, artifacts: Option<LeadArtifacts>) -> bool {
-        let live = self.open_state(lead) == Some(DisplayState::Working);
+        let working = self.open_state(lead) == Some(DisplayState::Working);
         let Some(touched) = self.touched.get_mut(lead) else { return false };
+        let live = working || touched.grows;
         touched.reading = false;
         touched.failed = artifacts.is_none() && touched.artifacts.is_none();
         let Some(reply) = artifacts else { return true };
@@ -362,6 +368,20 @@ mod tests {
         lead_changed(&mut rt, "lead-gate", "gate-owners", "done", crate::fixture::NOW + 2_000);
         rt.frame(LIVE_EVERY + 1.0);
         assert_eq!(reads(&rt).len(), 2, "done now, so not again");
+    }
+
+    #[test]
+    fn a_partial_last_reply_for_a_lead_that_just_finished_replaces_a_whole_one() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        lead_changed(&mut rt, "lead-gate", "gate-owners", "done", crate::fixture::NOW + 1_000);
+        rt.frame(LIVE_EVERY);
+        assert_eq!(reads(&rt).len(), 2);
+        let mut partial = files(&["/w/gate/later.go", "/w/gate/owners.go"]);
+        partial["partial"] = json!(true);
+        feed(&mut rt, "lead-gate", Some(partial));
+        assert_eq!(file_rows(&rt).len(), 2, "what it wrote last");
     }
 
     #[test]
