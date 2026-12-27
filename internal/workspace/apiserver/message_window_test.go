@@ -633,6 +633,16 @@ func TestABranchWindowKeepsTheShortFieldsOfALargeInput(t *testing.T) {
 			input: map[string]any{"question": "Which branch?", "context": big},
 			want:  map[string]any{"question": "Which branch?", "context": strings.Repeat("x", 512)},
 		},
+		"ask_chief's long question": {
+			tool:  "ask_chief",
+			input: map[string]any{"question": big, "context": big},
+			want:  map[string]any{"question": big, "context": strings.Repeat("x", 512)},
+		},
+		"another tool's question": {
+			tool:  "custom",
+			input: map[string]any{"question": big},
+			want:  map[string]any{"question": strings.Repeat("x", 512)},
+		},
 		"multiedit": {
 			tool:  "multiedit",
 			input: map[string]any{"file_path": "/src/ferry/dock.go", "edits": []any{map[string]any{"old_string": big, "new_string": "y"}}},

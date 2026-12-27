@@ -537,7 +537,7 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 			parts[i] = part
 		case message.ToolCall:
 			if len(part.Input) > maxWindowToolInput {
-				part.Input = trimInput(part.Input)
+				part.Input = trimInput(part.Input, wholeInputField[part.Name])
 				parts[i] = part
 				trimmed = true
 			}
@@ -547,18 +547,22 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	return msg, trimmed
 }
 
+// wholeInputField names, by tool, the input field a branch window never
+// cuts, as the row draws it whole: an ask's card shows its question.
+var wholeInputField = map[string]string{agent.AskChiefToolName: "question"}
+
 // trimInput cuts a tool call's input to what labels its row: each string
-// field over maxWindowInputField bytes is cut to that on a character
-// boundary, and each longer array or object field is emptied, so short
-// fields such as a path, a command or a description stay whole. An input
-// that isn't an object becomes an empty one.
-func trimInput(input string) string {
+// field but keep over maxWindowInputField bytes is cut to that on a
+// character boundary, and each longer array or object field is emptied, so
+// short fields such as a path, a command or a description stay whole. An
+// input that isn't an object becomes an empty one.
+func trimInput(input, keep string) string {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(input), &fields); err != nil || fields == nil {
 		return "{}"
 	}
 	for key, raw := range fields {
-		if len(raw) <= maxWindowInputField {
+		if key == keep || len(raw) <= maxWindowInputField {
 			continue
 		}
 		switch raw[0] {
