@@ -815,23 +815,69 @@ fn turn<'a>(
     Turn { key, span: messages, marker, head: items, folded: Vec::new(), reply: None, after, counts: None }
 }
 
-/// What a turn's drawing depends on in `t`, hashed: its messages and marker, which folds, rows
-/// and briefs are open, which messages are being read whole, and the steps of the specialists it
-/// called. A streamed message changes only its own turn's.
+/// What a turn's drawing depends on in `t`, hashed: the shape of its messages (each one's ID,
+/// update time, whether it came trimmed, and each part's kind and size) and its marker; the
+/// folds, rows and briefs open and the messages being read whole among its own and its
+/// specialists' steps; and those steps. A streamed message, or a row opened, changes only its own
+/// turn's.
 pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}{:?}", turn.span, turn.marker).hash(&mut hasher);
-    t.open.hash(&mut hasher);
-    t.fetching.hash(&mut hasher);
+    let mut ids: BTreeSet<&str> = BTreeSet::new();
+    shape(turn.span, &mut ids, &mut hasher);
+    turn.marker.as_ref().map(|m| (m.run, m.by.map(Who::word), m.at, &m.line, m.continued)).hash(&mut hasher);
     for item in turn.head.iter().chain(&turn.folded).chain(&turn.after) {
         if let Item::Tool(tool) = item
             && let Some(session) = specialist_session(tool)
         {
-            format!("{:?}", t.specialists.get(&session)).hash(&mut hasher);
+            let steps = t.specialists.get(&session);
+            steps.map(|steps| (steps.reading, steps.failed)).hash(&mut hasher);
+            if let Some(steps) = steps {
+                shape(&steps.messages, &mut ids, &mut hasher);
+            }
         }
     }
+    for key in &t.open {
+        if key.split_once(':').is_some_and(|(_, id)| ids.contains(id)) {
+            key.hash(&mut hasher);
+        }
+    }
+    for id in t.fetching.iter().filter(|id| ids.contains(id.as_str())) {
+        id.hash(&mut hasher);
+    }
     hasher.finish()
+}
+
+/// Hashes the shape of `messages` into `hasher`, gathering their IDs and their tool calls' into
+/// `ids`.
+fn shape<'a>(messages: &'a [Message], ids: &mut BTreeSet<&'a str>, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    for m in messages {
+        (&m.id, m.updated_at, m.trimmed, m.parts.len()).hash(hasher);
+        ids.insert(m.id.as_str());
+        for part in &m.parts {
+            std::mem::discriminant(part).hash(hasher);
+            part_size(part).hash(hasher);
+            if let Part::ToolCall(call) = part {
+                ids.insert(call.id.as_str());
+            }
+        }
+    }
+}
+
+/// A part's size, cheap to take: what a streamed update grows or finishes within the same
+/// second, which its message's `updated_at` doesn't tell apart.
+fn part_size(part: &Part) -> (usize, bool) {
+    match part {
+        Part::Text(text) => (text.len(), false),
+        Part::ToolCall(call) => (call.input.len(), call.finished),
+        Part::ToolResult(result) => (result.content.len() + result.metadata.len(), result.is_error),
+        Part::Finish { reason, details } => (reason.len() + details.len(), false),
+        Part::Binary(name) => (name.len(), false),
+        Part::Compaction(compaction) => (compaction.summary.len(), false),
+        Part::Injection(inj) => (inj.text.len() + inj.answer.len(), inj.dismissed),
+        Part::Other => (0, false),
+    }
 }
 
 /// A wake that wrote nothing: it starts with a notice, holds no message from a person, no text and
@@ -1164,6 +1210,33 @@ mod tests {
         assert_eq!(parts.last(), Some(&(UNLOADED.to_string(), false)), "{parts:?}");
         let whole = super::turns(&messages, &[], true, false);
         assert_eq!(texts(&whole[0].head), ["You: Skip the vendored gates"], "the session's own first message starts a turn");
+    }
+
+    #[test]
+    fn opening_or_reading_in_one_turn_leaves_the_others_versions_alone() {
+        let mut messages = finished_run();
+        messages.push(injection("orchestrator", "follow_up", "Also cover ferry", "call-1"));
+        messages.push(msg(
+            "m7",
+            "assistant",
+            "message",
+            2_010,
+            vec![call("c7", "bash", json!({"command": "go test"})), finish("tool_use")],
+        ));
+        messages.push(msg("m8", "tool", "message", 2_011, vec![result("c7", "bash", "ok", false, 2_011_000)]));
+        messages.push(msg("m9", "assistant", "message", 2_020, vec![text("Covered ferry."), finish("end_turn")]));
+        let t = Timeline { messages, ..Timeline::new("lead-tally") };
+        let versions =
+            |t: &Timeline| -> Vec<u64> { turns(&t.messages, &[], true, false).iter().map(|turn| turn_version(turn, t)).collect() };
+        let before = versions(&t);
+        assert_eq!(before.len(), 2);
+        let second = turns(&t.messages, &[], true, false)[1].key.to_string();
+        let mut opened = t.clone();
+        opened.open.extend([format!("turn:{second}"), tool_key("c7")]);
+        opened.fetching.insert("m8".into());
+        let after = versions(&opened);
+        assert_eq!(before[0], after[0], "the first turn is reused");
+        assert_ne!(before[1], after[1], "the opened turn builds again");
     }
 
     #[test]
