@@ -770,14 +770,14 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
         return None;
     }
     if start == 0 && whole && role(opener) == Role::Human {
-        let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
+        let at = runs.first().map(opened_at).filter(|at| *at > 0).unwrap_or(opener.created_at) * 1000;
         return Some(Marker { run: 1, by: None, at, line: String::new(), continued: false });
     }
     if !new_run(messages, start) {
         return None;
     }
     let run = runs.iter().position(|run| run.call_id == opener.call_id)?;
-    let at = if runs[run].created_at > 0 { runs[run].created_at } else { opener.created_at } * 1000;
+    let at = Some(opened_at(&runs[run])).filter(|at| *at > 0).unwrap_or(opener.created_at) * 1000;
     let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
     let opened_before = !runs[run].opener_id.is_empty() && runs[run].opener_id != opener.id;
     Some(match injections(opener).find(|inj| inj.kind == "resume") {
@@ -786,6 +786,10 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
         None if start == 0 => Marker { continued: true, ..marker },
         None => marker,
     })
+}
+
+fn opened_at(run: &Run) -> i64 {
+    if run.opened_at > 0 { run.opened_at } else { run.created_at }
 }
 
 pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) -> Vec<Marker> {
@@ -799,7 +803,7 @@ pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) ->
     runs.iter()
         .enumerate()
         .filter_map(|(n, run)| {
-            let at = if run.opened_at > 0 { run.opened_at } else { run.created_at };
+            let at = opened_at(run);
             if run.opener_id.is_empty() || held.contains(run.opener_id.as_str()) || at > first {
                 return None;
             }
@@ -1478,6 +1482,18 @@ mod tests {
         runs[2].opened_by = "job".into();
         let turns = turns(&messages, &runs, false, false);
         assert_eq!(turns[0].marker.as_ref().map(|m| m.heading("14:02")), Some("Run 3 · woken by a job · 14:02".into()));
+    }
+
+    #[test]
+    fn a_marker_keeps_its_time_when_show_earlier_brings_its_opener_in() {
+        let (mut messages, mut runs) = resumed_twice();
+        runs[2].created_at = 2_950;
+        let up_front = earlier_markers(&messages, &runs, true)[2].at;
+        let mut resume = injection("orchestrator", "resume", "Count them again", "call-3");
+        resume.id = "m90".into();
+        messages.insert(0, resume);
+        let in_place = turns(&messages, &runs, false, false)[0].marker.as_ref().map(|m| m.at);
+        assert_eq!(in_place, Some(up_front), "both read when the run was opened");
     }
 
     #[test]
