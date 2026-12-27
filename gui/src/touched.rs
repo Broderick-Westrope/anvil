@@ -73,7 +73,8 @@ impl State {
         };
         let read = self.touched.get(&lead).is_none_or(|touched| {
             let selected = touched.asked != Some(self.chosen_at) && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH);
-            let moved = self.moves_on(&lead, touched)
+            let moved = self.present()
+                && self.moves_on(&lead, touched)
                 && touched.asked_of.is_some_and(|then| then != now)
                 && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
             !touched.reading && (selected || moved)
@@ -112,6 +113,9 @@ impl State {
     }
 
     pub fn artifacts_due(&self) -> Option<f64> {
+        if !self.present() {
+            return None;
+        }
         let lead = self.touched_lead()?;
         let touched = self.touched.get(&lead.session_id).filter(|touched| !touched.reading && self.moves_on(&lead.session_id, touched))?;
         let moved = touched.asked_of.is_some_and(|then| then != (lead.last_activity_at, lead.display_state));
@@ -335,6 +339,21 @@ mod tests {
         feed(&mut rt, "lead-gate", None);
         rt.frame(LIVE_EVERY);
         assert_eq!(rt.state.artifacts_due(), None, "read again, so nothing is due");
+    }
+
+    #[test]
+    fn a_live_lead_isnt_read_again_while_brodie_isnt_at_the_window() {
+        let mut rt = runtime(gate());
+        dwell(&mut rt);
+        feed(&mut rt, "lead-gate", Some(files(&["/w/gate/owners.go"])));
+        rt.window_focus(false);
+        gate_active_at(&mut rt, crate::fixture::NOW + 1_000);
+        assert_eq!(rt.state.artifacts_due(), None, "nothing wakes the window for it");
+        rt.frame(LIVE_EVERY + 1.0);
+        assert_eq!(reads(&rt).len(), 1, "no git or gh while unfocused");
+        rt.window_focus(true);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(reads(&rt).len(), 2, "read once Brodie is back");
     }
 
     fn lead_changed(rt: &mut rune::Runtime<State>, lead: &str, handle: &str, state: &str, at: i64) {
