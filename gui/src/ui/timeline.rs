@@ -19,8 +19,8 @@ const STEPS_READING: &str = "Reading its steps…";
 /// A specialist row's note when its steps couldn't be read.
 const STEPS_UNREAD: &str = "Its steps couldn't be read";
 
-/// Lines of the brief shown before "Show all".
-const BRIEF_LINES: usize = 3;
+/// The line under a run marker whose steps before the window aren't held.
+const EARLIER_STEPS: &str = "Earlier steps not loaded";
 
 /// `lead`'s timeline, when the selected lead's is held: a quiet line while the first window is
 /// read or when it couldn't be, else its turns oldest first, under "Show earlier" while older
@@ -40,7 +40,8 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             let words = if t.failed { "Couldn't be read" } else { "Reading…" };
             return out.child(quiet("timeline-note", words, p));
         }
-        if t.has_earlier {
+        let earlier = timeline::earlier_markers(&t.messages, &t.runs, t.has_earlier);
+        if t.has_earlier && earlier.is_empty() {
             let words = if t.reading_earlier { "Reading…" } else { "Show earlier" };
             out = out.child(
                 row()
@@ -58,6 +59,9 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
         let shared = (s.linking().version, running, scroll.clone());
         let view = View { s, t, p, scroll };
+        for marker in &earlier {
+            out = out.child(view.earlier(marker));
+        }
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
             let deps = (timeline::turn_version(&turn, t), shared.clone());
             out = out.child(memo(format!("tl-turn-memo-{}", turn.key), deps, || view.turn(&turn)));
@@ -131,6 +135,45 @@ impl View<'_> {
         out
     }
 
+    /// A run opened before the window: its marker, its opener's first lines, and the line that
+    /// reads the steps between it and what's held.
+    fn earlier(&self, marker: &Marker) -> El {
+        let p = self.p;
+        let key = format!("tl-run-{}", marker.run);
+        let mut out = col()
+            .key(key.clone())
+            .w_full()
+            .pt(12.0)
+            .gap(2.0)
+            .child(prose(text(marker.heading(&clock(marker.at))).key(format!("{key}/heading")).font(sans(13.0, 600.0)).color(p.ink2)));
+        if !marker.line.is_empty() {
+            out = out.child(col().key(format!("{key}/line")).w_full().child(rendered(
+                self.s,
+                &marker.line,
+                Look::muted(sans(13.0, 400.0).lh(19.5), p),
+                p,
+            )));
+        }
+        let words = if self.t.reading_earlier { "Reading…" } else { "Show earlier" };
+        let line = format!("{EARLIER_STEPS} · {words}");
+        out.child(
+            row()
+                .key(format!("{key}/earlier"))
+                .label(format!("{EARLIER_STEPS}: show earlier messages"))
+                .w_full()
+                .min_h(24.0)
+                .mt(4.0)
+                .gap(8.0)
+                .items_center()
+                .hover_group()
+                .focusable(true)
+                .press_on_return()
+                .child(icon(&theme::RIGHT, 13.0).color(p.ink4).group_color(p.ink2))
+                .child(clipped(text(line).font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2)))
+                .on_press(super::guard(|s: &mut State, _: &mut Tx| s.show_earlier())),
+        )
+    }
+
     fn item(&self, item: &Item) -> El {
         let p = self.p;
         match item {
@@ -156,8 +199,8 @@ impl View<'_> {
         let key = format!("tl-prompt-{id}-{}", who.word());
         let fold = format!("brief:{id}");
         let lines = words.lines().count();
-        let cut = who == Who::Brief && lines > BRIEF_LINES && !self.t.open.contains(&fold);
-        let shown = if cut { words.lines().take(BRIEF_LINES).collect::<Vec<_>>().join("\n") } else { words.to_string() };
+        let cut = who == Who::Brief && lines > timeline::BRIEF_LINES && !self.t.open.contains(&fold);
+        let shown = if cut { words.lines().take(timeline::BRIEF_LINES).collect::<Vec<_>>().join("\n") } else { words.to_string() };
         let mut body = col()
             .key(key.clone())
             .w_full()
@@ -168,7 +211,7 @@ impl View<'_> {
             .gap(4.0)
             .child(text(who.word()).key(format!("{key}/who")).font(sans(12.0, 600.0)).color(p.ink3))
             .child(rendered(self.s, &shown, Look::page(sans(14.0, 400.0).lh(22.0), true, p), p));
-        if who == Who::Brief && lines > BRIEF_LINES {
+        if who == Who::Brief && lines > timeline::BRIEF_LINES {
             let words = if cut { "Show all" } else { "Show less" };
             body = body.child(
                 row()

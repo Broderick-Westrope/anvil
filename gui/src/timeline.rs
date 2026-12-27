@@ -22,6 +22,9 @@ pub const UNREAD_WHOLE: &str = "Output cut short; the whole of it couldn't be re
 /// every lead has on a host that windows it.
 pub const TOO_OLD: &str = "This host is too old to show the timeline";
 
+/// Lines of the brief shown before it's opened, and on run 1's marker when the window lacks it.
+pub const BRIEF_LINES: usize = 3;
+
 /// How many messages a window asks for.
 pub const LIMIT: usize = 200;
 
@@ -701,11 +704,44 @@ fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Opti
     let run = runs.iter().position(|run| run.call_id == opener.call_id)?;
     let at = if runs[run].created_at > 0 { runs[run].created_at } else { opener.created_at } * 1000;
     let marker = Marker { run: run + 1, by: None, at, line: String::new(), continued: false };
+    let opened_before = !runs[run].opener_id.is_empty() && runs[run].opener_id != opener.id;
     Some(match injections(opener).find(|inj| inj.kind == "resume") {
         Some(inj) => Marker { by: Some(who(inj)), line: readable::first_line(&inj.text), ..marker },
+        None if start == 0 && opened_before => return None,
         None if start == 0 => Marker { continued: true, ..marker },
         None => Marker { line: readable::first_line(&text_of(opener)), ..marker },
     })
+}
+
+/// The markers of the runs a cut window (`has_earlier`) opened before it, oldest first, each from
+/// what `runs` say of its opener: run 1 with the brief's first [`BRIEF_LINES`] lines, a later run
+/// with its prompt's first line and who resumed it. A run whose opener the window holds keeps
+/// its marker in place, so none shows twice; a host that doesn't name openers gives none.
+pub fn earlier_markers(messages: &[Message], runs: &[Run], has_earlier: bool) -> Vec<Marker> {
+    if !has_earlier {
+        return Vec::new();
+    }
+    let held: BTreeSet<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+    let first = messages.first().map_or(i64::MAX, |m| m.created_at);
+    let mut runs: Vec<&Run> = runs.iter().collect();
+    runs.sort_by_key(|run| run.created_at);
+    runs.iter()
+        .enumerate()
+        .filter_map(|(n, run)| {
+            let at = if run.opened_at > 0 { run.opened_at } else { run.created_at };
+            if run.opener_id.is_empty() || held.contains(run.opener_id.as_str()) || at > first {
+                return None;
+            }
+            let marker = Marker { run: n + 1, by: None, at: at * 1000, line: String::new(), continued: false };
+            if n == 0 {
+                let line = run.opener_text.trim().lines().take(BRIEF_LINES).collect::<Vec<_>>().join("\n");
+                return Some(Marker { line, ..marker });
+            }
+            let by = (run.by_user || !run.source.is_empty())
+                .then(|| who(&Injection { source: run.source.clone(), by_user: run.by_user, ..Injection::default() }));
+            Some(Marker { by, line: readable::first_line(&run.opener_text), ..marker })
+        })
+        .collect()
 }
 
 /// Splits `messages` (oldest first) into turns. `whole` says they start at the session's first
@@ -1330,6 +1366,61 @@ mod tests {
             "Run 2 · resumed by you · 14:02"
         );
         assert_eq!(Marker { run: 1, by: None, ..resumed }.heading("09:10"), "Run 1 · 09:10");
+    }
+
+    fn opened(call_id: &str, at: i64, opener: &str, words: &str, source: &str) -> Run {
+        Run { opener_id: opener.into(), opener_text: words.into(), source: source.into(), opened_at: at, ..run(call_id, at) }
+    }
+
+    /// A lead resumed twice, the third run's window cut well after its opener.
+    fn resumed_twice() -> (Vec<Message>, Vec<Run>) {
+        let runs = vec![
+            opened("call-1", 1_000, "m1", "Add a lint rule for tally's gates\n\nKeep it a warning.\nReport the PR.\nAnd more", ""),
+            opened("call-2", 2_000, "m40", "Promote the rule to an error\nonce the backlog is small", "orchestrator"),
+            Run { by_user: true, ..opened("call-3", 3_000, "m90", "Count them again", "orchestrator") },
+        ];
+        let messages = in_run(
+            vec![
+                msg("m95", "assistant", "message", 3_100, vec![call("c9", "bash", json!({"command": "tally lint"})), finish("tool_use")]),
+                msg("m96", "tool", "message", 3_101, vec![result("c9", "bash", "4", false, 3_101_000)]),
+                msg("m97", "assistant", "message", 3_102, vec![text("Four now."), finish("end_turn")]),
+            ],
+            "call-3",
+        );
+        (messages, runs)
+    }
+
+    #[test]
+    fn a_cut_window_marks_every_run_whose_opener_it_lacks_oldest_first() {
+        let (messages, runs) = resumed_twice();
+        let markers = earlier_markers(&messages, &runs, true);
+        let headings: Vec<String> = markers.iter().map(|m| m.heading("14:02")).collect();
+        assert_eq!(headings, ["Run 1 · 14:02", "Run 2 · resumed by the chief · 14:02", "Run 3 · resumed by you · 14:02"]);
+        assert_eq!(markers[0].line, "Add a lint rule for tally's gates\n\nKeep it a warning.", "the brief's first lines");
+        assert_eq!(markers[1].line, "Promote the rule to an error");
+        assert_eq!(markers[1].at, 2_000_000);
+        let turns = turns(&messages, &runs, false, false);
+        assert_eq!(turns[0].marker, None, "run 3's marker is up front, not again as continued");
+    }
+
+    #[test]
+    fn a_run_whose_opener_the_window_holds_keeps_its_marker_in_place() {
+        let (mut messages, runs) = resumed_twice();
+        let mut resume = injection("orchestrator", "resume", "Count them again", "call-3");
+        resume.id = "m90".into();
+        messages.insert(0, resume);
+        let markers = earlier_markers(&messages, &runs, true);
+        assert_eq!(markers.iter().map(|m| m.run).collect::<Vec<_>>(), [1, 2]);
+        let turns = turns(&messages, &runs, false, false);
+        assert_eq!(turns[0].marker.as_ref().map(|m| (m.run, m.continued)), Some((3, false)));
+    }
+
+    #[test]
+    fn a_window_that_starts_the_session_needs_no_markers_up_front() {
+        let (messages, runs) = resumed_twice();
+        assert!(earlier_markers(&messages, &runs, false).is_empty());
+        let old: Vec<Run> = runs.into_iter().map(|r| Run { opener_id: String::new(), ..r }).collect();
+        assert!(earlier_markers(&messages, &old, true).is_empty(), "a host that doesn't name openers");
     }
 
     #[test]
@@ -2158,6 +2249,64 @@ mod tests {
             let reads: Vec<_> =
                 rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
             assert_eq!(reads, [serde_json::json!({"session_id": "lead-lint", "limit": 200, "before": "m1"})]);
+        }
+
+        /// lint's timeline as a large resumed lead's newest window holds it: its second run's
+        /// steps after the resume, with every run naming its opener.
+        fn cut_lint() -> crate::timeline::Timeline {
+            let mut t = crate::fixture::lint_timeline();
+            let brief = t.messages[0].clone();
+            let words = |m: &crate::api::Message| match &m.parts[..] {
+                [crate::api::Part::Text(text), ..] => text.clone(),
+                _ => String::new(),
+            };
+            t.runs[0].opener_id = "m1".into();
+            t.runs[0].opener_text = words(&brief);
+            t.runs[1].opener_id = "m15".into();
+            t.runs[1].opener_text = "Brodie wants `gate-owner` to be an error once fewer than five gates lack an owner.".into();
+            t.runs[1].source = "orchestrator".into();
+            let at = t.messages.iter().position(|m| m.id == "m16").unwrap();
+            t.messages.drain(..at);
+            t.has_earlier = true;
+            t.version += 1;
+            t
+        }
+
+        #[test]
+        fn a_large_resumed_leads_newest_window_shows_every_run_marker_and_the_briefs_first_lines() {
+            let mut rt = runtime(lint());
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.timeline = Some(cut_lint()));
+            rt.frame(1.0 / 60.0);
+            let all = texts(&rt);
+            let time = |minutes: i64| crate::ui::clock(crate::fixture::NOW - minutes * 60_000);
+            assert!(all.contains(&format!("Run 1 · {}", time(120))), "{all:?}");
+            assert!(all.iter().any(|t| t.contains("lint rule to tally")), "the brief's first lines: {all:?}");
+            assert!(!all.iter().any(|t| t.contains("Report the PR")), "only its first lines: {all:?}");
+            assert!(all.contains(&format!("Run 2 · resumed by the chief · {}", time(40))), "{all:?}");
+            assert!(!all.iter().any(|t| t.contains("(continued)")), "{all:?}");
+            for run in [1, 2] {
+                assert!(rt.find(&format!("tl-run-{run}/earlier")).is_some(), "run {run}'s unloaded steps");
+            }
+            assert!(rt.find("timeline-earlier").is_none(), "each marker's line reads earlier");
+            press(&mut rt, "tl-run-2/earlier");
+            let reads: Vec<_> =
+                rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
+            assert_eq!(reads, [serde_json::json!({"session_id": "lead-lint", "limit": 200, "before": "m16"})]);
+        }
+
+        #[test]
+        fn an_opener_show_earlier_brings_in_takes_its_marker_in_place() {
+            let mut rt = runtime(lint());
+            let mut t = cut_lint();
+            let whole = crate::fixture::lint_timeline();
+            let earlier = whole.messages.iter().take_while(|m| m.id != "m16").cloned().collect();
+            t.take_earlier(crate::api::BranchWindow { messages: earlier, ..Default::default() });
+            rt.update(move |s: &mut State, _: &mut rune::Tx| s.timeline = Some(t));
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("tl-run-2/earlier").is_none());
+            assert!(rt.find("tl-run-1/earlier").is_none());
+            assert_eq!(rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("tl-run-2")).count(), 1);
+            assert!(texts(&rt).iter().any(|t| t.starts_with("Four gates lack an owner now")));
         }
 
         #[test]
