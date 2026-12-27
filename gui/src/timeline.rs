@@ -57,8 +57,12 @@ pub struct Timeline {
     pub followed: bool,
     pub reading: bool,
     /// When the newest window is due to be read again, on the window clock, after the lead's own
-    /// call changed (a run started or ended); pushed back by each change until they settle.
+    /// call changed (a run started or ended) or one of its questions did; pushed back by each
+    /// change until they settle.
     pub reread_at: Option<f64>,
+    /// The lead's questions in the model, by ID with their state, as last seen: a change reads
+    /// the newest window again, since an ask answered mid-run says so only there.
+    pub questions: Vec<(i64, String)>,
     pub reading_earlier: bool,
     /// The last newest read failed with nothing held.
     pub failed: bool,
@@ -216,6 +220,14 @@ impl State {
         Some((lead.session_id.clone(), lead.chief_session_id.clone(), followed))
     }
 
+    /// `lead`'s questions in the model, by ID, each with its state.
+    fn lead_questions(&self, lead: &str) -> Vec<(i64, String)> {
+        let mut questions: Vec<(i64, String)> =
+            self.model.questions().filter(|q| q.lead_id == lead).map(|q| (q.question_id, q.state.clone())).collect();
+        questions.sort();
+        questions
+    }
+
     fn read_window(&mut self, lead: &str, chief: &str, before: Option<String>) -> bool {
         let Some(socket) = self.model.chief_socket(chief) else { return false };
         let mut params = json!({"session_id": lead, "limit": LIMIT});
@@ -238,6 +250,13 @@ impl State {
             changed = self.timeline.take().is_some();
         }
         let Some((lead, chief, followed)) = want else { return changed };
+        let questions = self.lead_questions(&lead);
+        let clock = self.clock;
+        if let Some(t) = self.timeline.as_mut()
+            && t.questions != questions
+        {
+            (t.questions, t.reread_at) = (questions.clone(), Some(clock + CALL_SETTLE));
+        }
         if !self.dwelt() || (followed && !self.followed.following(&lead)) {
             return changed;
         }
@@ -255,6 +274,7 @@ impl State {
         let mut timeline = Timeline::new(&lead);
         timeline.reading = self.read_window(&lead, &chief, None);
         timeline.followed = followed;
+        timeline.questions = questions;
         self.timeline = Some(timeline);
         true
     }
@@ -2125,6 +2145,33 @@ mod tests {
             rt.frame(super::super::CALL_SETTLE + 0.05);
             rt.frame(1.0 / 60.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+        }
+
+        fn question(id: i64, lead: &str, state: &str) -> Update {
+            let event = crate::api::Event {
+                kind: "lead_question.changed".into(),
+                key: format!("question:{id}"),
+                data: json!({"question_id": id, "lead_id": lead, "chief_id": "chief-topics", "state": state, "updated_at": i64::MAX}),
+                ..Default::default()
+            };
+            Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))
+        }
+
+        #[test]
+        fn a_change_to_one_of_the_leads_questions_reads_the_newest_window_once_it_settles() {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![question(70, "lead-other", "open")]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "another lead's question");
+            feed(&mut rt, vec![question(71, "lead-gate", "answered")]);
+            feed(&mut rt, vec![question(72, "lead-gate", "dismissed")]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "not mid-burst");
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "once its changes settle");
+            rt.frame(1.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "and only once");
         }
 
         #[test]
