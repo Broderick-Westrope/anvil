@@ -129,6 +129,9 @@ func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.L
 			ids = append(ids, id)
 		}
 	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	stored, err := s.app.Sessions.ListSubagentCallsByID(ctx, ids)
 	if err != nil {
 		return nil, err
