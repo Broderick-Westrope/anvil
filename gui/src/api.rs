@@ -682,6 +682,17 @@ pub struct Todo {
     pub active_form: String,
 }
 
+/// What follows `name` where a line of Go source declares it, its spacing evened out and any
+/// comment dropped, so a pin test reads past gofmt's alignment.
+#[cfg(test)]
+pub(crate) fn go_decl(go: &str, name: &str) -> Option<String> {
+    go.lines().find_map(|line| {
+        let code = line.split("//").next()?.trim();
+        let mut words = code.strip_prefix("const ").unwrap_or(code).split_whitespace();
+        (words.next()? == name).then(|| words.collect::<Vec<_>>().join(" "))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,7 +842,7 @@ mod tests {
     fn the_injection_part_matches_gos_type_tag_and_fields() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/message/");
         let message = std::fs::read_to_string(format!("{root}message.go")).unwrap();
-        assert!(message.contains(r#"injectionType           partType = "injection""#), "the injection part's type tag moved");
+        assert_eq!(go_decl(&message, "injectionType").as_deref(), Some(r#"partType = "injection""#), "the injection part's type tag moved");
         let injection = std::fs::read_to_string(format!("{root}injection.go")).unwrap();
         for tag in [
             r#"json:"source""#,
@@ -843,10 +854,13 @@ mod tests {
         ] {
             assert!(injection.contains(tag), "InjectionContent lost {tag}");
         }
-        for kind in [r#"InjectionKindResume InjectionKind = "resume""#, r#"InjectionSourceHuman        InjectionSource = "human""#] {
-            assert!(injection.contains(kind), "{kind}");
+        for (name, decl) in [
+            ("InjectionKindResume", r#"InjectionKind = "resume""#),
+            ("InjectionSourceHuman", r#"InjectionSource = "human""#),
+            ("InjectionSourceOrchestrator", r#"InjectionSource = "orchestrator""#),
+        ] {
+            assert_eq!(go_decl(&injection, name).as_deref(), Some(decl), "{name}");
         }
-        assert!(injection.contains(r#"InjectionSourceOrchestrator InjectionSource = "orchestrator""#));
     }
 
     #[test]

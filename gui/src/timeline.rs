@@ -814,6 +814,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shut_row_limits_match_the_hosts_window_limits() {
+        let go = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../internal/workspace/apiserver/message_window.go")).unwrap();
+        for (name, ours) in [
+            ("maxWindowToolOutput", SHUT_OUTPUT),
+            ("maxWindowToolMetadata", SHUT_METADATA),
+            ("maxWindowToolInput", SHUT_INPUT),
+            ("maxWindowInputField", SHUT_INPUT_FIELD),
+        ] {
+            assert_eq!(crate::api::go_decl(&go, name), Some(format!("= {ours}")), "{name}");
+        }
+    }
+
+    #[test]
     fn a_turn_folds_everything_before_its_latest_text() {
         let messages = finished_run();
         let turns = turns(&messages, &[], true, false);
