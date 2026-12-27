@@ -607,8 +607,6 @@ type policyResult struct {
 	// confirm marks a request a confirm rule sends to the human: yolo,
 	// the bouncer and session auto-approval never answer it.
 	confirm bool
-	// blocked marks a denial made without asking anyone (see
-	// RequestResult.Blocked).
 	blocked bool
 }
 
@@ -648,8 +646,6 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	)
 
 	level := config.YoloLevel(s.yoloLevel.Load())
-	// blocks marks a session where a rule's denial goes back to the agent
-	// without a prompt: nobody is there to ask, or yolo auto never asks.
 	blocks := autoApprove || level == config.YoloAuto
 	confirmRule := result.ConfirmRule
 	if blocks && confirmRule != "" {

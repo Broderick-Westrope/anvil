@@ -6482,10 +6482,7 @@ func splitPatterns(s string) []string {
 
 // cycleYoloLevel advances the workspace yolo level through the
 // Off → Auto → Standard → Off cycle, updates the editor prompt, and returns
-// the new level. One press from auto brings the confirm prompts back. Full
-// is left out, since the level is the whole host's and a stray press would
-// drop every rule for its leads too; only --yolo=full sets it, and a press
-// from it turns yolo off.
+// the new level.
 func (m *UI) cycleYoloLevel() config.YoloLevel {
 	var next config.YoloLevel
 	switch m.com.Workspace.PermissionYoloLevel() {

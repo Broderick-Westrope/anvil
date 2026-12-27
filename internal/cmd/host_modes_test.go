@@ -152,9 +152,6 @@ func TestAHostRefusesAnUnknownWindowBouncerMode(t *testing.T) {
 	require.ErrorContains(t, err, `unknown bouncer mode "loud"`)
 }
 
-// An older host carries a level it can't name, such as yolo auto set by a
-// newer window, as "YoloLevel(3)"; refusing it would stop the host on the
-// restart that installs the newer build.
 func TestAHostStartsAtItsOwnLevelWhenItCantReadAWindowsLevel(t *testing.T) {
 	c := newServeTestCommand(t, t.TempDir(), "--window-yolo", "YoloLevel(3)")
 	perms := &modePerms{configured: true, yolo: config.YoloStandard}
