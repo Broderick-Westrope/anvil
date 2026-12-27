@@ -386,7 +386,10 @@ impl State {
             return changed;
         }
         let mut timeline = Timeline::new(&lead);
-        timeline.reading = self.read_window(&lead, &chief, None);
+        if !self.read_window(&lead, &chief, None) {
+            return changed;
+        }
+        timeline.reading = true;
         timeline.followed = followed;
         timeline.questions = questions;
         self.timeline = Some(timeline);
@@ -1562,6 +1565,26 @@ mod tests {
             let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
             assert!(!texts.contains(&super::super::TOO_OLD.to_string()), "{texts:?}");
             assert!(texts.contains(&"Hi".to_string()), "{texts:?}");
+        }
+
+        fn lint_under(rt: &mut rune::Runtime<State>, chief: &str) {
+            let data = json!({"session_id": "lead-lint", "chief_session_id": chief, "handle": "tally-lint",
+                "label": "Add lint rules for deploy-gate owners", "display_state": "done", "last_activity_at": crate::fixture::NOW});
+            let event = crate::api::Event { kind: "lead.changed".into(), key: "lead:lead-lint".into(), data, ..Default::default() };
+            rt.state.model.apply(Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event)));
+            rt.frame(1.0 / 60.0);
+        }
+
+        #[test]
+        fn a_first_read_no_host_could_take_is_tried_on_a_later_poll() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            lint_under(&mut rt, "chief-gone");
+            rt.frame(DWELL + 0.05);
+            assert!(reads(&rt, "message.branch_path").is_empty());
+            assert!(rt.state.timeline.is_none(), "nothing held for a read that never went");
+            lint_under(&mut rt, "chief-topics");
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "read once its chief's host is known");
         }
 
         fn lint_changed(rt: &mut rune::Runtime<State>, state: &str) {
