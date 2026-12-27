@@ -1,10 +1,13 @@
 package apiserver
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Broderick-Westrope/anvil/internal/api"
@@ -301,15 +304,16 @@ const (
 	maxWindowToolOutput   = 4096
 	maxWindowToolMetadata = 1024
 	maxWindowToolInput    = 4096
+	maxWindowInputField   = 512
 )
 
 // trimBulkyParts cuts what a branch window doesn't show until a row opens
 // from msg's tool parts, reporting whether it cut any: each output to
 // maxWindowToolOutput bytes on a character boundary, each output's data,
 // each output's metadata over maxWindowToolMetadata bytes (an edit's holds
-// whole files), and each call's input over maxWindowToolInput bytes, which
-// becomes an empty object. Decoding the stored parts made each output
-// valid UTF-8, so a character starts within the last few bytes.
+// whole files), and each call's input over maxWindowToolInput bytes (see
+// trimInput). Decoding the stored parts made each output valid UTF-8, so a
+// character starts within the last few bytes.
 func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	trimmed := false
 	parts := slices.Clone(msg.Parts)
@@ -335,7 +339,7 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 			parts[i] = part
 		case message.ToolCall:
 			if len(part.Input) > maxWindowToolInput {
-				part.Input = "{}"
+				part.Input = trimInput(part.Input)
 				parts[i] = part
 				trimmed = true
 			}
@@ -343,4 +347,50 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 	}
 	msg.Parts = parts
 	return msg, trimmed
+}
+
+// trimInput cuts a tool call's input to what labels its row: each string
+// field over maxWindowInputField bytes is cut to that on a character
+// boundary, and each longer array or object field is emptied, so short
+// fields such as a path, a command or a description stay whole. An input
+// that isn't an object becomes an empty one.
+func trimInput(input string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(input), &fields); err != nil || fields == nil {
+		return "{}"
+	}
+	for key, raw := range fields {
+		if len(raw) <= maxWindowInputField {
+			continue
+		}
+		switch raw[0] {
+		case '"':
+			var text string
+			if err := json.Unmarshal(raw, &text); err != nil || len(text) <= maxWindowInputField {
+				continue
+			}
+			cut := maxWindowInputField
+			for !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+			fields[key] = marshalUnescaped(text[:cut])
+		case '[':
+			fields[key] = json.RawMessage("[]")
+		case '{':
+			fields[key] = json.RawMessage("{}")
+		}
+	}
+	return strings.TrimSpace(string(marshalUnescaped(fields)))
+}
+
+// marshalUnescaped encodes v as JSON without escaping HTML characters,
+// which a client would show escaped.
+func marshalUnescaped(v any) json.RawMessage {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return json.RawMessage("{}")
+	}
+	return bytes.TrimSpace(buf.Bytes())
 }

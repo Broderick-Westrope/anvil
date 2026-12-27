@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -546,6 +547,11 @@ func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
 		},
 		"large input": {
 			call:        message.ToolCall{Input: bigInput},
+			wantCall:    message.ToolCall{Input: `{"content":"` + strings.Repeat("x", 512) + `"}`},
+			wantTrimmed: true,
+		},
+		"large input that isn't an object": {
+			call:        message.ToolCall{Input: `"` + strings.Repeat("x", 4096) + `"`},
 			wantCall:    message.ToolCall{Input: "{}"},
 			wantTrimmed: true,
 		},
@@ -586,6 +592,92 @@ func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
 			require.Equal(t, []message.ToolCall{wantCall}, assistant.ToolCalls())
 			require.Equal(t, []message.ToolResult{wantResult}, tool.ToolResults())
 			require.Equal(t, tc.wantTrimmed, got.Messages[1].Trimmed || got.Messages[2].Trimmed)
+		})
+	}
+}
+
+func TestABranchWindowKeepsTheShortFieldsOfALargeInput(t *testing.T) {
+	big := strings.Repeat("x", 5000)
+	tests := map[string]struct {
+		tool  string
+		input map[string]any
+		want  map[string]any
+	}{
+		"write": {
+			tool:  "write",
+			input: map[string]any{"file_path": "/src/tally/main.go", "content": big},
+			want:  map[string]any{"file_path": "/src/tally/main.go", "content": strings.Repeat("x", 512)},
+		},
+		"task": {
+			tool:  "task",
+			input: map[string]any{"description": "Fix the leak", "subagent_type": "fixer", "prompt": big, "run_in_background": true},
+			want:  map[string]any{"description": "Fix the leak", "subagent_type": "fixer", "prompt": strings.Repeat("x", 512), "run_in_background": true},
+		},
+		"ask_chief": {
+			tool:  "ask_chief",
+			input: map[string]any{"question": "Which branch?", "context": big},
+			want:  map[string]any{"question": "Which branch?", "context": strings.Repeat("x", 512)},
+		},
+		"multiedit": {
+			tool:  "multiedit",
+			input: map[string]any{"file_path": "/src/ferry/dock.go", "edits": []any{map[string]any{"old_string": big, "new_string": "y"}}},
+			want:  map[string]any{"file_path": "/src/ferry/dock.go", "edits": []any{}},
+		},
+		"long object": {
+			tool:  "custom",
+			input: map[string]any{"name": "tidepool", "options": map[string]any{"body": big}},
+			want:  map[string]any{"name": "tidepool", "options": map[string]any{}},
+		},
+		"short array and object": {
+			tool:  "custom",
+			input: map[string]any{"tags": []any{"a"}, "options": map[string]any{"n": 1.0}, "body": big},
+			want:  map[string]any{"tags": []any{"a"}, "options": map[string]any{"n": 1.0}, "body": strings.Repeat("x", 512)},
+		},
+		"string cut mid-character": {
+			tool:  "write",
+			input: map[string]any{"content": strings.Repeat("x", 511) + "é" + big},
+			want:  map[string]any{"content": strings.Repeat("x", 511)},
+		},
+		"string cut after a character": {
+			tool:  "write",
+			input: map[string]any{"content": strings.Repeat("x", 510) + "é" + big},
+			want:  map[string]any{"content": strings.Repeat("x", 510) + "é"},
+		},
+		"string at the cut": {
+			tool:  "write",
+			input: map[string]any{"file_path": strings.Repeat("y", 512), "content": big},
+			want:  map[string]any{"file_path": strings.Repeat("y", 512), "content": strings.Repeat("x", 512)},
+		},
+		"markup": {
+			tool:  "write",
+			input: map[string]any{"file_path": "<a & b>", "content": big},
+			want:  map[string]any{"file_path": "<a & b>", "content": strings.Repeat("x", 512)},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			sess := createSession(t, h.client("gui"))
+			var input strings.Builder
+			enc := json.NewEncoder(&input)
+			enc.SetEscapeHTML(false)
+			require.NoError(t, enc.Encode(tc.input))
+			appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+			appendMessage(t, h, sess.ID, message.Assistant,
+				message.ToolCall{ID: "c1", Name: tc.tool, Input: input.String(), Finished: true}, message.Finish{Reason: message.FinishReasonToolUse})
+
+			got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 2})
+
+			require.Len(t, got.Messages, 2)
+			require.True(t, got.Messages[1].Trimmed)
+			assistant, err := apiconv.FromMessage(got.Messages[1])
+			require.NoError(t, err)
+			calls := assistant.ToolCalls()
+			require.Len(t, calls, 1)
+			require.NotContains(t, calls[0].Input, `\u003c`)
+			var gotInput map[string]any
+			require.NoError(t, json.Unmarshal([]byte(calls[0].Input), &gotInput))
+			require.Equal(t, tc.want, gotInput)
 		})
 	}
 }
