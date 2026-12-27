@@ -11,7 +11,7 @@ use crate::api::{DisplayState, Lead};
 use crate::app::State;
 use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
-use crate::timeline::{self, Item, Marker, Section, Settled, Tool, Turn, Who};
+use crate::timeline::{self, Item, Marker, Section, Tool, Turn, Who};
 
 /// A specialist row's note while its steps are read.
 const STEPS_READING: &str = "Reading its steps…";
@@ -29,9 +29,8 @@ const BRIEF_LINES: usize = 3;
 pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let t = s.timeline.as_ref().filter(|t| t.lead == lead.session_id)?;
     let running = lead.display_state == DisplayState::Working;
-    let questions: Vec<(i64, String, String)> = lead.questions.iter().map(|q| (q.question_id, q.state.clone(), q.answer.clone())).collect();
     let key = format!("timeline-{}", lead.session_id);
-    let deps = (lead.session_id.clone(), t.version, s.linking().version, running, questions);
+    let deps = (lead.session_id.clone(), t.version, s.linking().version, running);
     Some(memo(key.clone(), deps, || {
         if t.loaded && t.too_old {
             return col().key(key).w_full().pt(16.0).child(quiet("timeline-note", timeline::TOO_OLD, p));
@@ -56,10 +55,9 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
                     .on_press(super::guard(|s: &mut State, _: &mut Tx| s.show_earlier())),
             );
         }
-        let settled = timeline::settled(&t.messages, &lead.questions);
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
-        let shared = (format!("{settled:?}"), s.linking().version, running, scroll.clone());
-        let view = View { s, t, settled: &settled, p, scroll };
+        let shared = (s.linking().version, running, scroll.clone());
+        let view = View { s, t, p, scroll };
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
             let deps = (timeline::turn_version(&turn, t), shared.clone());
             out = out.child(memo(format!("tl-turn-memo-{}", turn.key), deps, || view.turn(&turn)));
@@ -75,7 +73,6 @@ fn quiet(key: &str, words: &str, p: &Palette) -> El {
 struct View<'a> {
     s: &'a State,
     t: &'a timeline::Timeline,
-    settled: &'a std::collections::BTreeMap<i64, Settled>,
     p: &'a Palette,
     /// The sheet's scroll viewport.
     scroll: String,
@@ -187,25 +184,25 @@ impl View<'_> {
         body
     }
 
-    /// An `ask_chief` call: one line once its question was answered or dismissed, else the
-    /// question in place.
+    /// An `ask_chief` call, by the window's entry for it: one line once its question was answered
+    /// or dismissed, else the question in place, numbered when the window names it.
     fn ask(&self, tool: &Tool) -> El {
         let p = self.p;
         let key = format!("tl-ask-{}", tool.call.id);
-        let id = tool.result.and_then(timeline::question_id);
-        if let Some((id, settled)) = id.and_then(|id| self.settled.get(&id).map(|settled| (id, settled))) {
+        let ask = self.t.asks.get(&tool.call.id);
+        if let Some(line) = ask.and_then(timeline::ask_line) {
             return row()
                 .key(key.clone())
                 .w_full()
                 .gap(8.0)
                 .items_center()
                 .child(icon(&theme::CHECK, 13.0).color(p.ink3))
-                .child(clipped(text(timeline::ask_line(id, settled)).key(format!("{key}/line")).font(sans(13.5, 400.0)).color(p.ink2)));
+                .child(clipped(text(line).key(format!("{key}/line")).font(sans(13.5, 400.0)).color(p.ink2)));
         }
         let input: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str::<serde_json::Value>(&tool.call.input).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let question = readable::field(&input, &["question"]);
-        let head = match id {
+        let head = match ask.map(|ask| ask.question_id).filter(|id| *id > 0) {
             Some(id) => format!("Asked the chief · q{id}"),
             None => "Asked the chief".to_string(),
         };
