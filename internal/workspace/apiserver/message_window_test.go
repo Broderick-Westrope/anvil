@@ -716,3 +716,63 @@ func TestAWholeBranchReadKeepsBulkyToolParts(t *testing.T) {
 	require.Equal(t, "aGVsbG8=", tool.ToolResults()[0].Data)
 	require.Equal(t, metadata, tool.ToolResults()[0].Metadata)
 }
+
+func TestAWindowNamesTheOpenerOfEachRunItDoesNotHold(t *testing.T) {
+	h := startChief(t)
+	leadID := resumedLead(t, h, "msg-2$$call-2", "msg-3$$call-3")
+	brief := appendMessage(t, h, leadID, message.User, message.TextContent{Text: strings.Repeat("é", 301)})
+	chatTurn(t, h, leadID, "c1", "one")
+	second := appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-2$$call-2", Text: "check the pool",
+	})
+	chatTurn(t, h, leadID, "c2", "two")
+	third := appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceHuman, Kind: message.InjectionKindResume, CallID: "msg-3$$call-3", Text: "ship it", ByUser: true,
+	})
+	chatTurn(t, h, leadID, "c3", "three")
+	chatTurn(t, h, leadID, "c4", "four")
+	for id, createdAt := range map[string]int64{brief.ID: 1000, second.ID: 2000, third.ID: 3000} {
+		_, err := h.f.Conn.ExecContext(h.f.Context, "UPDATE messages SET created_at = ? WHERE id = ?", createdAt, id)
+		require.NoError(t, err)
+	}
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 4})
+
+	require.NotContains(t, wireIDs(got.Messages), brief.ID)
+	require.NotContains(t, wireIDs(got.Messages), second.ID)
+	require.NotContains(t, wireIDs(got.Messages), third.ID)
+	require.Len(t, got.Runs, 3)
+	type opener struct {
+		ID, Text, Source string
+		ByUser           bool
+		OpenedAt         int64
+	}
+	var openers []opener
+	for _, run := range got.Runs {
+		openers = append(openers, opener{run.OpenerID, run.OpenerText, run.Source, run.ByUser, run.OpenedAt})
+	}
+	require.Equal(t, []opener{
+		{ID: brief.ID, Text: strings.Repeat("é", 300), OpenedAt: 1000},
+		{ID: second.ID, Text: "check the pool", Source: "orchestrator", OpenedAt: 2000},
+		{ID: third.ID, Text: "ship it", Source: "human", ByUser: true, OpenedAt: 3000},
+	}, openers)
+}
+
+func TestAWindowNamesNoOpenerForARunWithoutOne(t *testing.T) {
+	h := startChief(t)
+	leadID := resumedLead(t, h, "msg-2$$call-2")
+	appendMessage(t, h, leadID, message.Assistant, message.TextContent{Text: "picking up"})
+	appendMessage(t, h, leadID, message.User, message.TextContent{Text: "a later prompt"})
+	appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindSteer, CallID: "msg-2$$call-2", Text: "a steer",
+	})
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 4})
+
+	require.Len(t, got.Runs, 2)
+	for _, run := range got.Runs {
+		require.Empty(t, run.OpenerID)
+		require.Empty(t, run.OpenerText)
+		require.Zero(t, run.OpenedAt)
+	}
+}

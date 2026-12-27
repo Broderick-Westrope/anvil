@@ -65,7 +65,12 @@ type Messages struct {
 
 // LeadRun is one task call that ran in a session: Kind is "new" or
 // "resume", and CreatedAt and FinishedAt are Unix seconds, FinishedAt 0
-// while it runs.
+// while it runs. OpenerID is the message that opened the run: the
+// branch's first user message for the first run, its resume injection for
+// a later one, and none when the branch holds neither. OpenerText is that
+// message's first 300 characters of text, Source and ByUser are the
+// injection's (empty for the first run), and OpenedAt is the message's
+// creation time in Unix seconds.
 type LeadRun struct {
 	CallID     string  `json:"call_id"`
 	Kind       string  `json:"kind"`
@@ -73,6 +78,11 @@ type LeadRun struct {
 	CreatedAt  int64   `json:"created_at"`
 	FinishedAt int64   `json:"finished_at"`
 	Cost       float64 `json:"cost"`
+	OpenerID   string  `json:"opener_id,omitempty"`
+	OpenerText string  `json:"opener_text,omitempty"`
+	Source     string  `json:"source,omitempty"`
+	ByUser     bool    `json:"by_user,omitempty"`
+	OpenedAt   int64   `json:"opened_at,omitempty"`
 }
 
 // ClientCount is the result of client.count: how many clients have an

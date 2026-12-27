@@ -164,8 +164,9 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		msgs = windowStart(msgs[0], msgs[1:])
 	}
 	var runOf map[string]string
+	var openers map[string]api.LeadRun
 	if len(calls) > 0 {
-		runOf, err = s.messageRuns(ctx, p.SessionID, branch, calls)
+		runOf, openers, err = s.messageRuns(ctx, p.SessionID, branch, calls)
 		if err != nil {
 			return api.Messages{}, err
 		}
@@ -183,10 +184,14 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	}
 	var runs []api.LeadRun
 	for _, call := range calls {
-		runs = append(runs, api.LeadRun{
-			CallID: call.ID, Kind: string(call.Kind), State: string(call.State),
-			CreatedAt: call.CreatedAt, FinishedAt: call.FinishedAt, Cost: call.Cost,
-		})
+		run := openers[call.ID]
+		run.CallID = call.ID
+		run.Kind = string(call.Kind)
+		run.State = string(call.State)
+		run.CreatedAt = call.CreatedAt
+		run.FinishedAt = call.FinishedAt
+		run.Cost = call.Cost
+		runs = append(runs, run)
 	}
 	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs}, nil
 }
@@ -195,35 +200,70 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 // run of calls it belongs to, by the TUI's rule (messagesOfCall): the
 // first call owns everything up to the first resume, and each resume owns
 // everything from its injected message up to the next. A resume of a call
-// not in calls starts no run. Only the session's injected messages are
-// read whole.
-func (s *Server) messageRuns(ctx context.Context, sessionID string, branch []string, calls []session.SubagentCall) (map[string]string, error) {
+// not in calls starts no run. It also returns each run's opener by call
+// (see api.LeadRun). Only the session's injected messages and the
+// branch's first message are read whole.
+func (s *Server) messageRuns(ctx context.Context, sessionID string, branch []string, calls []session.SubagentCall) (map[string]string, map[string]api.LeadRun, error) {
 	injected, err := s.app.Messages.ListByType(ctx, sessionID, message.MessageTypeSubagentInjection)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	openers := map[string]api.LeadRun{}
+	if len(branch) > 0 {
+		first, err := s.app.Messages.Get(ctx, branch[0])
+		if err != nil {
+			return nil, nil, err
+		}
+		if first.Role == message.User {
+			openers[calls[0].ID] = api.LeadRun{
+				OpenerID: first.ID, OpenerText: firstRunes(first.Content().Text, maxOpenerText), OpenedAt: first.CreatedAt,
+			}
+		}
 	}
 	known := map[string]bool{}
 	for _, call := range calls {
 		known[call.ID] = true
 	}
-	resumes := map[string]string{}
+	resumes := map[string]message.InjectionContent{}
+	openedAt := map[string]int64{}
 	for _, msg := range injected {
 		i := slices.IndexFunc(msg.Injections(), func(inj message.InjectionContent) bool {
 			return inj.Kind == message.InjectionKindResume
 		})
 		if i >= 0 && known[msg.Injections()[i].CallID] {
-			resumes[msg.ID] = msg.Injections()[i].CallID
+			resumes[msg.ID] = msg.Injections()[i]
+			openedAt[msg.ID] = msg.CreatedAt
 		}
 	}
 	runOf := map[string]string{}
 	current := calls[0].ID
 	for _, id := range branch {
-		if call, ok := resumes[id]; ok {
-			current = call
+		if inj, ok := resumes[id]; ok {
+			current = inj.CallID
+			if _, seen := openers[current]; !seen {
+				openers[current] = api.LeadRun{
+					OpenerID: id, OpenerText: firstRunes(inj.Text, maxOpenerText), Source: string(inj.Source),
+					ByUser: inj.ByUser, OpenedAt: openedAt[id],
+				}
+			}
 		}
 		runOf[id] = current
 	}
-	return runOf, nil
+	return runOf, openers, nil
+}
+
+// maxOpenerText caps the characters of a run's opener a window carries.
+const maxOpenerText = 300
+
+// firstRunes is text's first n characters.
+func firstRunes(text string, n int) string {
+	for i := range text {
+		if n == 0 {
+			return text[:i]
+		}
+		n--
+	}
+	return text
 }
 
 func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {
