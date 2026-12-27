@@ -822,14 +822,11 @@ fn duration(messages: &[Message]) -> i64 {
     if start > 0 && end > start { end - start } else { 0 }
 }
 
-/// How a lead question ended, as the timeline shows its `ask_chief` call: answered or dismissed,
-/// as the lead's `questions` say, or replied to by whoever sent the injection carrying its ID,
-/// which doesn't say which of the two it was.
+/// How a lead question ended, as the timeline shows its `ask_chief` call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Settled {
     Answered(String),
     Dismissed,
-    Replied(Who),
 }
 
 /// The question an `ask_chief` result filed, from its metadata's `question_id`; none for an ask
@@ -839,13 +836,10 @@ pub fn question_id(result: &ToolResult) -> Option<i64> {
     metadata.get("question_id")?.as_i64().filter(|id| *id > 0)
 }
 
-/// The questions that ended, by ID: from the answers and dismissals injected into the session,
-/// which a closed lead still holds, then from `questions` (the lead's, as the host lists them).
+/// The questions that ended, by ID: as the injection delivering each answer or dismissal says,
+/// which a closed lead still holds, else as `questions` (the lead's, as the host lists them) say.
 pub fn settled(messages: &[Message], questions: &[Question]) -> BTreeMap<i64, Settled> {
     let mut out = BTreeMap::new();
-    for inj in messages.iter().flat_map(injections).filter(|inj| inj.question_id > 0) {
-        out.insert(inj.question_id, Settled::Replied(who(&inj.source)));
-    }
     for q in questions {
         match q.state.as_str() {
             "dismissed" => {
@@ -857,15 +851,27 @@ pub fn settled(messages: &[Message], questions: &[Question]) -> BTreeMap<i64, Se
             _ => {}
         }
     }
+    for inj in messages.iter().flat_map(injections).filter(|inj| inj.question_id > 0) {
+        let settled = if inj.dismissed { Settled::Dismissed } else { Settled::Answered(answer(inj).to_string()) };
+        out.insert(inj.question_id, settled);
+    }
     out
 }
 
-/// An ended ask's one line: "q12 answered: Yes", "q12 dismissed" or "q12 · replied by the chief".
+/// The answer an injection delivers: its text below the host's "answered your question q12:" line.
+fn answer(inj: &Injection) -> &str {
+    let text = inj.text.trim();
+    match text.split_once('\n') {
+        Some((header, rest)) if header.trim_end().ends_with(&format!("q{}:", inj.question_id)) => rest.trim(),
+        _ => text,
+    }
+}
+
+/// An ended ask's one line: "q12 answered: Yes" or "q12 dismissed".
 pub fn ask_line(id: i64, settled: &Settled) -> String {
     match settled {
         Settled::Answered(answer) => format!("q{id} answered: {}", readable::first_line(answer)),
         Settled::Dismissed => format!("q{id} dismissed"),
-        Settled::Replied(by) => format!("q{id} · replied by {}", by.by()),
     }
 }
 
@@ -1281,28 +1287,44 @@ mod tests {
         assert_eq!(question_id(&ToolResult { metadata: "{}".into(), ..a_result("") }), None);
     }
 
-    #[test]
-    fn a_question_ends_by_the_injection_carrying_its_id_then_by_the_leads_questions() {
-        let reply = msg(
-            "a1",
+    fn a_reply(id: &str, question_id: i64, text: &str, dismissed: bool) -> Message {
+        msg(
+            id,
             "user",
             "subagent_injection",
             5,
             vec![json!({"type": "injection", "data": {"source": "orchestrator", "kind": "follow_up", "call_id": "call-1",
-                "text": "Any words at all", "question_id": 12}})],
-        );
+                "text": text, "question_id": question_id, "dismissed": dismissed}})],
+        )
+    }
+
+    #[test]
+    fn a_question_ends_as_the_injection_delivering_it_says() {
+        let answer = a_reply("a1", 12, "The chief answered your question q12:\n\nUse ferry's\nowners", false);
+        let dismissal = a_reply("a2", 13, "The chief dismissed your question q13: not needed", true);
+        let settled = settled(&[answer, dismissal], &[]);
+        assert_eq!(ask_line(12, &settled[&12]), "q12 answered: Use ferry's");
+        assert_eq!(ask_line(13, &settled[&13]), "q13 dismissed");
+    }
+
+    #[test]
+    fn a_held_injection_outranks_the_leads_questions() {
+        let answer = a_reply("a1", 12, "The user answered your question q12:\n\nYes", false);
+        let reopened: Question = serde_json::from_value(json!({"question_id": 12, "state": "dismissed", "dismissal": true})).unwrap();
+        let settled = settled(&[answer], &[reopened]);
+        assert_eq!(ask_line(12, &settled[&12]), "q12 answered: Yes");
+    }
+
+    #[test]
+    fn a_question_no_injection_settles_ends_by_the_leads_questions() {
         let dismissed: Question = serde_json::from_value(json!({"question_id": 13, "state": "dismissed", "dismissal": true})).unwrap();
         let answered: Question =
             serde_json::from_value(json!({"question_id": 14, "state": "answered", "answer": "Use ferry's\nowners"})).unwrap();
         let open: Question = serde_json::from_value(json!({"question_id": 15, "state": "open"})).unwrap();
-        let settled = settled(&[reply], &[dismissed, answered, open]);
-        assert_eq!(settled.get(&12), Some(&Settled::Replied(Who::Chief)));
-        assert_eq!(settled.get(&13), Some(&Settled::Dismissed));
-        assert_eq!(settled.get(&14), Some(&Settled::Answered("Use ferry's\nowners".into())));
-        assert_eq!(settled.get(&15), None);
-        assert_eq!(ask_line(12, &settled[&12]), "q12 · replied by the chief");
-        assert_eq!(ask_line(14, &settled[&14]), "q14 answered: Use ferry's");
+        let settled = settled(&[], &[dismissed, answered, open]);
         assert_eq!(ask_line(13, &settled[&13]), "q13 dismissed");
+        assert_eq!(ask_line(14, &settled[&14]), "q14 answered: Use ferry's");
+        assert_eq!(settled.get(&15), None);
     }
 
     fn tool_of<'a>(call: &'a ToolCall, result: Option<&'a ToolResult>) -> Tool<'a> {
@@ -1751,7 +1773,7 @@ mod tests {
             press(&mut rt, "tl-fold-m1");
             assert!(rt.find("tl-tool-c-test").is_some());
             let all = texts(&rt);
-            assert!(all.contains(&"q12 · replied by the chief".to_string()), "{all:?}");
+            assert!(all.contains(&"q12 answered: Start it as a warning; promote it on 15 Jan.".to_string()), "{all:?}");
             assert!(all.contains(&"You".to_string()), "Brodie's steer is his");
             press(&mut rt, "tl-tool-c-test");
             assert!(rt.find("tl-tool-c-test/detail").is_some());

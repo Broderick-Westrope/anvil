@@ -472,7 +472,7 @@ pub enum Part {
 
 /// Who injected a message into a subagent and why: `source` is human, orchestrator or harness,
 /// `kind` steer, resume, follow_up, retry and others; `call_id` the task call it went to, and
-/// `question_id` the lead question it answers or dismisses, 0 for none.
+/// `question_id` the lead question it answers or, `dismissed`, dismisses, 0 for none.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Injection {
@@ -481,6 +481,7 @@ pub struct Injection {
     pub text: String,
     pub call_id: String,
     pub question_id: i64,
+    pub dismissed: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -727,6 +728,7 @@ mod tests {
                 text: "Add the ferry case".into(),
                 call_id: "call-2".into(),
                 question_id: 12,
+                dismissed: false,
             })
         );
     }
