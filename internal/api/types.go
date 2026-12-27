@@ -99,7 +99,7 @@ type LeadAsk struct {
 // injection's (empty for the first run), and OpenedAt is the message's
 // creation time in Unix seconds; a job wake's OpenerText is the first job
 // notice its run holds, when it holds one. OpenedBy is who opened it:
-// "brief" (the first run), "chief", "you", "job" or "anvil".
+// "brief" (the first run), "chief", "you" or "job".
 type LeadRun struct {
 	CallID     string  `json:"call_id"`
 	Kind       string  `json:"kind"`

@@ -412,9 +412,7 @@ func openedBy(first bool, callID string, inj message.InjectionContent) string {
 		return "you"
 	case strings.HasPrefix(callID, agent.JobWakeMessagePrefix):
 		return "job"
-	case inj.Source == message.InjectionSourceHarness:
-		return "anvil"
-	case inj.Source == message.InjectionSourceHuman, answeredByUser(inj):
+	case answeredByUser(inj):
 		return "you"
 	}
 	return "chief"

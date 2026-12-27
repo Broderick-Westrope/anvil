@@ -31,20 +31,10 @@ func TestAWindowSaysWhoOpenedEachRun(t *testing.T) {
 			inj:    message.InjectionContent{Source: message.InjectionSourceOrchestrator, QuestionID: 4, ByUser: true, Text: "yes"},
 			want:   "you",
 		},
-		"the user's injection": {
-			callID: "msg-2$$call-2",
-			inj:    message.InjectionContent{Source: message.InjectionSourceHuman, Text: "ship it"},
-			want:   "you",
-		},
 		"a job wake": {
 			callID: agent.JobWakeMessagePrefix + "m$$wake-1",
 			inj:    message.InjectionContent{Source: message.InjectionSourceOrchestrator, Text: "a job ended"},
 			want:   "job",
-		},
-		"the harness": {
-			callID: "msg-2$$call-2",
-			inj:    message.InjectionContent{Source: message.InjectionSourceHarness, Text: "carry on"},
-			want:   "anvil",
 		},
 	}
 	for name, tc := range tests {
