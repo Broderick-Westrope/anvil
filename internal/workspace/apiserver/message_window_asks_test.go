@@ -59,14 +59,15 @@ func TestAWindowSettlesAnAskByTheQuestionItsResultNames(t *testing.T) {
 	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "answered", Answer: "the main one", ByUser: true}}, got.Asks)
 }
 
-func TestAWindowMatchesAnAskWithoutAQuestionIDByItsBody(t *testing.T) {
+func TestAWindowMatchesAnAskWithoutAQuestionIDOnlyByABodyNoOtherQuestionHas(t *testing.T) {
 	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	first := askQuestion(t, h, leadID, "Ship it?")
 	second := askQuestion(t, h, leadID, "Ship it?")
-	named := askQuestion(t, h, leadID, "Which pool?")
-	third := askQuestion(t, h, leadID, "Ship it?")
+	unique := askQuestion(t, h, leadID, "Which pool?")
+	askQuestion(t, h, leadID, "Ship it?")
 	settleQuestion(t, h, first, "answered", "yes")
+	settleQuestion(t, h, unique, "answered", "the main one")
 	appendAsk(t, h, leadID, "a1", "Ship it?", second)
 	appendAsk(t, h, leadID, "a2", "Ship it?", 0)
 	appendAsk(t, h, leadID, "a3", "Which pool?", 0)
@@ -76,10 +77,20 @@ func TestAWindowMatchesAnAskWithoutAQuestionIDByItsBody(t *testing.T) {
 
 	require.Equal(t, []api.LeadAsk{
 		{ToolCallID: "a1", QuestionID: second, State: "open"},
-		{ToolCallID: "a2", QuestionID: first, State: "answered", Answer: "yes"},
-		{ToolCallID: "a3", QuestionID: named, State: "open"},
-		{ToolCallID: "a4", QuestionID: third, State: "open"},
+		{ToolCallID: "a3", QuestionID: unique, State: "answered", Answer: "the main one"},
 	}, got.Asks)
+}
+
+func TestAWindowMatchesAUniqueBodyOnce(t *testing.T) {
+	h := startChief(t)
+	_, leadID := chiefWithLead(t, h)
+	id := askQuestion(t, h, leadID, "Which pool?")
+	appendAsk(t, h, leadID, "a1", "Which pool?", id)
+	appendAsk(t, h, leadID, "a2", "Which pool?", 0)
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "open"}}, got.Asks)
 }
 
 func TestAWindowSettlesADismissedAsk(t *testing.T) {

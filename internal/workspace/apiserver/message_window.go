@@ -195,6 +195,10 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 			}
 		}
 	}
+	asked := map[string]int{}
+	for _, q := range questions {
+		asked[q.Body]++
+	}
 	matched := map[int64]struct{}{}
 	for _, call := range calls {
 		matched[call.questionID] = struct{}{}
@@ -206,7 +210,7 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 				return q.ID == call.questionID
 			}
 			_, taken := matched[q.ID]
-			return !taken && q.Body == call.question
+			return !taken && q.Body == call.question && asked[q.Body] == 1
 		})
 		if i < 0 {
 			continue
