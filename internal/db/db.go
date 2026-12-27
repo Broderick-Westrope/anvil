@@ -309,6 +309,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSubagentCallsStmt, err = db.PrepareContext(ctx, listSubagentCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentCalls: %w", err)
 	}
+	if q.listSubagentCallsByIDStmt, err = db.PrepareContext(ctx, listSubagentCallsByID); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubagentCallsByID: %w", err)
+	}
 	if q.listUndeliveredBackgroundJobEventsStmt, err = db.PrepareContext(ctx, listUndeliveredBackgroundJobEvents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUndeliveredBackgroundJobEvents: %w", err)
 	}
@@ -894,6 +897,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSubagentCallsStmt: %w", cerr)
 		}
 	}
+	if q.listSubagentCallsByIDStmt != nil {
+		if cerr := q.listSubagentCallsByIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubagentCallsByIDStmt: %w", cerr)
+		}
+	}
 	if q.listUndeliveredBackgroundJobEventsStmt != nil {
 		if cerr := q.listUndeliveredBackgroundJobEventsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUndeliveredBackgroundJobEventsStmt: %w", cerr)
@@ -1203,6 +1211,7 @@ type Queries struct {
 	listSessionsByWorkingDirStmt                *sql.Stmt
 	listSubagentCallResultsStmt                 *sql.Stmt
 	listSubagentCallsStmt                       *sql.Stmt
+	listSubagentCallsByIDStmt                   *sql.Stmt
 	listUndeliveredBackgroundJobEventsStmt      *sql.Stmt
 	listUndeliveredQuestionsStmt                *sql.Stmt
 	listUserMessagesBySessionStmt               *sql.Stmt
@@ -1339,6 +1348,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionsByWorkingDirStmt:                q.listSessionsByWorkingDirStmt,
 		listSubagentCallResultsStmt:                 q.listSubagentCallResultsStmt,
 		listSubagentCallsStmt:                       q.listSubagentCallsStmt,
+		listSubagentCallsByIDStmt:                   q.listSubagentCallsByIDStmt,
 		listUndeliveredBackgroundJobEventsStmt:      q.listUndeliveredBackgroundJobEventsStmt,
 		listUndeliveredQuestionsStmt:                q.listUndeliveredQuestionsStmt,
 		listUserMessagesBySessionStmt:               q.listUserMessagesBySessionStmt,

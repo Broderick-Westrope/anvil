@@ -244,6 +244,19 @@ func (s *service) ListSubagentCalls(ctx context.Context, sessionID string) ([]Su
 	return calls, nil
 }
 
+// ListSubagentCallsByID implements Service.
+func (s *service) ListSubagentCallsByID(ctx context.Context, ids []string) ([]SubagentCall, error) {
+	rows, err := s.q.ListSubagentCallsByID(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list %d calls by ID: %w", len(ids), err)
+	}
+	var calls []SubagentCall
+	for _, row := range rows {
+		calls = append(calls, subagentCallFromRow(row))
+	}
+	return calls, nil
+}
+
 func subagentCallFromRow(row db.SubagentCall) SubagentCall {
 	return SubagentCall{
 		ID: row.ID, SessionID: row.SessionID, Kind: SubagentCallKind(row.Kind),

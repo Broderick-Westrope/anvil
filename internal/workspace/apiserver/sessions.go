@@ -180,6 +180,10 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if err != nil {
 		return api.Messages{}, err
 	}
+	tasks, err := s.taskCalls(ctx, msgs)
+	if err != nil {
+		return api.Messages{}, err
+	}
 	wire := []api.Message{}
 	for _, msg := range msgs {
 		msg, trimmed := trimBulkyParts(msg)
@@ -202,7 +206,38 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		run.Cost = call.Cost
 		runs = append(runs, run)
 	}
-	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs, Asks: asks}, nil
+	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs, Asks: asks, Tasks: tasks}, nil
+}
+
+// taskCalls are the tool calls in msgs that ran a specialist, in order,
+// each with the run it stored: a call that stored none is left out.
+func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.LeadTask, error) {
+	var tasks []api.LeadTask
+	var ids []string
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls() {
+			id := s.app.Sessions.CreateAgentToolSessionID(msg.ID, call.ID)
+			tasks = append(tasks, api.LeadTask{ToolCallID: call.ID, CallID: id})
+			ids = append(ids, id)
+		}
+	}
+	stored, err := s.app.Sessions.ListSubagentCallsByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]session.SubagentCall{}
+	for _, call := range stored {
+		byID[call.ID] = call
+	}
+	var ran []api.LeadTask
+	for _, task := range tasks {
+		if call, ok := byID[task.CallID]; ok {
+			task.SessionID = call.SessionID
+			task.State = string(call.State)
+			ran = append(ran, task)
+		}
+	}
+	return ran, nil
 }
 
 // askCall is an ask_chief call in a window: the question it asked and the

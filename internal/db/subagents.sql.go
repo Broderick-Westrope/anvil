@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const addSessionCost = `-- name: AddSessionCost :execrows
@@ -376,6 +377,57 @@ ORDER BY created_at, rowid
 
 func (q *Queries) ListSubagentCalls(ctx context.Context, sessionID string) ([]SubagentCall, error) {
 	rows, err := q.query(ctx, q.listSubagentCallsStmt, listSubagentCalls, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubagentCall{}
+	for rows.Next() {
+		var i SubagentCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Kind,
+			&i.Cost,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Background,
+			&i.State,
+			&i.InstanceID,
+			&i.Pid,
+			&i.InstanceStartToken,
+			&i.Result,
+			&i.NotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubagentCallsByID = `-- name: ListSubagentCallsByID :many
+SELECT id, session_id, kind, cost, created_at, finished_at, background, state, instance_id, pid, instance_start_token, result, notified_at FROM subagent_calls WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) ListSubagentCallsByID(ctx context.Context, ids []string) ([]SubagentCall, error) {
+	query := listSubagentCallsByID
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}

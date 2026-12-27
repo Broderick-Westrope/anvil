@@ -55,13 +55,26 @@ type Message struct {
 
 // Messages is a list of messages consistent as of Seq. A window of a
 // branch also says whether the branch holds messages before it, and lists
-// the runs of its session (the task calls that ran in it), oldest first.
+// the runs of its session (the task calls that ran in it), oldest first,
+// the asks in it, and the task calls in it that ran a specialist.
 type Messages struct {
-	Messages   []Message `json:"messages"`
-	Seq        string    `json:"seq"`
-	HasEarlier bool      `json:"has_earlier,omitempty"`
-	Runs       []LeadRun `json:"runs,omitempty"`
-	Asks       []LeadAsk `json:"asks,omitempty"`
+	Messages   []Message  `json:"messages"`
+	Seq        string     `json:"seq"`
+	HasEarlier bool       `json:"has_earlier,omitempty"`
+	Runs       []LeadRun  `json:"runs,omitempty"`
+	Asks       []LeadAsk  `json:"asks,omitempty"`
+	Tasks      []LeadTask `json:"tasks,omitempty"`
+}
+
+// LeadTask is a task call in a window that started or resumed a
+// specialist: CallID is its run's ID (<message ID>$$<tool call ID>),
+// SessionID the specialist's session, a resume's being the session it
+// resumed, and State the run's state.
+type LeadTask struct {
+	ToolCallID string `json:"tool_call_id"`
+	CallID     string `json:"call_id"`
+	SessionID  string `json:"session_id"`
+	State      string `json:"state"`
 }
 
 // LeadAsk is where the question an ask_chief call in a window asked
