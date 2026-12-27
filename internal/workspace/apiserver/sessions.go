@@ -366,14 +366,13 @@ func trimInput(input string) string {
 		switch raw[0] {
 		case '"':
 			var text string
-			if err := json.Unmarshal(raw, &text); err != nil || len(text) <= maxWindowInputField {
-				continue
+			if json.Unmarshal(raw, &text) == nil && len(text) > maxWindowInputField {
+				cut := maxWindowInputField
+				for !utf8.RuneStart(text[cut]) {
+					cut--
+				}
+				fields[key] = marshalUnescaped(text[:cut])
 			}
-			cut := maxWindowInputField
-			for !utf8.RuneStart(text[cut]) {
-				cut--
-			}
-			fields[key] = marshalUnescaped(text[:cut])
 		case '[':
 			fields[key] = json.RawMessage("[]")
 		case '{':

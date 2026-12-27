@@ -555,6 +555,21 @@ func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
 			wantCall:    message.ToolCall{Input: "{}"},
 			wantTrimmed: true,
 		},
+		"large null input": {
+			call:        message.ToolCall{Input: "null" + strings.Repeat(" ", 4096)},
+			wantCall:    message.ToolCall{Input: "{}"},
+			wantTrimmed: true,
+		},
+		"large input with an array at the field cap": {
+			call:        message.ToolCall{Input: `{"a":["` + strings.Repeat("y", 508) + `"],"b":"` + strings.Repeat("x", 4096) + `"}`},
+			wantCall:    message.ToolCall{Input: `{"a":["` + strings.Repeat("y", 508) + `"],"b":"` + strings.Repeat("x", 512) + `"}`},
+			wantTrimmed: true,
+		},
+		"large input with an escaped string at the field cap": {
+			call:        message.ToolCall{Input: `{"a":"` + strings.Repeat("y", 511) + `\u0041","b":"` + strings.Repeat("x", 4096) + `"}`},
+			wantCall:    message.ToolCall{Input: `{"a":"` + strings.Repeat("y", 511) + `\u0041","b":"` + strings.Repeat("x", 512) + `"}`},
+			wantTrimmed: true,
+		},
 		"input at the cap": {
 			call:     message.ToolCall{Input: capInput},
 			wantCall: message.ToolCall{Input: capInput},

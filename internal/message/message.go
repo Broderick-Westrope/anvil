@@ -853,7 +853,8 @@ func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([
 		next = ""
 		for i, row := range slices.Backward(rows) {
 			if seen[row.ID] {
-				break
+				slices.Reverse(path)
+				return path, nil
 			}
 			seen[row.ID] = true
 			path = append(path, row.ID)
