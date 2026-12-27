@@ -444,3 +444,24 @@ func TestListSubagentCallsReturnsASessionsCallsOldestFirst(t *testing.T) {
 	require.Equal(t, session.SubagentCallRunning, got[2].State)
 	require.Zero(t, got[2].FinishedAt)
 }
+
+func TestListSubagentCallsByIDReturnsOnlyTheStoredCallsAsked(t *testing.T) {
+	t.Parallel()
+	svc := newSubagentTestService(t)
+	parent, err := svc.Create(t.Context(), "parent", "/tmp")
+	require.NoError(t, err)
+	child := newChild(t, svc, parent.ID, "m1$$c1")
+	for _, id := range []string{"m1$$c1", "m2$$c2", "m3$$c3"} {
+		require.NoError(t, svc.CreateSubagentCall(t.Context(), session.SubagentCall{ID: id, SessionID: child.ID, Kind: session.SubagentCallNew}))
+	}
+
+	got, err := svc.ListSubagentCallsByID(t.Context(), []string{"m3$$c3", "m1$$c1", "m9$$none"})
+
+	require.NoError(t, err)
+	var gotIDs []string
+	for _, call := range got {
+		require.Equal(t, child.ID, call.SessionID)
+		gotIDs = append(gotIDs, call.ID)
+	}
+	require.ElementsMatch(t, []string{"m1$$c1", "m3$$c3"}, gotIDs)
+}
