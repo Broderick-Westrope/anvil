@@ -147,9 +147,16 @@ impl Stream {
 
 /// Where the selected lead's session stream comes from: a thread live, or a log tests read.
 pub enum Sessions {
-    Live { updates: Sender<Update>, waker: Waker },
+    Live {
+        updates: Sender<Update>,
+        waker: Waker,
+    },
     /// `since` holds each opened stream's cursor, in `opened`'s order.
-    Capture { opened: Vec<String>, closed: Vec<String>, since: Vec<Option<String>> },
+    Capture {
+        opened: Vec<String>,
+        closed: Vec<String>,
+        since: Vec<Option<String>>,
+    },
 }
 
 impl Sessions {

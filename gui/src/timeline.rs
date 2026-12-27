@@ -287,7 +287,9 @@ impl State {
                     _ => None,
                 })
             })
-            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }, from))
+            .and_then(|(from, call)| {
+                specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }, from)
+            })
             .filter(|session| !t.specialists.contains_key(session));
         let lead = t.lead.clone();
         let Some((_, chief, _)) = self.timeline_lead() else { return };
@@ -1152,7 +1154,10 @@ mod tests {
         let runs = [run("call-1", 1_000), run("call-2", 2_005)];
         let turns = turns(&messages, &runs, true, false);
         assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].marker, Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into(), continued: false }));
+        assert_eq!(
+            turns[0].marker,
+            Some(Marker { run: 1, by: None, at: 1_000_000, line: "Add a lint rule for tally's gates".into(), continued: false })
+        );
         assert_eq!(
             turns[1].marker,
             Some(Marker { run: 2, by: Some(Who::Chief), at: 2_005_000, line: "Promote the rule to an error".into(), continued: false })
@@ -1511,7 +1516,8 @@ mod tests {
             let mut resume = message("m2", "lead-lint", 20, "");
             resume["role"] = json!("user");
             resume["message_type"] = json!("subagent_injection");
-            resume["parts"] = json!([{"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Go on", "call_id": "call-2"}}]);
+            resume["parts"] =
+                json!([{"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Go on", "call_id": "call-2"}}]);
             let mut resumed = window(vec![message("m1", "lead-lint", 10, "Done"), resume], false).unwrap();
             resumed.seq = "e1.70".into();
             feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(resumed) }]);
@@ -1534,7 +1540,10 @@ mod tests {
                     window: window(vec![message("m1", "lead-lint", 10, "One"), message("m2", "lead-lint", 20, "Two")], false),
                 }],
             );
-            feed(&mut rt, vec![Update::Session { lead: "lead-lint".into(), news: SessionNews::Snapshot { calls: Vec::new(), again: true } }]);
+            feed(
+                &mut rt,
+                vec![Update::Session { lead: "lead-lint".into(), news: SessionNews::Snapshot { calls: Vec::new(), again: true } }],
+            );
             assert_eq!(reads(&rt, "message.branch_path").len(), 2);
             feed(
                 &mut rt,
@@ -1652,7 +1661,8 @@ mod tests {
             assert!(rt.find("tl-tool-c1/part-1").is_none(), "no diff drawn from the trimmed input");
             let mut whole = call;
             whole["trimmed"] = json!(false);
-            whole["parts"][0]["data"]["input"] = json!(json!({"file_path": "/w/a.go", "old_string": "warn", "new_string": "error"}).to_string());
+            whole["parts"][0]["data"]["input"] =
+                json!(json!({"file_path": "/w/a.go", "old_string": "warn", "new_string": "error"}).to_string());
             feed(
                 &mut rt,
                 vec![Update::Whole { lead: "lead-lint".into(), id: "m1".into(), message: Some(serde_json::from_value(whole).unwrap()) }],

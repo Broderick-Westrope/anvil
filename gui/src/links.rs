@@ -309,9 +309,12 @@ impl State {
     /// row of its own (one that needs permission shows as that row); else a closed one's that
     /// home holds, from its list or the last month's.
     pub fn open_lead(&mut self, id: &str) {
-        let asks = self.groups().into_iter().flat_map(|g| g.items).map(|item| item.target).find(|target| {
-            matches!(target, Target::Question(_)) && self.lead_of(target).is_some_and(|lead| lead.session_id == id)
-        });
+        let asks = self
+            .groups()
+            .into_iter()
+            .flat_map(|g| g.items)
+            .map(|item| item.target)
+            .find(|target| matches!(target, Target::Question(_)) && self.lead_of(target).is_some_and(|lead| lead.session_id == id));
         if let Some(question) = asks {
             self.open_row(question);
             return;

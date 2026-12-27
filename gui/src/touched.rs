@@ -85,7 +85,8 @@ impl State {
         let read = self.touched.get(&lead).is_none_or(|touched| {
             let selected = touched.asked != Some(self.chosen_at) && touched.whole_at.is_none_or(|at| self.clock - at >= ARTIFACTS_FRESH);
             let moved = self.moves_on(&lead, touched)
-                && touched.asked_of.is_some_and(|then| then != now) && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
+                && touched.asked_of.is_some_and(|then| then != now)
+                && touched.asked_at.is_none_or(|at| self.clock - at >= LIVE_EVERY);
             !touched.reading && (selected || moved)
         });
         if !read || !self.dwelt() {

@@ -92,7 +92,9 @@ impl View<'_> {
             out = out.child(self.item(item));
         }
         let reply = match &turn.reply {
-            Some(Item::Text { id, text }) => Some(col().key(format!("tl-reply-{id}")).w_full().child(markdown(self.s, text, 16.0, 26.0, p))),
+            Some(Item::Text { id, text }) => {
+                Some(col().key(format!("tl-reply-{id}")).w_full().child(markdown(self.s, text, 16.0, 26.0, p)))
+            }
             _ => None,
         };
         if let Some(counts) = &turn.counts {
@@ -100,7 +102,9 @@ impl View<'_> {
             let open = self.t.open.contains(&fold);
             let line = summary(turn.key, counts, open, fold, self.scroll.clone(), p);
             let rows = open.then(|| {
-                turn.folded.iter().fold(col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0), |rows, item| rows.child(self.item(item)))
+                turn.folded.iter().fold(col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0), |rows, item| {
+                    rows.child(self.item(item))
+                })
             });
             match reply {
                 Some(reply) => out = out.children(rows).child(reply).child(line),
