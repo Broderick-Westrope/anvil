@@ -250,7 +250,7 @@ impl View<'_> {
         if !open {
             return line;
         }
-        let steps = timeline::specialist_session(tool, tool.from).map(|session| self.steps(&key, &session));
+        let steps = timeline::specialist_session(tool).map(|session| self.steps(&key, &session));
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
         let trimmed = tool.trimmed();
         if !trimmed.is_empty() {

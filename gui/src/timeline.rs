@@ -287,9 +287,7 @@ impl State {
                     _ => None,
                 })
             })
-            .and_then(|(from, call)| {
-                specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }, from)
-            })
+            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }))
             .filter(|session| !t.specialists.contains_key(session));
         let lead = t.lead.clone();
         let Some((_, chief, _)) = self.timeline_lead() else { return };
@@ -339,11 +337,11 @@ impl State {
     }
 }
 
-/// The session a specialist's `task` (or `agent`) call `from` message `from` ran in: the one its
-/// result's metadata names (`child_session_id`), else, for a new call, Go's agent tool session ID
-/// (`<message id>$$<tool call id>`); none for a resume, whose session is its first call's, which
-/// it doesn't name.
-pub fn specialist_session(tool: &Tool, from: &str) -> Option<String> {
+/// The session a specialist's `task` (or `agent`) call ran in, a resume's original: the one its
+/// result's metadata names (`child_session_id`). A call whose result doesn't name it, still running
+/// or from an older host, falls back to Go's agent tool session ID (`<message id>$$<tool call id>`)
+/// when it's a new call, and has none when it's a resume.
+pub fn specialist_session(tool: &Tool) -> Option<String> {
     if !matches!(tool.call.name.as_str(), "task" | "agent") {
         return None;
     }
@@ -352,12 +350,11 @@ pub fn specialist_session(tool: &Tool, from: &str) -> Option<String> {
         .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.metadata).ok())
         .and_then(|metadata| metadata.get("child_session_id")?.as_str().map(str::to_string))
         .filter(|session| !session.is_empty());
-    if named.is_some() {
-        return named;
-    }
-    let input: serde_json::Value = serde_json::from_str(&tool.call.input).unwrap_or_default();
-    let resumed = input.get("resume").and_then(serde_json::Value::as_str).is_some_and(|handle| !handle.is_empty());
-    (!resumed && !from.is_empty()).then(|| format!("{from}$${}", tool.call.id))
+    named.or_else(|| {
+        let input: serde_json::Value = serde_json::from_str(&tool.call.input).unwrap_or_default();
+        let resumed = input.get("resume").and_then(serde_json::Value::as_str).is_some_and(|handle| !handle.is_empty());
+        (!resumed && !tool.from.is_empty()).then(|| format!("{}$${}", tool.from, tool.call.id))
+    })
 }
 
 /// The key a tool row opens under.
@@ -789,7 +786,7 @@ pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
     t.fetching.hash(&mut hasher);
     for item in turn.head.iter().chain(&turn.folded).chain(&turn.after) {
         if let Item::Tool(tool) = item
-            && let Some(session) = specialist_session(tool, tool.from)
+            && let Some(session) = specialist_session(tool)
         {
             format!("{:?}", t.specialists.get(&session)).hash(&mut hasher);
         }
@@ -1339,15 +1336,28 @@ mod tests {
         ToolResult { tool_call_id: "c1".into(), content: content.into(), ..ToolResult::default() }
     }
 
+    fn from<'a>(tool: Tool<'a>, message: &'a str) -> Tool<'a> {
+        Tool { from: message, ..tool }
+    }
+
     #[test]
-    fn a_specialists_session_is_its_calls_unless_its_result_names_one_and_a_resume_without_one_has_none() {
+    fn a_specialists_session_is_the_one_its_result_names_a_resumes_its_original() {
         let call = a_call("task", json!({"subagent_type": "reviewer", "prompt": "Review it"}));
-        assert_eq!(specialist_session(&tool_of(&call, None), "m12").as_deref(), Some("m12$$c1"));
-        let queued = ToolResult { metadata: r#"{"delivery": "queued", "child_session_id": "m3$$c0"}"#.into(), ..a_result("") };
-        assert_eq!(specialist_session(&tool_of(&call, Some(&queued)), "m12").as_deref(), Some("m3$$c0"));
+        let named = ToolResult { metadata: r#"{"child_session_id": "m3$$c0"}"#.into(), ..a_result("") };
+        assert_eq!(specialist_session(&from(tool_of(&call, Some(&named)), "m12")).as_deref(), Some("m3$$c0"));
         let resume = a_call("task", json!({"resume": "reviewer-2", "prompt": "Look again"}));
-        assert_eq!(specialist_session(&tool_of(&resume, None), "m12"), None, "its session is its first call's, which it doesn't name");
-        assert_eq!(specialist_session(&tool_of(&a_call("bash", json!({})), None), "m12"), None);
+        assert_eq!(specialist_session(&from(tool_of(&resume, Some(&named)), "m12")).as_deref(), Some("m3$$c0"));
+        assert_eq!(specialist_session(&from(tool_of(&a_call("bash", json!({})), None), "m12")), None);
+    }
+
+    #[test]
+    fn a_specialist_whose_result_names_no_session_falls_back_to_its_calls_unless_resumed() {
+        let call = a_call("task", json!({"subagent_type": "reviewer", "prompt": "Review it"}));
+        let old = a_result("Reviewed");
+        assert_eq!(specialist_session(&from(tool_of(&call, None), "m12")).as_deref(), Some("m12$$c1"), "still running");
+        assert_eq!(specialist_session(&from(tool_of(&call, Some(&old)), "m12")).as_deref(), Some("m12$$c1"), "an older host's");
+        let resume = a_call("task", json!({"resume": "reviewer-2", "prompt": "Look again"}));
+        assert_eq!(specialist_session(&from(tool_of(&resume, Some(&old)), "m12")), None, "its session is its first call's");
     }
 
     #[test]
@@ -1856,6 +1866,31 @@ mod tests {
             assert!(rt.find("tl-tool-s-read").is_none(), "its steps fold as the lead's do");
             let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[1]).expect(key);
             assert!(top("tl-tool-c-review/detail") > top("tl-reply-s4"), "the result comes last");
+        }
+
+        #[test]
+        fn a_resumed_specialist_row_reads_the_session_its_result_names() {
+            let mut rt = runtime(lint());
+            let resumed = |value: serde_json::Value| -> crate::api::Message { serde_json::from_value(value).unwrap() };
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                let t = s.timeline.as_mut().unwrap();
+                let at = t.messages.iter().position(|m| m.id == "m18").unwrap();
+                t.messages.splice(at..at, [
+                    resumed(serde_json::json!({"id": "m17a", "role": "assistant", "session_id": "lead-lint", "call_id": "call-lint-2", "parts": [
+                        {"type": "tool_call", "data": {"id": "c-again", "name": "task", "input": "{\"resume\":\"reviewer-1\",\"prompt\":\"Look again.\"}", "finished": true}},
+                        {"type": "finish", "data": {"reason": "tool_use"}}]})),
+                    resumed(serde_json::json!({"id": "m17b", "role": "tool", "session_id": "lead-lint", "call_id": "call-lint-2", "parts": [
+                        {"type": "tool_result", "data": {"tool_call_id": "c-again", "name": "task", "content": "Still fine.",
+                            "metadata": "{\"child_session_id\":\"m12$$c-review\"}"}}]})),
+                ]);
+                t.changed();
+            });
+            rt.frame(1.0 / 60.0);
+            press(&mut rt, "tl-fold-m15");
+            press(&mut rt, "tl-tool-c-again");
+            let reads: Vec<_> =
+                rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
+            assert_eq!(reads, [serde_json::json!({"session_id": "m12$$c-review", "limit": 200})]);
         }
 
         #[test]
