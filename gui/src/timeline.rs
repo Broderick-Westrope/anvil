@@ -128,6 +128,12 @@ impl Timeline {
         changed
     }
 
+    fn lacks_run(&self, message: &Message) -> bool {
+        message.parts.iter().any(|part| {
+            matches!(part, Part::Injection(inj) if inj.kind == "resume" && !self.runs.iter().any(|run| run.call_id == inj.call_id))
+        })
+    }
+
     fn holds_open(&self, message: &Message) -> bool {
         message.parts.iter().any(|part| match part {
             Part::ToolResult(r) => self.open.contains(&tool_key(&r.tool_call_id)),
@@ -543,9 +549,15 @@ impl State {
         if let SessionNews::Call(call) = news {
             self.timeline_call(call);
         }
+        let clock = self.clock;
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         let changed = match news {
-            SessionNews::Message(_, message) => t.put((**message).clone()),
+            SessionNews::Message(_, message) => {
+                if t.lacks_run(message) {
+                    t.reread_at = Some(clock + CALL_SETTLE);
+                }
+                t.put((**message).clone())
+            }
             SessionNews::Append(append) => t.append(append),
             SessionNews::Deleted(id) => t.delete(id),
             SessionNews::Snapshot { .. } | SessionNews::Call(_) => false,
@@ -1931,6 +1943,30 @@ mod tests {
             );
             assert_eq!(reads(&rt, "message.branch_path").len(), 1);
             rt
+        }
+
+        fn resume_in(call_id: &str) -> Update {
+            let mut resume = message(&format!("r-{call_id}"), "lead-gate", 20, "");
+            resume["role"] = json!("user");
+            resume["message_type"] = json!("subagent_injection");
+            resume["parts"] =
+                json!([{"type": "injection", "data": {"source": "orchestrator", "kind": "resume", "text": "Go on", "call_id": call_id}}]);
+            posted(resume)
+        }
+
+        #[test]
+        fn a_streamed_resume_for_a_run_the_window_lacks_reads_the_newest_window_once_it_settles() {
+            let mut rt = gate_loaded();
+            rt.state.timeline.as_mut().unwrap().runs = vec![crate::api::Run { call_id: "call-1".into(), ..Default::default() }];
+            feed(&mut rt, vec![resume_in("call-1")]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "a run it holds");
+            feed(&mut rt, vec![resume_in("call-2")]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "not before it settles");
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "a run it lacks");
         }
 
         #[test]
