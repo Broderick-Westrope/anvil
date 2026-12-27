@@ -39,3 +39,18 @@ func TestAWindowNamesTheSpecialistSessionOfEachTaskCall(t *testing.T) {
 		{ToolCallID: "t2", CallID: resumeID, SessionID: specialist.ID, State: "running"},
 	}, got.Tasks)
 }
+
+func TestAWindowNamesOnlyTaskCallsAsTasks(t *testing.T) {
+	h := startChief(t)
+	chiefID, leadID := chiefWithLead(t, h)
+	msg := appendMessage(t, h, chiefID, message.Assistant,
+		message.ToolCall{ID: "q1", Name: agent.QuestionAnswerToolName, Input: `{"id":"q1","text":"yes"}`, Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse})
+	require.NoError(t, h.f.Sessions.CreateSubagentCall(h.f.Context, session.SubagentCall{
+		ID: msg.ID + "$$q1", SessionID: leadID, Kind: session.SubagentCallResume, State: session.SubagentCallCompleted,
+	}))
+
+	got := branchWindow(t, h, map[string]any{"session_id": chiefID, "limit": 10})
+
+	require.Empty(t, got.Tasks)
+}

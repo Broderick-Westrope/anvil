@@ -115,6 +115,9 @@ func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.L
 	var ids []string
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls() {
+			if call.Name != agent.TaskToolName {
+				continue
+			}
 			id := s.app.Sessions.CreateAgentToolSessionID(msg.ID, call.ID)
 			tasks = append(tasks, api.LeadTask{ToolCallID: call.ID, CallID: id})
 			ids = append(ids, id)
