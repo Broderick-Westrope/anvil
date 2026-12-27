@@ -104,21 +104,28 @@ func TestAWindowShowsAnOpenAskAsOpen(t *testing.T) {
 	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
 	id := askQuestion(t, h, leadID, "Ship it?")
-	appendAsk(t, h, leadID, "a1", "Ship it?", id)
+	appendMessage(t, h, leadID, message.Assistant,
+		message.ToolCall{ID: "b1", Name: "bash", Input: "{}", Finished: true},
+		message.ToolCall{ID: "a1", Name: agent.AskChiefToolName, Input: `{"question":"Ship it?"}`, Finished: true},
+		message.Finish{Reason: message.FinishReasonToolUse})
+	appendMessage(t, h, leadID, message.Tool,
+		message.ToolResult{ToolCallID: "b1", Name: "bash", Content: "ok"},
+		message.ToolResult{ToolCallID: "a1", Name: agent.AskChiefToolName, Content: "Asked the chief.", Metadata: fmt.Sprintf(`{"question_id":%d}`, id)})
 
 	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
 
 	require.Equal(t, []api.LeadAsk{{ToolCallID: "a1", QuestionID: id, State: "open"}}, got.Asks)
 }
 
-func TestAWindowLeavesOutAnAskWithNoQuestion(t *testing.T) {
+func TestAWindowLeavesOutOnlyTheAsksWithNoQuestion(t *testing.T) {
 	h := startChief(t)
 	_, leadID := chiefWithLead(t, h)
-	askQuestion(t, h, leadID, "Ship it?")
+	id := askQuestion(t, h, leadID, "Ship it?")
 	appendAsk(t, h, leadID, "a1", "Which pool?", 0)
 	appendAsk(t, h, leadID, "a2", "Ship it?", 999)
+	appendAsk(t, h, leadID, "a3", "Ship it?", 0)
 
 	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
 
-	require.Empty(t, got.Asks)
+	require.Equal(t, []api.LeadAsk{{ToolCallID: "a3", QuestionID: id, State: "open"}}, got.Asks)
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -164,14 +165,9 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if hasEarlier {
 		msgs = windowStart(msgs[0], msgs[1:])
 	}
-	asked := askCalls(msgs)
-	var injected []message.Message
-	if len(calls) > 0 || len(asked) > 0 {
-		injected, err = s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
-		if err != nil {
-			return api.Messages{}, err
-		}
-	}
+	injected := sync.OnceValues(func() ([]message.Message, error) {
+		return s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
+	})
 	var runOf map[string]string
 	var openers map[string]api.LeadRun
 	if len(calls) > 0 {
@@ -180,7 +176,7 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 			return api.Messages{}, err
 		}
 	}
-	asks, err := s.settleAsks(ctx, p.SessionID, asked, injected)
+	asks, err := s.settleAsks(ctx, p.SessionID, askCalls(msgs), injected)
 	if err != nil {
 		return api.Messages{}, err
 	}
@@ -249,10 +245,10 @@ func askCalls(msgs []message.Message) []askCall {
 // stands. A call is matched to the question its result names, or when it
 // names none, as asks before the metadata existed don't, to the oldest
 // question with its body that no other call matched. A call matching no
-// question is left out. ByUser comes from the last of injected, the
-// session's injected messages, that delivered the question's answer, as
-// the question records no one.
-func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCall, injected []message.Message) ([]api.LeadAsk, error) {
+// question is left out. ByUser comes from the last of the session's
+// injected messages, which injected reads, that delivered the question's
+// answer, as the question records no one.
+func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCall, injected func() ([]message.Message, error)) ([]api.LeadAsk, error) {
 	if len(calls) == 0 {
 		return nil, nil
 	}
@@ -260,8 +256,12 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 	if err != nil {
 		return nil, err
 	}
+	delivered, err := injected()
+	if err != nil {
+		return nil, err
+	}
 	byUser := map[int64]bool{}
-	for _, msg := range injected {
+	for _, msg := range delivered {
 		for _, inj := range msg.Injections() {
 			if inj.QuestionID != 0 {
 				byUser[inj.QuestionID] = inj.ByUser
@@ -297,9 +297,13 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 // first call owns everything up to the first resume, and each resume owns
 // everything from its injected message up to the next. A resume of a call
 // not in calls starts no run. It also returns each run's opener by call
-// (see api.LeadRun). injected are the session's injected messages; of the
-// rest, only the branch's first message is read whole.
-func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected []message.Message) (map[string]string, map[string]api.LeadRun, error) {
+// (see api.LeadRun). injected reads the session's injected messages; of
+// the rest, only the branch's first message is read whole.
+func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (map[string]string, map[string]api.LeadRun, error) {
+	resumed, err := injected()
+	if err != nil {
+		return nil, nil, err
+	}
 	openers := map[string]api.LeadRun{}
 	if len(branch) > 0 {
 		first, err := s.app.Messages.Get(ctx, branch[0])
@@ -318,7 +322,7 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 	}
 	resumes := map[string]message.InjectionContent{}
 	openedAt := map[string]int64{}
-	for _, msg := range injected {
+	for _, msg := range resumed {
 		i := slices.IndexFunc(msg.Injections(), func(inj message.InjectionContent) bool {
 			return inj.Kind == message.InjectionKindResume
 		})

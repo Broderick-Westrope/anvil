@@ -776,3 +776,14 @@ func TestAWindowNamesNoOpenerForARunWithoutOne(t *testing.T) {
 		require.Zero(t, run.OpenedAt)
 	}
 }
+
+func TestAWindowOfALeadWithNoMessagesNamesItsRunsWithoutOpeners(t *testing.T) {
+	h := startChief(t)
+	leadID := resumedLead(t, h, "msg-2$$call-2")
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 4})
+
+	require.Empty(t, got.Messages)
+	require.Len(t, got.Runs, 2)
+	require.Empty(t, got.Runs[0].OpenerID)
+}
