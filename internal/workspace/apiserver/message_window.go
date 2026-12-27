@@ -401,16 +401,15 @@ func trimBulkyParts(msg message.Message) (message.Message, bool) {
 				parts[i] = part
 				trimmed = true
 			}
+		case message.ReasoningContent:
+			parts[i] = message.ReasoningContent{ToolID: part.ToolID, StartedAt: part.StartedAt, FinishedAt: part.FinishedAt}
+		case message.BinaryContent:
+			part.Data = nil
+			parts[i] = part
 		}
 	}
-	msg.Parts = slices.DeleteFunc(parts, func(part message.ContentPart) bool {
-		switch part.(type) {
-		case message.ReasoningContent, message.BinaryContent:
-			return true
-		}
-		return false
-	})
-	return msg, trimmed || len(msg.Parts) < len(parts)
+	msg.Parts = parts
+	return msg, trimmed
 }
 
 var wholeInputField = map[string]string{agent.AskChiefToolName: "question"}

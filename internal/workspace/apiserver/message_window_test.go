@@ -604,12 +604,19 @@ func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
 	}
 }
 
-func TestABranchWindowDropsReasoningAndBinaryParts(t *testing.T) {
+func TestABranchWindowEmptiesReasoningAndBinaryPartsInPlace(t *testing.T) {
 	tests := map[string]struct {
 		part message.ContentPart
+		want message.ContentPart
 	}{
-		"reasoning": {part: message.ReasoningContent{Thinking: "mull it over", Signature: "sig"}},
-		"binary":    {part: message.BinaryContent{Path: "shot.png", MIMEType: "image/png", Data: []byte("png")}},
+		"reasoning": {
+			part: message.ReasoningContent{Thinking: "mull it over", Signature: "sig", ThoughtSignature: "thought", StartedAt: 3, FinishedAt: 4},
+			want: message.ReasoningContent{StartedAt: 3, FinishedAt: 4},
+		},
+		"binary": {
+			part: message.BinaryContent{Path: "shot.png", MIMEType: "image/png", Data: []byte("png")},
+			want: message.BinaryContent{Path: "shot.png", MIMEType: "image/png"},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -623,9 +630,8 @@ func TestABranchWindowDropsReasoningAndBinaryParts(t *testing.T) {
 			require.Len(t, got.Messages, 2)
 			msg, err := apiconv.FromMessage(got.Messages[1])
 			require.NoError(t, err)
-			require.Equal(t, []message.ContentPart{message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn}}, msg.Parts)
-			require.True(t, got.Messages[1].Trimmed)
-			require.False(t, got.Messages[0].Trimmed)
+			require.Equal(t, []message.ContentPart{tc.want, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn}}, msg.Parts)
+			require.False(t, got.Messages[1].Trimmed)
 		})
 	}
 }

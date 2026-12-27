@@ -1907,6 +1907,21 @@ mod tests {
         }
 
         #[test]
+        fn opening_a_row_in_a_thinking_turn_whose_reasoning_came_emptied_reads_nothing_whole() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            let call = json!({"id": "m1", "role": "assistant", "session_id": "lead-lint", "created_at": 10, "parts": [
+                {"type": "reasoning", "data": {"thinking": "", "signature": ""}},
+                {"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{\"command\":\"go test\"}", "finished": true}}]});
+            let result = json!({"id": "m2", "role": "tool", "session_id": "lead-lint", "created_at": 11, "parts": [
+                {"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": "ok"}}]});
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![call, result], false) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            rt.frame(1.0 / 60.0);
+            assert!(reads(&rt, "message.get").is_empty());
+        }
+
+        #[test]
         fn a_message_read_whole_keeps_the_run_its_window_named() {
             let mut rt = runtime(Target::Lead("lead-lint".into()));
             rt.frame(DWELL + 0.05);
