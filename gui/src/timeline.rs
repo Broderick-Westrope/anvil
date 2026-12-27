@@ -18,6 +18,10 @@ pub const BRIEF_LINES: usize = 3;
 
 pub const LIMIT: usize = 200;
 
+/// The most of a tool's output a held copy keeps while its row is shut: the host's
+/// `maxWindowToolOutput`, so a streamed copy is cut as a window's is.
+pub const SHUT_OUTPUT: usize = 4096;
+
 pub const CALL_SETTLE: f64 = 0.5;
 
 pub const STEPS_EVERY: f64 = 5.0;
@@ -104,13 +108,24 @@ impl Timeline {
         }
     }
 
-    pub fn put(&mut self, message: Message) -> bool {
+    pub fn put(&mut self, mut message: Message) -> bool {
+        if !self.holds_open(&message) {
+            message.trimmed |= cut_outputs(&mut message);
+        }
         let id = message.id.clone();
         let changed = self.put_held(message);
         if changed {
             self.streamed(&id);
         }
         changed
+    }
+
+    fn holds_open(&self, message: &Message) -> bool {
+        message.parts.iter().any(|part| match part {
+            Part::ToolResult(r) => self.open.contains(&tool_key(&r.tool_call_id)),
+            Part::ToolCall(call) => self.open.contains(&tool_key(&call.id)),
+            _ => false,
+        })
     }
 
     fn streamed(&mut self, id: &str) {
@@ -221,6 +236,20 @@ fn merge_newest(
     }
     let kept_earlier = loaded && !older.is_empty();
     (older.into_iter().chain(window).chain(newer).collect(), kept_earlier, recut)
+}
+
+fn cut_outputs(message: &mut Message) -> bool {
+    let mut cut = false;
+    for part in &mut message.parts {
+        if let Part::ToolResult(r) = part
+            && r.content.len() > SHUT_OUTPUT
+        {
+            let at = (0..=SHUT_OUTPUT).rev().find(|at| r.content.is_char_boundary(*at)).unwrap_or(0);
+            r.content.truncate(at);
+            cut = true;
+        }
+    }
+    cut
 }
 
 fn prepend(earlier: Vec<Message>, mut held: Vec<Message>) -> Vec<Message> {
@@ -1437,6 +1466,25 @@ mod tests {
         let held = t.messages.iter().find(|m| m.id == "m6").unwrap();
         assert_eq!(held.call_id, "call-1");
         assert_eq!(held.parts[0], Part::Text("Added the rule as an error.".into()));
+    }
+
+    #[test]
+    fn a_streamed_output_is_cut_as_a_window_cuts_it_unless_its_row_is_open() {
+        let long = format!("{}é", "x".repeat(4095));
+        let output = || msg("m3", "tool", "message", 1_011, vec![result("c1", "bash", &long, false, 0)]);
+        let content = |t: &Timeline| match &t.messages[0].parts[0] {
+            Part::ToolResult(r) => r.content.clone(),
+            other => panic!("{other:?}"),
+        };
+        let mut shut = Timeline::new("lead-tally");
+        shut.put(output());
+        assert_eq!(content(&shut), "x".repeat(4095), "cut before the character that crosses 4096 bytes");
+        assert!(shut.messages[0].trimmed, "so opening it reads it whole");
+        let mut open = Timeline::new("lead-tally");
+        open.open.insert(tool_key("c1"));
+        open.put(output());
+        assert_eq!(content(&open), long);
+        assert!(!open.messages[0].trimmed);
     }
 
     #[test]
