@@ -1461,7 +1461,11 @@ mod tests {
             resumed.seq = "e1.70".into();
             feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(resumed) }]);
             assert_eq!(held(&rt), ["m1", "m2"]);
-            assert_eq!(cursors(&rt)[opened..], [Some("e1.40".to_string())], "a stream opened from a cursor misses nothing the window doesn't hold");
+            assert_eq!(
+                cursors(&rt)[opened..],
+                [Some("e1.40".to_string())],
+                "a stream opened from a cursor misses nothing the window doesn't hold"
+            );
             lint_changed(&mut rt, "done");
             rt.frame(1.0 / 60.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 3, "and again once it stops");

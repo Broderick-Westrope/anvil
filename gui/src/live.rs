@@ -251,11 +251,8 @@ mod tests {
 
     #[test]
     fn a_snapshot_on_a_stream_opened_from_a_cursor_is_a_resync() {
-        let body = [
-            frame("e1.9", "resync", "", "{}"),
-            frame("e1.9", "snapshot", "", r#"{"seq":"e1.9","scopes":{"session:lead-a":{}}}"#),
-        ]
-        .concat();
+        let body =
+            [frame("e1.9", "resync", "", "{}"), frame("e1.9", "snapshot", "", r#"{"seq":"e1.9","scopes":{"session:lead-a":{}}}"#)].concat();
         let (_dir, socket, _requests) = fake_server(vec![info_response(), events_response(&body)]);
         let (tx, rx) = mpsc::channel();
         let mut sessions = Sessions::Live { updates: tx, waker: Arc::new(|| {}) };
