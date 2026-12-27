@@ -6490,7 +6490,7 @@ func (m *UI) cycleYoloLevel() config.YoloLevel {
 		next = config.YoloAuto
 	case config.YoloAuto:
 		next = config.YoloStandard
-	default:
+	case config.YoloStandard, config.YoloFull:
 		next = config.YoloOff
 	}
 	m.com.Workspace.PermissionSetYoloLevel(next)
