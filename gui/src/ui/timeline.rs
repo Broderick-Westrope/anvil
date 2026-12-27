@@ -115,7 +115,7 @@ impl View<'_> {
         if let Some(marker) = &turn.marker {
             out = out.child(self.marker(marker));
         }
-        for item in &turn.head {
+        for item in turn.head.iter().filter(|item| self.shown(item)) {
             out = out.child(self.item(item));
         }
         let reply = match &turn.reply {
@@ -129,9 +129,12 @@ impl View<'_> {
             let open = self.t.open.contains(&fold);
             let line = summary(turn.key, counts, open, fold, self.scroll.clone(), p);
             let rows = open.then(|| {
-                turn.folded.iter().fold(col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0), |rows, item| {
-                    rows.child(self.item(item))
-                })
+                turn.folded
+                    .iter()
+                    .filter(|item| self.shown(item))
+                    .fold(col().key(format!("tl-fold-{}/rows", turn.key)).w_full().pl(20.0).gap(8.0), |rows, item| {
+                        rows.child(self.item(item))
+                    })
             });
             match reply {
                 Some(reply) => out = out.children(rows).child(reply).child(line),
@@ -140,7 +143,7 @@ impl View<'_> {
         } else if let Some(reply) = reply {
             out = out.child(reply);
         }
-        for item in &turn.after {
+        for item in turn.after.iter().filter(|item| self.shown(item)) {
             out = out.child(self.item(item));
         }
         out
@@ -177,10 +180,21 @@ impl View<'_> {
         )))
     }
 
+    /// Whether to draw an item: not a prompt delivering an answer that its
+    /// ask's row already shows.
+    fn shown(&self, item: &Item) -> bool {
+        match item {
+            Item::Prompt { answers, .. } if *answers > 0 => {
+                !self.t.asks.values().any(|ask| ask.question_id == *answers && timeline::ask_line(ask).is_some())
+            }
+            _ => true,
+        }
+    }
+
     fn item(&self, item: &Item) -> El {
         let p = self.p;
         match item {
-            Item::Prompt { id, who, text: words } => self.prompt(id, *who, words),
+            Item::Prompt { id, who, text: words, .. } => self.prompt(id, *who, words),
             Item::Notice { id, text: words } => {
                 clipped(text(words.clone()).key(format!("tl-notice-{id}")).font(sans(13.0, 400.0)).color(p.ink3)).w_full()
             }

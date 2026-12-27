@@ -586,7 +586,9 @@ impl Marker {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item<'a> {
-    Prompt { id: &'a str, who: Who, text: String },
+    /// `answers` is the question whose answer the prompt only delivers to a
+    /// running lead, 0 for any other prompt.
+    Prompt { id: &'a str, who: Who, text: String, answers: i64 },
     Notice { id: &'a str, text: String },
     Text { id: &'a str, text: String },
     Tool(Tool<'a>),
@@ -868,7 +870,7 @@ fn turn<'a>(
         match role(message) {
             Role::Human => {
                 let who = if first && at == 0 { Who::Brief } else { Who::Chief };
-                items.push(Item::Prompt { id, who, text: text_of(message) });
+                items.push(Item::Prompt { id, who, text: text_of(message), answers: 0 });
             }
             Role::Injected if message.message_type == "job_event" => {
                 items.push(Item::Notice { id, text: readable::first_line(&text_of(message)) });
@@ -876,10 +878,11 @@ fn turn<'a>(
             Role::Injected => {
                 let held: Vec<&Injection> = injections(message).collect();
                 if held.is_empty() {
-                    items.push(Item::Prompt { id, who: Who::Chief, text: text_of(message) });
+                    items.push(Item::Prompt { id, who: Who::Chief, text: text_of(message), answers: 0 });
                 }
                 for inj in held {
-                    items.push(Item::Prompt { id, who: who(inj), text: inj.text.trim().to_string() });
+                    let answers = if inj.kind == "resume" { 0 } else { inj.question_id };
+                    items.push(Item::Prompt { id, who: who(inj), text: inj.text.trim().to_string(), answers });
                 }
             }
             Role::Compaction => items.push(Item::Notice { id, text: "Context compacted".to_string() }),
@@ -2274,6 +2277,21 @@ mod tests {
             assert!(rt.find("tl-prompt-m15-The chief").is_some(), "what the chief resumed it with");
             assert!(rt.find("tl-run-2/line").is_none(), "the marker doesn't repeat the prompt under it");
             assert!(all.iter().any(|t| t.starts_with("Four gates lack an owner now")), "the latest text shows: {all:?}");
+        }
+
+        #[test]
+        fn an_answer_its_ask_row_shows_isnt_drawn_again_as_the_message_that_delivered_it() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            assert!(texts(&rt).contains(&"q12 answered: Start it as a warning; promote it on 15 Jan.".to_string()));
+            assert!(rt.find("tl-prompt-m6-The chief").is_none(), "the follow-up carrying q12's answer");
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                let t = s.timeline.as_mut().unwrap();
+                t.asks.clear();
+                t.changed();
+            });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("tl-prompt-m6-The chief").is_some(), "with no ask row to show it, the follow-up does");
         }
 
         #[test]
