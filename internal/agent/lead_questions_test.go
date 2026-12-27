@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"regexp"
 	"strconv"
@@ -1225,4 +1226,83 @@ func TestRecoveringQuestionsWithoutANoticeQueueDoesNothing(t *testing.T) {
 
 	require.NotPanics(t, func() { f.c.recoverQuestions(t.Context()) })
 	require.Zero(t, f.question(t, id).WakeHeldAt)
+}
+
+// questionInjections returns the injections in the lead's messages that
+// deliver an answer or dismissal of question id.
+func (f *leadQuestionFixture) questionInjections(t *testing.T, id int64) []message.InjectionContent {
+	t.Helper()
+	msgs, err := f.env.messages.List(t.Context(), f.leadID)
+	require.NoError(t, err)
+	var found []message.InjectionContent
+	for _, msg := range msgs {
+		for _, inj := range msg.Injections() {
+			if inj.QuestionID == id {
+				found = append(found, inj)
+			}
+		}
+	}
+	return found
+}
+
+var questionVerdicts = map[string]struct {
+	tool          string
+	input         map[string]string
+	wantDismissed bool
+}{
+	"an answer":   {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}},
+	"a dismissal": {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}, wantDismissed: true},
+}
+
+func TestAStoppedLeadsResumeSaysWhetherItDismisses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range questionVerdicts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			id := f.ask(t, "Which branch?")
+			input := map[string]string{"id": fmt.Sprintf("q%d", id)}
+			maps.Copy(input, tc.input)
+
+			resp := f.chiefTool(t, tc.tool, input)
+			require.False(t, resp.IsError, resp.Content)
+			f.eventuallyIdle(t)
+
+			got := f.questionInjections(t, id)
+			require.Len(t, got, 1)
+			require.Equal(t, message.InjectionKindResume, got[0].Kind)
+			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
+		})
+	}
+}
+
+func TestARunningLeadsFollowUpSaysWhetherItDismisses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range questionVerdicts {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLeadQuestionFixture(t)
+			id := f.ask(t, "Which branch?")
+			started, release := f.leadModel.hold()
+			defer release()
+			task, err := f.c.taskTool(t.Context(), config.AgentOrchestrator, chiefDepth)
+			require.NoError(t, err)
+			resp := runTaskTool(t, task, f.chief.ID, TaskParams{Prompt: "keep going", Resume: f.handle, Description: "Fix the leak"})
+			require.False(t, resp.IsError, resp.Content)
+			<-started
+			input := map[string]string{"id": fmt.Sprintf("q%d", id)}
+			maps.Copy(input, tc.input)
+
+			resp = f.chiefTool(t, tc.tool, input)
+			require.False(t, resp.IsError, resp.Content)
+			require.Contains(t, resp.Content, "still running, so your message was queued")
+			release()
+			f.eventuallyIdle(t)
+
+			got := f.questionInjections(t, id)
+			require.Len(t, got, 1)
+			require.Equal(t, message.InjectionKindFollowUp, got[0].Kind)
+			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
+		})
+	}
 }

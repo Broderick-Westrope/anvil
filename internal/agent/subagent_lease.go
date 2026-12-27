@@ -314,7 +314,7 @@ func (l *subagentLease) followUpAnswer(text string, q questionDelivery, from Ste
 	}
 	l.pending = append(l.pending, newQueuedInjection(message.InjectionContent{
 		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: text, CallID: l.callID,
-		QuestionID: q.id, QuestionSentAt: q.sentAt,
+		QuestionID: q.id, QuestionSentAt: q.sentAt, Dismissed: q.dismissed,
 	}, from))
 	return nil
 }

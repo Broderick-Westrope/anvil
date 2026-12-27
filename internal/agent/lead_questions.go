@@ -139,9 +139,11 @@ func (o *ownQuestions) settle(d questionDelivery) (sentAnswer, bool) {
 }
 
 // questionDelivery is one answer or dismissal sent to a lead: its
-// question, and the answer_sent_at that tells it from a later one.
+// question, the answer_sent_at that tells it from a later one, and whether
+// it's a dismissal.
 type questionDelivery struct {
 	id, sentAt int64
+	dismissed  bool
 }
 
 // createQuestion asks the chief body from leadID, as this process's own.
@@ -636,6 +638,7 @@ func (c *coordinator) questionDismissTool() fantasy.AgentTool {
 			if err != nil {
 				return questionRefusal(q, err)
 			}
+			delivery.dismissed = true
 			c.publishQuestions(ctx, []int64{q.ID})
 			resp, err := refusedAsText(c.sendToLead(ctx, q, fmt.Sprintf("The chief dismissed your question q%d: %s", q.ID, params.Reason), resumeOptions{question: delivery}, call.ID))
 			if err != nil || resp.IsError {
