@@ -275,6 +275,16 @@ impl State {
             && t.questions != questions
         {
             (t.questions, t.reread_at) = (questions.clone(), Some(clock + CALL_SETTLE));
+            let model = &self.model;
+            for ask in t.asks.values_mut() {
+                if let Some(q) = model.question(ask.question_id).filter(|q| q.lead_id == lead && q.state != ask.state) {
+                    (ask.state, ask.answer) = (q.state.clone(), q.answer.clone());
+                    changed = true;
+                }
+            }
+            if changed {
+                t.changed();
+            }
         }
         if !self.dwelt() || (followed && !self.followed.following(&lead)) {
             return changed;
@@ -2327,6 +2337,36 @@ mod tests {
             assert_eq!(reads(&rt, "message.branch_path").len(), 2, "once its changes settle");
             rt.frame(1.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 2, "and only once");
+        }
+
+        #[test]
+        fn an_ask_answered_after_it_left_the_newest_window_settles_from_its_question() {
+            let mut rt = gate_loaded();
+            let ask = |state: &str| crate::api::BranchAsk { tool_call_id: "c-ask".into(), question_id: 71, state: state.into(), ..Default::default() };
+            let mut win = window(vec![message("m1", "lead-gate", 10, "Mapping")], false).unwrap();
+            win.asks = vec![ask("open")];
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-gate".into(), before: None, window: Some(win) }]);
+            let event = crate::api::Event {
+                kind: "lead_question.changed".into(),
+                key: "question:71".into(),
+                data: json!({"question_id": 71, "lead_id": "lead-gate", "chief_id": "chief-topics", "state": "answered",
+                    "answer": "Use the v2 schema", "updated_at": i64::MAX}),
+                ..Default::default()
+            };
+            feed(&mut rt, vec![Update::Stream("chief".into(), crate::wire::StreamMsg::Event(event))]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-gate".into(),
+                    before: None,
+                    window: window(vec![message("m400", "lead-gate", 4_000, "Later")], true),
+                }],
+            );
+            let held = &rt.state.timeline.as_ref().unwrap().asks["c-ask"];
+            assert_eq!((held.state.as_str(), held.answer.as_str()), ("answered", "Use the v2 schema"));
         }
 
         fn specialists_call(rt: &mut rune::Runtime<State>) {
