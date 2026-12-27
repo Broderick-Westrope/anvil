@@ -445,7 +445,7 @@ pub struct Message {
     pub created_at: i64,
     pub updated_at: i64,
     /// `message.branch_path` cut it short (a tool result's output, data or metadata, or a tool
-    /// call's large input, left `{}`); `message.get` reads it whole.
+    /// call's large input, its short fields kept and long ones cut); `message.get` reads it whole.
     pub trimmed: bool,
     /// The run (task call) it belongs to, in a `message.branch_path` window; empty elsewhere.
     pub call_id: String,

@@ -487,7 +487,7 @@ pub enum Item<'a> {
 
 /// A tool call with its result, the message holding that result (which `message.branch_path` may
 /// have trimmed), whether it still runs, the ID of the message holding the call, and whether
-/// that message came trimmed (a large input left `{}`).
+/// that message came trimmed (a large input's long fields cut).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool<'a> {
     pub call: &'a ToolCall,
