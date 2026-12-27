@@ -6,9 +6,10 @@ use rune::{Color, Cycle, El, Icon, Span, Tx, col, icon, memo, rich, row, text};
 use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{Look, markdown, rendered, section};
-use super::shell::card;
+use super::shell::{ButtonLook, card, small_button};
 use crate::api::{DisplayState, Lead};
-use crate::app::State;
+use crate::app::{Mode, State};
+use crate::model::Target;
 use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
 use crate::timeline::{self, Item, Marker, Section, Tool, Turn, Who};
@@ -30,7 +31,8 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
     let t = s.timeline.as_ref().filter(|t| t.lead == lead.session_id)?;
     let running = lead.display_state == DisplayState::Working;
     let key = format!("timeline-{}", lead.session_id);
-    let deps = (lead.session_id.clone(), t.version, s.linking().version, running);
+    let answering = answering(s);
+    let deps = (lead.session_id.clone(), t.version, s.linking().version, running, answering);
     Some(memo(key.clone(), deps, || {
         if t.loaded && t.too_old {
             return col().key(key).w_full().pt(16.0).child(quiet("timeline-note", timeline::TOO_OLD, p));
@@ -57,8 +59,8 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
             );
         }
         let scroll = s.selected.as_ref().map(super::sheet_scroll_key).unwrap_or_default();
-        let shared = (s.linking().version, running, scroll.clone());
-        let view = View { s, t, p, scroll };
+        let shared = (s.linking().version, running, scroll.clone(), answering);
+        let view = View { s, t, p, scroll, answering };
         for marker in &earlier {
             out = out.child(view.earlier(marker));
         }
@@ -80,6 +82,27 @@ struct View<'a> {
     p: &'a Palette,
     /// The sheet's scroll viewport.
     scroll: String,
+    answering: Option<Answering>,
+}
+
+/// The question the page is for, while it waits for an answer, which its ask in the timeline
+/// answers in place: its ID, whether the chief proposed an answer, and whether the dock shows it
+/// (rather than a field).
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+struct Answering {
+    question: i64,
+    proposed: bool,
+    showing_proposal: bool,
+}
+
+fn answering(s: &State) -> Option<Answering> {
+    let Some(Target::Question(id)) = &s.selected else { return None };
+    let q = s.model.question(*id).filter(|q| q.answer_sent_at == 0)?;
+    Some(Answering {
+        question: q.question_id,
+        proposed: !q.proposal.is_empty(),
+        showing_proposal: s.question_mode(&q.proposal) == Mode::Proposal,
+    })
 }
 
 impl View<'_> {
@@ -249,9 +272,35 @@ impl View<'_> {
             Some(id) => format!("Asked the chief · q{id}"),
             None => "Asked the chief".to_string(),
         };
+        let open = ask.filter(|ask| ask.question_id > 0 && matches!(ask.state.as_str(), "open" | "proposed"));
         card(col().key(key.clone()).w_full().py(12.0).px(16.0).gap(6.0), p)
             .child(text(head).key(format!("{key}/head")).font(sans(12.5, 600.0)).color(p.ink2))
             .child(rendered(self.s, &question, Look::page(sans(14.0, 400.0).lh(22.0), true, p), p))
+            .children(open.map(|ask| self.answer(&key, ask.question_id)))
+    }
+
+    /// An open ask's way to an answer: on its own question's page, the dock's buttons, which act
+    /// on the selected question as the dock's do; elsewhere a link to its question.
+    fn answer(&self, key: &str, question: i64) -> El {
+        let p = self.p;
+        let foot = row().key(format!("{key}/foot")).w_full().pt(4.0).gap(6.0).flex_wrap().justify_end();
+        match self.answering.filter(|a| a.question == question) {
+            Some(a) if a.proposed && a.showing_proposal => foot
+                .child(small_button(&format!("{key}/edit"), "Edit", "e", ButtonLook::Plain, p, |s, _| s.edit()))
+                .child(small_button(&format!("{key}/own"), "Write my own", "a", ButtonLook::Plain, p, |s, _| s.write_own()))
+                .child(small_button(&format!("{key}/accept"), "Accept", "y", ButtonLook::Primary, p, |s, tx| s.accept(tx))),
+            Some(_) => foot.child(small_button(&format!("{key}/own"), "Write my own", "a", ButtonLook::Plain, p, |s, _| s.write_own())),
+            None => foot.justify_start().child(
+                row()
+                    .key(format!("{key}/answer"))
+                    .label(format!("Answer q{question}"))
+                    .hover_group()
+                    .focusable(true)
+                    .press_on_return()
+                    .child(text("Answer").font(sans(13.0, 500.0)).color(p.accent).group_color(p.ink))
+                    .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.open_row(Target::Question(question)))),
+            ),
+        }
     }
 
     /// A tool row in `readable`'s words (a specialist by its name and description), opening to

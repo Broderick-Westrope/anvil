@@ -2503,6 +2503,64 @@ mod tests {
             assert!(texts(&rt).iter().any(|t| t.starts_with("Four gates lack an owner now")));
         }
 
+        /// `target`'s sheet with `lead`'s timeline held, its ask filing `question`, open.
+        fn asking(target: Target, lead: &'static str, question: i64) -> rune::Runtime<State> {
+            let mut rt = runtime(target);
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                let mut t = crate::fixture::timeline_of(lead);
+                let ask = t.asks.get_mut("c-ask").unwrap();
+                (ask.question_id, ask.state, ask.answer) = (question, "proposed".into(), String::new());
+                t.open.insert("turn:m1".into());
+                t.version += 1;
+                s.timeline = Some(t);
+            });
+            rt.frame(1.0 / 60.0);
+            rt
+        }
+
+        fn hold_ends(rt: &mut rune::Runtime<State>) {
+            rt.frame(crate::actions::HOLD + 0.1);
+            rt.frame(1.0 / 60.0);
+        }
+
+        #[test]
+        fn accepting_an_open_ask_in_the_timeline_sends_what_the_docks_accept_does() {
+            let mut docked = asking(Target::Question(41), "lead-retry", 41);
+            press(&mut docked, "dock-accept");
+            hold_ends(&mut docked);
+            let mut in_place = asking(Target::Question(41), "lead-retry", 41);
+            press(&mut in_place, "tl-ask-c-ask/accept");
+            assert!(in_place.state.actions.captured().is_empty(), "held, as the dock's is");
+            hold_ends(&mut in_place);
+            assert_eq!(in_place.state.actions.captured(), docked.state.actions.captured());
+            assert_eq!(in_place.state.actions.captured().len(), 1);
+        }
+
+        #[test]
+        fn editing_an_open_ask_in_the_timeline_opens_the_answer_field_with_its_proposal() {
+            let mut rt = asking(Target::Question(41), "lead-retry", 41);
+            press(&mut rt, "tl-ask-c-ask/edit");
+            assert_eq!(rt.state.dock.mode, crate::app::Mode::Edit);
+            assert!(rt.state.dock.answer.focused);
+            assert!(rt.find("answer-field").is_some());
+            let mut own = asking(Target::Question(41), "lead-retry", 41);
+            press(&mut own, "tl-ask-c-ask/own");
+            assert_eq!(own.state.dock.mode, crate::app::Mode::Own);
+        }
+
+        #[test]
+        fn an_open_ask_on_a_page_it_isnt_selected_on_links_to_its_question() {
+            let mut rt = asking(Target::Question(57), "lead-alerts", 58);
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                let event = crate::wire::StreamMsg::Event(crate::fixture::structured_question());
+                s.model.apply(crate::model::Update::Stream("chief".into(), event));
+            });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("tl-ask-c-ask/accept").is_none());
+            press(&mut rt, "tl-ask-c-ask/answer");
+            assert_eq!(rt.state.selected, Some(Target::Question(58)));
+        }
+
         #[test]
         fn a_closed_sheet_shows_its_timeline() {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 4000.0), Env::new(true, 2.0));
