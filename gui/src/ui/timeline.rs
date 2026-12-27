@@ -290,7 +290,7 @@ impl View<'_> {
         if !open {
             return line;
         }
-        let steps = timeline::specialist_session(tool).map(|session| self.steps(&key, &session));
+        let steps = timeline::subagent_call(tool).map(|call| self.steps(&key, &call, tool.running));
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
         let trimmed = tool.trimmed();
         if !trimmed.is_empty() {
@@ -308,16 +308,23 @@ impl View<'_> {
         col().key(format!("{key}/open")).w_full().gap(6.0).child(line).children(steps).child(detail)
     }
 
-    /// A specialist's own steps under its row, from its session's newest window, folded per turn
-    /// as the lead's are; a quiet line while they're read or when they couldn't be.
-    fn steps(&self, key: &str, session: &str) -> El {
+    /// A specialist call's own steps under its row (subagent call `call`), from its session's
+    /// newest window, folded per turn as the lead's are, `running` while the call has no result;
+    /// a quiet line first when the window cut their start, or alone while they're read or when
+    /// they couldn't be.
+    fn steps(&self, key: &str, call: &str, running: bool) -> El {
         let key = format!("{key}/steps");
-        let out = col().key(key.clone()).w_full().pl(22.0).gap(6.0);
-        match self.t.specialists.get(session) {
-            Some(steps) if !steps.reading && !steps.failed => {
-                timeline::turns(&steps.messages, &[], true, false).iter().fold(out, |out, turn| out.child(self.turn(turn)))
+        let mut out = col().key(key.clone()).w_full().pl(22.0).gap(6.0);
+        match self.t.specialists.get(call) {
+            Some(steps) if !steps.reading || !steps.messages.is_empty() => {
+                if steps.failed {
+                    return out.child(quiet(&format!("{key}/note"), STEPS_UNREAD, self.p));
+                }
+                if steps.has_earlier {
+                    out = out.child(quiet(&format!("{key}/earlier"), EARLIER_STEPS, self.p));
+                }
+                timeline::turns(&steps.messages, &[], !steps.has_earlier, running).iter().fold(out, |out, turn| out.child(self.turn(turn)))
             }
-            Some(steps) if steps.failed => out.child(quiet(&format!("{key}/note"), STEPS_UNREAD, self.p)),
             _ => out.child(quiet(&format!("{key}/note"), STEPS_READING, self.p)),
         }
     }

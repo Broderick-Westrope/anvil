@@ -60,18 +60,24 @@ pub struct Timeline {
     pub open: BTreeSet<String>,
     /// Trimmed messages being read whole, by ID.
     pub fetching: BTreeSet<String>,
-    /// The specialists' own sessions its task rows opened to, by session ID.
+    /// The steps its task rows opened to, by the task call's subagent call ID
+    /// (`<message id>$$<tool call id>`), so an original call and its resume each show their own.
     pub specialists: BTreeMap<String, Steps>,
     pub version: u64,
 }
 
-/// A specialist's own session as its task row read it: its newest window's messages, oldest
-/// first, while the read is out, or after it failed.
+/// One specialist call's steps as its task row read them: the messages of its own session's
+/// newest window that this call ran, oldest first, and whether that window cut its start; while
+/// the read is out, or after it failed. `reread_at` is when they're due to be read again after the
+/// call changed, on the window clock.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Steps {
+    pub session: String,
     pub messages: Vec<Message>,
+    pub has_earlier: bool,
     pub reading: bool,
     pub failed: bool,
+    pub reread_at: Option<f64>,
 }
 
 impl Timeline {
@@ -207,20 +213,61 @@ impl State {
         true
     }
 
-    /// When the newest window is next due to be read, for `poll` to wake: once the lead's own call
-    /// settles, unless a read is out, whose arrival wakes it anyway.
+    /// When the newest window or an opened specialist's steps are next due to be read, for `poll`
+    /// to wake: once the call settles, unless a read is out, whose arrival wakes it anyway.
     pub fn timeline_due(&self) -> Option<f64> {
-        self.timeline.as_ref().filter(|t| !t.reading)?.reread_at
+        let t = self.timeline.as_ref()?;
+        let steps = t.specialists.values().filter(|steps| !steps.reading).filter_map(|steps| steps.reread_at);
+        t.reread_at.filter(|_| !t.reading).into_iter().chain(steps).min_by(f64::total_cmp)
     }
 
-    /// The lead's own call changed, from its stream or its chief's: a run may have started or
-    /// ended, which a streamed message doesn't say (it carries no `call_id`), so the newest
-    /// window is read again once the changes settle.
+    /// The lead's own call or an opened specialist's changed, from the lead's stream or its
+    /// chief's: a run may have started or ended, or the specialist taken steps, which a streamed
+    /// message of the lead's doesn't say, so its window is read again once the changes settle.
     pub(crate) fn timeline_call(&mut self, call: &SubagentCall) {
         let clock = self.clock;
-        if let Some(t) = self.timeline.as_mut().filter(|t| t.lead == call.session_id) {
+        let Some(t) = self.timeline.as_mut() else { return };
+        if t.lead == call.session_id {
             t.reread_at = Some(clock + CALL_SETTLE);
         }
+        if let Some(steps) = t.specialists.get_mut(&call.call_id) {
+            steps.reread_at = Some(clock + CALL_SETTLE);
+        }
+    }
+
+    /// Reads again each opened specialist's steps whose call settled after a change, one read
+    /// out per call. True when it sent one.
+    pub fn reread_steps(&mut self) -> bool {
+        let clock = self.clock;
+        let Some(t) = self.timeline.as_ref() else { return false };
+        let due: Vec<(String, String)> = t
+            .specialists
+            .iter()
+            .filter(|(_, steps)| !steps.reading && steps.reread_at.is_some_and(|at| clock >= at))
+            .map(|(call, steps)| (call.clone(), steps.session.clone()))
+            .collect();
+        if due.is_empty() {
+            return false;
+        }
+        let lead = t.lead.clone();
+        let socket = self.timeline_lead().and_then(|(_, chief, _)| self.model.chief_socket(&chief));
+        for (call, session) in due {
+            let reading = socket.clone().is_some_and(|socket| {
+                self.read_steps(socket, &lead, &session, &call);
+                true
+            });
+            if let Some(steps) = self.timeline.as_mut().and_then(|t| t.specialists.get_mut(&call)) {
+                steps.reading = reading;
+                steps.reread_at = None;
+            }
+        }
+        true
+    }
+
+    fn read_steps(&mut self, socket: String, lead: &str, session: &str, call: &str) {
+        let params = json!({"session_id": session, "limit": LIMIT});
+        let read = Read::Steps { lead: lead.to_string(), session: session.to_string(), call: call.to_string() };
+        self.actions.read(Call { socket, method: "message.branch_path".into(), params }, read);
     }
 
     /// "Show earlier": reads the window before the oldest held message, one read at a time.
@@ -325,15 +372,16 @@ impl State {
             Part::ToolResult(r) if r.tool_call_id == call_id => Some(r),
             _ => None,
         });
-        let session = held()
+        let specialist = held()
             .find_map(|m| {
                 m.parts.iter().find_map(|part| match part {
                     Part::ToolCall(call) if call.id == call_id => Some((m.id.as_str(), call)),
                     _ => None,
                 })
             })
-            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from, from_trimmed: false }))
-            .filter(|session| !t.specialists.contains_key(session));
+            .map(|(from, call)| Tool { call, result, holder: None, running: false, from, from_trimmed: false })
+            .and_then(|tool| Some((specialist_session(&tool)?, subagent_call(&tool)?)))
+            .filter(|(_, call)| !t.specialists.contains_key(call));
         let lead = t.lead.clone();
         let Some((_, chief, _)) = self.timeline_lead() else { return };
         let Some(socket) = self.model.chief_socket(&chief) else { return };
@@ -344,24 +392,31 @@ impl State {
                 t.fetching.insert(id);
             }
         }
-        if let Some(session) = session {
-            let call = Call { socket, method: "message.branch_path".into(), params: json!({"session_id": session, "limit": LIMIT}) };
-            self.actions.read(call, Read::Steps { lead, session: session.clone() });
+        if let Some((session, call)) = specialist {
+            self.read_steps(socket, &lead, &session, &call);
             if let Some(t) = self.timeline.as_mut() {
-                t.specialists.insert(session, Steps { reading: true, ..Steps::default() });
+                t.specialists.insert(call, Steps { session, reading: true, ..Steps::default() });
                 t.changed();
             }
         }
     }
 
-    /// A specialist's session window came back for its task row.
-    pub fn steps_arrived(&mut self, lead: &str, session: &str, window: Option<BranchWindow>) -> bool {
+    /// A specialist's session window came back for the task row of subagent call `call`: it keeps
+    /// the messages that call ran, cut at their start when the window has earlier messages and
+    /// opens on one of them.
+    pub fn steps_arrived(&mut self, lead: &str, call: &str, window: Option<BranchWindow>) -> bool {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
-        let steps = match window {
-            Some(window) => Steps { messages: window.messages, ..Steps::default() },
-            None => Steps { failed: true, ..Steps::default() },
-        };
-        t.specialists.insert(session.to_string(), steps);
+        let Some(steps) = t.specialists.get_mut(call) else { return false };
+        steps.reading = false;
+        match window {
+            Some(window) => {
+                let opens_on_it = window.messages.first().is_none_or(|m| m.call_id == call);
+                steps.has_earlier = window.has_earlier && opens_on_it;
+                steps.messages = window.messages.into_iter().filter(|m| m.call_id == call).collect();
+                steps.failed = false;
+            }
+            None => steps.failed = steps.messages.is_empty(),
+        }
         t.changed();
         true
     }
@@ -402,6 +457,12 @@ pub fn specialist_session(tool: &Tool) -> Option<String> {
         let resumed = input.get("resume").and_then(serde_json::Value::as_str).is_some_and(|handle| !handle.is_empty());
         (!resumed && !tool.from.is_empty()).then(|| format!("{}$${}", tool.from, tool.call.id))
     })
+}
+
+/// A specialist's `task` (or `agent`) call as the host names its subagent call:
+/// `<message id>$$<tool call id>`, which its steps in its session carry as their `call_id`.
+pub fn subagent_call(tool: &Tool) -> Option<String> {
+    (matches!(tool.call.name.as_str(), "task" | "agent") && !tool.from.is_empty()).then(|| format!("{}$${}", tool.from, tool.call.id))
 }
 
 /// The key a tool row opens under.
@@ -879,10 +940,10 @@ pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
             (ask.question_id, &ask.state, &ask.answer, ask.by_user).hash(&mut hasher);
         }
         if let Item::Tool(tool) = item
-            && let Some(session) = specialist_session(tool)
+            && let Some(call) = subagent_call(tool)
         {
-            let steps = t.specialists.get(&session);
-            steps.map(|steps| (steps.reading, steps.failed)).hash(&mut hasher);
+            let steps = t.specialists.get(&call);
+            steps.map(|steps| (steps.reading, steps.failed, steps.has_earlier)).hash(&mut hasher);
             if let Some(steps) = steps {
                 shape(&steps.messages, &mut ids, &mut hasher);
             }
@@ -2169,15 +2230,23 @@ mod tests {
             let child = |value: serde_json::Value| -> crate::api::Message { serde_json::from_value(value).unwrap() };
             let window = crate::api::BranchWindow {
                 messages: vec![
-                    child(serde_json::json!({"id": "s1", "role": "user", "session_id": "m12$$c-review", "created_at": 10,
-                        "parts": [{"type": "text", "data": {"text": "Review the rule."}}]})),
-                    child(serde_json::json!({"id": "s2", "role": "assistant", "session_id": "m12$$c-review", "created_at": 11, "parts": [
+                    child(
+                        serde_json::json!({"id": "s1", "role": "user", "session_id": "m12$$c-review", "call_id": "m12$$c-review", "created_at": 10,
+                        "parts": [{"type": "text", "data": {"text": "Review the rule."}}]}),
+                    ),
+                    child(
+                        serde_json::json!({"id": "s2", "role": "assistant", "session_id": "m12$$c-review", "call_id": "m12$$c-review", "created_at": 11, "parts": [
                         {"type": "tool_call", "data": {"id": "s-read", "name": "view", "input": "{\"file_path\":\"/w/lint/rules.go\"}", "finished": true}},
-                        {"type": "finish", "data": {"reason": "tool_use"}}]})),
-                    child(serde_json::json!({"id": "s3", "role": "tool", "session_id": "m12$$c-review", "created_at": 12, "parts": [
-                        {"type": "tool_result", "data": {"tool_call_id": "s-read", "name": "view", "content": "package lint"}}]})),
-                    child(serde_json::json!({"id": "s4", "role": "assistant", "session_id": "m12$$c-review", "created_at": 13, "parts": [
-                        {"type": "text", "data": {"text": "Looks right; one nit."}}, {"type": "finish", "data": {"reason": "end_turn"}}]})),
+                        {"type": "finish", "data": {"reason": "tool_use"}}]}),
+                    ),
+                    child(
+                        serde_json::json!({"id": "s3", "role": "tool", "session_id": "m12$$c-review", "call_id": "m12$$c-review", "created_at": 12, "parts": [
+                        {"type": "tool_result", "data": {"tool_call_id": "s-read", "name": "view", "content": "package lint"}}]}),
+                    ),
+                    child(
+                        serde_json::json!({"id": "s4", "role": "assistant", "session_id": "m12$$c-review", "call_id": "m12$$c-review", "created_at": 13, "parts": [
+                        {"type": "text", "data": {"text": "Looks right; one nit."}}, {"type": "finish", "data": {"reason": "end_turn"}}]}),
+                    ),
                 ],
                 ..Default::default()
             };
@@ -2216,6 +2285,131 @@ mod tests {
             let reads: Vec<_> =
                 rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
             assert_eq!(reads, [serde_json::json!({"session_id": "m12$$c-review", "limit": 200})]);
+        }
+
+        /// A specialist's steps in its own session under the run `call`: its prompt, a lookup and
+        /// its reply, IDs prefixed `prefix`.
+        fn steps_of(call: &str, prefix: &str, reply: &str) -> Vec<crate::api::Message> {
+            let m = |n: i64, role: &str, parts: serde_json::Value| -> crate::api::Message {
+                serde_json::from_value(serde_json::json!({"id": format!("{prefix}{n}"), "role": role, "session_id": "m12$$c-review",
+                    "call_id": call, "created_at": 10 + n, "parts": parts}))
+                .unwrap()
+            };
+            let read = format!("{prefix}-read");
+            vec![
+                m(1, "user", serde_json::json!([{"type": "text", "data": {"text": "Review the rule."}}])),
+                m(
+                    2,
+                    "assistant",
+                    serde_json::json!([{"type": "tool_call", "data": {"id": read, "name": "view", "input": "{}", "finished": true}},
+                    {"type": "finish", "data": {"reason": "tool_use"}}]),
+                ),
+                m(
+                    3,
+                    "tool",
+                    serde_json::json!([{"type": "tool_result", "data": {"tool_call_id": read, "name": "view", "content": "package lint"}}]),
+                ),
+                m(
+                    4,
+                    "assistant",
+                    serde_json::json!([{"type": "text", "data": {"text": reply}}, {"type": "finish", "data": {"reason": "end_turn"}}]),
+                ),
+            ]
+        }
+
+        /// lint's timeline with its reviewer resumed in the second run, as `c-again` from `m17a`.
+        fn resumed_reviewer() -> rune::Runtime<State> {
+            let mut rt = runtime(lint());
+            let resumed = |value: serde_json::Value| -> crate::api::Message { serde_json::from_value(value).unwrap() };
+            rt.update(|s: &mut State, _: &mut rune::Tx| {
+                let t = s.timeline.as_mut().unwrap();
+                let at = t.messages.iter().position(|m| m.id == "m18").unwrap();
+                t.messages.splice(at..at, [
+                    resumed(serde_json::json!({"id": "m17a", "role": "assistant", "session_id": "lead-lint", "call_id": "call-lint-2", "parts": [
+                        {"type": "tool_call", "data": {"id": "c-again", "name": "task", "input": "{\"resume\":\"reviewer-1\",\"prompt\":\"Look again.\"}", "finished": true}},
+                        {"type": "finish", "data": {"reason": "tool_use"}}]})),
+                    resumed(serde_json::json!({"id": "m17b", "role": "tool", "session_id": "lead-lint", "call_id": "call-lint-2", "parts": [
+                        {"type": "tool_result", "data": {"tool_call_id": "c-again", "name": "task", "content": "Still fine.",
+                            "metadata": "{\"child_session_id\":\"m12$$c-review\"}"}}]})),
+                ]);
+                t.changed();
+            });
+            rt.frame(1.0 / 60.0);
+            rt
+        }
+
+        #[test]
+        fn a_specialists_original_and_resumed_rows_show_their_own_calls_steps() {
+            let mut rt = resumed_reviewer();
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            press(&mut rt, "tl-fold-m15");
+            press(&mut rt, "tl-tool-c-again");
+            let reads: Vec<_> =
+                rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
+            assert_eq!(reads.len(), 2, "one read per row: {reads:?}");
+            let mut both = steps_of("m12$$c-review", "o", "Looks right; one nit.");
+            both.extend(steps_of("m17a$$c-again", "r", "Still right."));
+            for call in ["m12$$c-review", "m17a$$c-again"] {
+                let window = crate::api::BranchWindow { messages: both.clone(), runs: Vec::new(), ..Default::default() };
+                rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                    s.steps_arrived("lead-lint", call, Some(window));
+                });
+            }
+            rt.frame(1.0 / 60.0);
+            let inside = |outer: &str, inner: &str| {
+                let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect);
+                let (Some(o), Some(i)) = (rect(outer), rect(inner)) else { return false };
+                i[1] >= o[1] && i[1] + i[3] <= o[1] + o[3]
+            };
+            assert!(inside("tl-tool-c-review/steps", "tl-reply-o4"), "the original's steps");
+            assert!(inside("tl-tool-c-again/steps", "tl-reply-r4"), "the resume's steps");
+            assert!(!inside("tl-tool-c-review/steps", "tl-reply-r4"), "not the resume's under the original");
+        }
+
+        #[test]
+        fn a_specialists_cut_window_says_its_earlier_steps_arent_loaded() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            let window = crate::api::BranchWindow {
+                messages: steps_of("m12$$c-review", "o", "Looks right.")[1..].to_vec(),
+                has_earlier: true,
+                ..Default::default()
+            };
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.steps_arrived("lead-lint", "m12$$c-review", Some(window));
+            });
+            rt.frame(1.0 / 60.0);
+            assert!(rt.find("tl-tool-c-review/steps/earlier").is_some());
+        }
+
+        #[test]
+        fn a_running_specialist_reads_its_steps_again_once_its_call_settles() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            let window = crate::api::BranchWindow { messages: steps_of("m12$$c-review", "o", "Looking."), ..Default::default() };
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.steps_arrived("lead-lint", "m12$$c-review", Some(window));
+            });
+            let count = |rt: &rune::Runtime<State>| rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").count();
+            assert_eq!(count(&rt), 1);
+            let changed = |rt: &mut rune::Runtime<State>| {
+                let data = serde_json::json!({"call_id": "m12$$c-review", "session_id": "m12$$c-review", "parent_id": "lead-lint", "state": "running"});
+                let call: crate::api::SubagentCall = serde_json::from_value(data).unwrap();
+                rt.update(move |s: &mut State, _: &mut rune::Tx| s.timeline_call(&call));
+                rt.frame(1.0 / 60.0);
+            };
+            changed(&mut rt);
+            changed(&mut rt);
+            assert_eq!(count(&rt), 1, "not mid-burst");
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(count(&rt), 2, "once its call settles");
+            assert_eq!(rt.state.timeline.as_ref().unwrap().reread_at, None, "the lead's own window isn't read again");
+            rt.frame(1.0);
+            assert_eq!(count(&rt), 2, "and only once");
         }
 
         #[test]

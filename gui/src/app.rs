@@ -278,7 +278,7 @@ impl State {
                 Update::Artifacts { lead, artifacts } => self.artifacts_arrived(&lead, artifacts),
                 Update::Timeline { lead, before, window } => self.timeline_arrived(&lead, before, window),
                 Update::Whole { lead, id, message } => self.whole_arrived(&lead, &id, message),
-                Update::Steps { lead, session, window } => self.steps_arrived(&lead, &session, window),
+                Update::Steps { lead, call, window } => self.steps_arrived(&lead, &call, window),
                 Update::Session { lead, news } => self.session_news(&lead, news),
                 Update::ChiefLines { chief, leaf, lines } => self.chief_lines(&chief, &leaf, lines),
                 Update::Chief { chief, news } => self.chief_news(&chief, news),
@@ -376,6 +376,7 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     changed |= s.read_timeline();
+    changed |= s.reread_steps();
     if let Some(due) = s.timeline_due() {
         tx.wake_at(due);
     }
