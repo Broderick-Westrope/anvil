@@ -39,9 +39,16 @@ pub struct Timeline {
     pub reading_earlier: bool,
     pub failed: bool,
     pub open: BTreeSet<String>,
-    pub fetching: BTreeSet<String>,
+    /// Messages being read whole, each with the `revision` its read went at.
+    pub fetching: BTreeMap<String, u64>,
     pub specialists: BTreeMap<String, Steps>,
     pub version: u64,
+    /// Counts streamed changes to held messages; `changed_at` is each message's latest, and
+    /// `read_at` the count when the newest window's read went, so a read sent before a change
+    /// doesn't undo it.
+    pub revision: u64,
+    pub changed_at: BTreeMap<String, u64>,
+    pub read_at: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,7 +70,9 @@ impl Timeline {
 
     pub fn take_newest(&mut self, window: BranchWindow) -> Vec<String> {
         let held = std::mem::take(&mut self.messages);
-        let (messages, kept_earlier, recut) = merge_newest(held, self.loaded, window.messages);
+        let newer: BTreeSet<String> =
+            self.changed_at.iter().filter(|(_, at)| **at > self.read_at).map(|(id, _)| id.clone()).collect();
+        let (messages, kept_earlier, recut) = merge_newest(held, self.loaded, window.messages, &newer);
         if !kept_earlier {
             self.has_earlier = window.has_earlier;
         }
@@ -86,7 +95,21 @@ impl Timeline {
         }
     }
 
-    pub fn put(&mut self, mut message: Message) -> bool {
+    pub fn put(&mut self, message: Message) -> bool {
+        let id = message.id.clone();
+        let changed = self.put_held(message);
+        if changed {
+            self.streamed(&id);
+        }
+        changed
+    }
+
+    fn streamed(&mut self, id: &str) {
+        self.revision += 1;
+        self.changed_at.insert(id.to_string(), self.revision);
+    }
+
+    fn put_held(&mut self, mut message: Message) -> bool {
         match self.messages.iter_mut().find(|m| m.id == message.id) {
             Some(held) if message.call_id.is_empty() && !held.call_id.is_empty() => {
                 message.call_id = held.call_id.clone();
@@ -113,10 +136,18 @@ impl Timeline {
         match held.parts.get_mut(append.part) {
             Some(Part::Text(text)) if text.len() == append.offset => {
                 text.push_str(&append.text);
+                self.streamed(&append.message_id);
                 true
             }
             _ => false,
         }
+    }
+
+    fn delete(&mut self, id: &str) -> bool {
+        let before = self.messages.len();
+        self.messages.retain(|m| m.id != id);
+        self.streamed(id);
+        before != self.messages.len()
     }
 
     fn take_asks(&mut self, asks: Vec<BranchAsk>) {
@@ -136,7 +167,23 @@ impl Timeline {
     }
 }
 
-fn merge_newest(mut held: Vec<Message>, loaded: bool, mut window: Vec<Message>) -> (Vec<Message>, bool, Vec<String>) {
+/// `newer` names messages the stream changed after the window's read went, whose held copy (or
+/// absence, once deleted) stands over the window's.
+fn merge_newest(
+    mut held: Vec<Message>,
+    loaded: bool,
+    mut window: Vec<Message>,
+    newer: &BTreeSet<String>,
+) -> (Vec<Message>, bool, Vec<String>) {
+    window.retain(|m| !newer.contains(&m.id) || held.iter().any(|h| h.id == m.id));
+    for message in window.iter_mut().filter(|m| newer.contains(&m.id)) {
+        let Some(copy) = held.iter().find(|h| h.id == message.id) else { continue };
+        let call_id = std::mem::take(&mut message.call_id);
+        *message = copy.clone();
+        if message.call_id.is_empty() {
+            message.call_id = call_id;
+        }
+    }
     let mut recut = Vec::new();
     for message in window.iter_mut().filter(|m| m.trimmed) {
         let Some(whole) = held.iter().find(|h| h.id == message.id && !h.trimmed) else { continue };
@@ -198,6 +245,14 @@ impl State {
         true
     }
 
+    fn read_newest(&mut self, lead: &str, chief: &str) -> bool {
+        let reading = self.read_window(lead, chief, None);
+        if let Some(t) = self.timeline.as_mut().filter(|t| reading && t.lead == lead) {
+            t.read_at = t.revision;
+        }
+        reading
+    }
+
     pub fn read_timeline(&mut self) -> bool {
         let want = self.timeline_lead();
         let mut changed = false;
@@ -220,7 +275,7 @@ impl State {
             if t.reading || (t.followed == followed && !settled) {
                 return changed;
             }
-            let reading = self.read_window(&lead, &chief, None);
+            let reading = self.read_newest(&lead, &chief);
             let t = self.timeline.as_mut().expect("held");
             (t.reading, t.followed) = (reading, followed);
             t.reread_at = None;
@@ -374,11 +429,7 @@ impl State {
         let changed = match news {
             SessionNews::Message(_, message) => t.put((**message).clone()),
             SessionNews::Append(append) => t.append(append),
-            SessionNews::Deleted(id) => {
-                let before = t.messages.len();
-                t.messages.retain(|m| &m.id != id);
-                before != t.messages.len()
-            }
+            SessionNews::Deleted(id) => t.delete(id),
             SessionNews::Snapshot { .. } | SessionNews::Call(_) => false,
         };
         if changed {
@@ -386,7 +437,7 @@ impl State {
         }
         if reread && !t.reading {
             let chief = self.timeline_lead().map(|(_, chief, _)| chief).unwrap_or_default();
-            let reading = self.read_window(lead, &chief, None);
+            let reading = self.read_newest(lead, &chief);
             if let Some(t) = self.timeline.as_mut() {
                 t.reading = reading;
             }
@@ -415,7 +466,7 @@ impl State {
             })
         };
         let whole: Vec<String> =
-            held().filter(|m| m.trimmed && holds(m)).map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id)).collect();
+            held().filter(|m| m.trimmed && holds(m)).map(|m| m.id.clone()).filter(|id| !t.fetching.contains_key(id)).collect();
         let clock = self.clock;
         let t = self.timeline.as_mut().expect("held");
         if let Some(task) = t.tasks.get(call_id).filter(|task| task.state == RUNNING)
@@ -439,7 +490,7 @@ impl State {
         };
         let held = || t.messages.iter().chain(t.specialists.values().flat_map(|steps| &steps.messages));
         let due: Vec<String> =
-            ids.into_iter().filter(|id| !t.fetching.contains(id) && held().any(|m| &m.id == id && holds_open(m))).collect();
+            ids.into_iter().filter(|id| !t.fetching.contains_key(id) && held().any(|m| &m.id == id && holds_open(m))).collect();
         self.fetch_whole(due);
     }
 
@@ -451,7 +502,7 @@ impl State {
             let call = Call { socket: socket.clone(), method: "message.get".into(), params: json!({"id": id}) };
             self.actions.read(call, Read::Whole { lead: lead.clone(), id: id.clone() });
             if let Some(t) = self.timeline.as_mut() {
-                t.fetching.insert(id);
+                t.fetching.insert(id, t.revision);
             }
         }
     }
@@ -468,7 +519,7 @@ impl State {
                 match window {
                     Some(window) => {
                         let held = std::mem::take(&mut steps.messages);
-                        let (messages, kept_earlier, cut) = merge_newest(held, steps.loaded, window.messages);
+                        let (messages, kept_earlier, cut) = merge_newest(held, steps.loaded, window.messages, &BTreeSet::new());
                         if !kept_earlier {
                             steps.has_earlier = window.has_earlier;
                         }
@@ -496,10 +547,13 @@ impl State {
 
     pub fn whole_arrived(&mut self, lead: &str, id: &str, message: Option<Message>) -> bool {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
-        t.fetching.remove(id);
+        let sent_at = t.fetching.remove(id).unwrap_or_default();
+        let changed_since = t.changed_at.get(id).is_some_and(|at| *at > sent_at);
         if let Some(mut message) = message
             && let Some(held) =
                 t.messages.iter_mut().chain(t.specialists.values_mut().flat_map(|steps| &mut steps.messages)).find(|m| m.id == id)
+            && !changed_since
+            && held.updated_at <= message.updated_at
         {
             message.trimmed = false;
             if message.call_id.is_empty() {
@@ -990,7 +1044,7 @@ pub fn turn_version(turn: &Turn, t: &Timeline) -> u64 {
             key.hash(&mut hasher);
         }
     }
-    for id in t.fetching.iter().filter(|id| ids.contains(id.as_str())) {
+    for id in t.fetching.keys().filter(|id| ids.contains(id.as_str())) {
         id.hash(&mut hasher);
     }
     hasher.finish()
@@ -1318,7 +1372,7 @@ mod tests {
         let second = turns(&t.messages, &[], true, false)[1].key.to_string();
         let mut opened = t.clone();
         opened.open.extend([format!("turn:{second}"), tool_key("c7")]);
-        opened.fetching.insert("m8".into());
+        opened.fetching.insert("m8".into(), 0);
         let after = versions(&opened);
         assert_eq!(before[0], after[0], "the first turn is reused");
         assert_ne!(before[1], after[1], "the opened turn builds again");
@@ -2031,6 +2085,69 @@ mod tests {
             assert_eq!(first_text(&rt), crate::api::Part::Text("Mapping the gates".into()));
             feed(&mut rt, vec![streamed("m1", 0, 40, " lost"), streamed("m1", 1, 0, "finish"), streamed("m9", 0, 0, "unheld")]);
             assert_eq!(first_text(&rt), crate::api::Part::Text("Mapping the gates".into()), "what doesn't line up waits for the update");
+        }
+
+        fn posted(value: Value) -> Update {
+            let message: crate::api::Message = serde_json::from_value(value).unwrap();
+            Update::Session { lead: "lead-gate".into(), news: SessionNews::Message(slim(&message), Box::new(message)) }
+        }
+
+        fn bash_result(updated_at: i64, words: &str) -> Value {
+            json!({"id": "m2", "role": "tool", "session_id": "lead-gate", "created_at": 11, "updated_at": updated_at,
+                "parts": [{"type": "tool_result", "data": {"tool_call_id": "c1", "name": "bash", "content": words}}]})
+        }
+
+        fn result_words(rt: &rune::Runtime<State>) -> String {
+            let held = rt.state.timeline.as_ref().unwrap().messages.iter().find(|m| m.id == "m2").unwrap();
+            match &held.parts[0] {
+                crate::api::Part::ToolResult(r) => r.content.clone(),
+                other => panic!("{other:?}"),
+            }
+        }
+
+        fn gate_reading_whole() -> rune::Runtime<State> {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-gate".into(), before: None, window: cut_bash(11) }]);
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.toggle_tool("c1"));
+            assert_eq!(reads(&rt, "message.get").len(), 1);
+            rt
+        }
+
+        #[test]
+        fn a_whole_read_older_than_the_held_copy_is_dropped() {
+            let mut rt = gate_reading_whole();
+            feed(&mut rt, vec![posted(bash_result(12, "streamed"))]);
+            let whole = serde_json::from_value(bash_result(11, "read whole")).unwrap();
+            feed(&mut rt, vec![Update::Whole { lead: "lead-gate".into(), id: "m2".into(), message: Some(whole) }]);
+            assert_eq!(result_words(&rt), "streamed");
+        }
+
+        #[test]
+        fn a_whole_read_sent_before_a_streamed_change_in_the_same_second_is_dropped() {
+            let mut rt = gate_reading_whole();
+            feed(&mut rt, vec![posted(bash_result(11, "streamed"))]);
+            let whole = serde_json::from_value(bash_result(11, "read whole")).unwrap();
+            feed(&mut rt, vec![Update::Whole { lead: "lead-gate".into(), id: "m2".into(), message: Some(whole) }]);
+            assert_eq!(result_words(&rt), "streamed");
+        }
+
+        #[test]
+        fn a_window_read_before_a_streamed_change_keeps_the_streamed_copy() {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![own_call("lead-gate", "call-2", "running")]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            feed(&mut rt, vec![posted(message("m1", "lead-gate", 10, "Mapped the gates"))]);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-gate".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-gate", 10, "Mapping")], false),
+                }],
+            );
+            assert_eq!(first_text(&rt), crate::api::Part::Text("Mapped the gates".into()));
         }
 
         fn own_call(lead: &str, call_id: &str, state: &str) -> Update {

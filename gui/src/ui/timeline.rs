@@ -329,7 +329,7 @@ impl View<'_> {
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
         let trimmed = tool.trimmed();
         if !trimmed.is_empty() {
-            let reading = trimmed.iter().any(|id| self.t.fetching.contains(*id));
+            let reading = trimmed.iter().any(|id| self.t.fetching.contains_key(*id));
             let note = if reading { timeline::READING_WHOLE } else { timeline::UNREAD_WHOLE };
             detail = detail.child(quiet(&format!("{key}/whole"), note, p));
             if reading {
