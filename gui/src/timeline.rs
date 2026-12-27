@@ -438,11 +438,12 @@ impl State {
 }
 
 /// The session a specialist's `task` (or `agent`) call ran in, a resume's original: the one its
-/// result's metadata names (`child_session_id`). A call whose result doesn't name it, still running
-/// or from an older host, falls back to Go's agent tool session ID (`<message id>$$<tool call id>`)
-/// when it's a new call, and has none when it's a resume. That guess is the GUI's one documented
-/// exception to the contract's rule that clients don't work out sessions from transcripts
-/// (`gui/AGENTS.md`), kept until a running call's result names its session.
+/// result's metadata names (`child_session_id`). Any call that isn't a resume and whose result
+/// doesn't name it (running, or finished on a host that didn't record it) falls back to Go's agent
+/// tool session ID (`<message id>$$<tool call id>`); a resume whose result doesn't name it has
+/// none. That guess is the GUI's one documented exception to the contract's rule that clients
+/// don't work out sessions from transcripts (`gui/AGENTS.md`), kept until every call's result
+/// names its session.
 pub fn specialist_session(tool: &Tool) -> Option<String> {
     if !matches!(tool.call.name.as_str(), "task" | "agent") {
         return None;
