@@ -302,7 +302,7 @@ A prompt the user sent while their session was busy. It waits in admission and r
 One task call of a lead or specialist, seen from its session: the first run starts it and each resume (the chief's, a question's answer, a job wake, a close) adds one, so a lead resumed twice has three runs. A branch window lists every run of its session and attributes each message to one, the first run owning the branch up to the first resume injection and each resume owning from its injection to the next.
 
 - **Code:** `subagent_calls` rows of the session (`session.ListSubagentCalls`); attributed by `runIndex` (`internal/workspace/apiserver/message_window.go`) and sent as `api.LeadRun`
-- **Not:** turn (one model run inside a run), attempt (one try within a run, ended by a failure or an interrupt).
+- **Not:** turn (one pass of the agent loop inside a run), attempt (one try within a run, ended by a failure or an interrupt).
 
 ## Runner Claim
 
@@ -445,10 +445,11 @@ An image a tool result carries as base64 data with an `image/*` type, from `view
 
 ## Turn
 
-One run of the agent loop for a prompt: the steps between the user's message (or a job wake) and the end of the agent's reply. Each step is one model request, its assistant message, and the tool results that follow.
+One pass of the agent loop for a prompt: the steps between the user's message (or a job wake) and the end of the agent's reply. Each step is one model request, its assistant message, and the tool results that follow.
 
 - **Code:** `agent.turn` (`internal/agent/turn.go`), which holds a turn's state and implements the stream callbacks; `usageKindTurn` marks its rows in `step_usage`
 - **Not:** step. A turn has one or more steps.
+- **Not:** run, which is one task call of a lead or specialist and can hold many turns.
 
 ## Turn Fold
 
