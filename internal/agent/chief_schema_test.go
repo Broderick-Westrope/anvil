@@ -9,20 +9,23 @@ import (
 )
 
 // The schema generator reads only `description` tags, so a `jsonschema`
-// tag would send the chief's tools to the model without descriptions.
-func TestTheChiefsToolParametersReachTheModelDescribed(t *testing.T) {
+// tag would send the chief's and the task tool's parameters to the model
+// without descriptions.
+func TestToolParametersReachTheModelDescribed(t *testing.T) {
 	t.Parallel()
 	params := map[string]any{
-		"task":             chiefTaskParams{},
-		"ask_chief":        askChiefParams{},
-		"question_answer":  questionAnswerParams{},
-		"question_propose": questionProposeParams{},
-		"question_dismiss": questionDismissParams{},
-		"question_ask":     questionAskParams{},
-		"lead_list":        leadListParams{},
-		"lead_close":       leadCloseParams{},
-		"session_search":   sessionSearchParams{},
-		"session_read":     sessionReadParams{},
+		"task":              chiefTaskParams{},
+		"ask_chief":         askChiefParams{},
+		"question_answer":   questionAnswerParams{},
+		"question_propose":  questionProposeParams{},
+		"question_dismiss":  questionDismissParams{},
+		"question_ask":      questionAskParams{},
+		"lead_list":         leadListParams{},
+		"lead_close":        leadCloseParams{},
+		"session_search":    sessionSearchParams{},
+		"session_read":      sessionReadParams{},
+		"orchestrator task": TaskParams{},
+		"subagent task":     subagentTaskParams{},
 	}
 	for name, p := range params {
 		t.Run(name, func(t *testing.T) {

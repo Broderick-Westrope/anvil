@@ -26,12 +26,12 @@ var (
 
 // TaskParams holds the parameters for the orchestrator's task tool.
 type TaskParams struct {
-	Prompt          string `json:"prompt" jsonschema:"description=The task for the agent to perform. When resuming, the follow-up message for it,required"`
-	SubagentType    string `json:"subagent_type,omitempty" jsonschema:"description=The type of specialized agent to use for this task. Required unless resuming"`
-	Description     string `json:"description" jsonschema:"description=A short (3-5 words) description of the task"`
-	Model           string `json:"model,omitempty" jsonschema:"description=Rarely needed. Overrides the agent's configured model (exact provider/model ID). Omit unless you have a specific reason to deviate from the agent's tuned default."`
-	Resume          string `json:"resume,omitempty" jsonschema:"description=The subagent_id of a subagent you spawned earlier in this session. Continues it with its history instead of starting a new one"`
-	RunInBackground bool   `json:"run_in_background,omitempty" jsonschema:"description=Return the subagent_id at once and deliver the result later as a notice"`
+	Prompt          string `json:"prompt" description:"The task for the agent to perform. When resuming, the follow-up message for it"`
+	SubagentType    string `json:"subagent_type,omitempty" description:"The type of specialized agent to use for this task. Required unless resuming"`
+	Description     string `json:"description" description:"A short (3-5 words) description of the task"`
+	Model           string `json:"model,omitempty" description:"Rarely needed. Overrides the agent's configured model (exact provider/model ID). Omit unless you have a specific reason to deviate from the agent's tuned default."`
+	Resume          string `json:"resume,omitempty" description:"The subagent_id of a subagent you spawned earlier in this session. Continues it with its history instead of starting a new one"`
+	RunInBackground bool   `json:"run_in_background,omitempty" description:"Return the subagent_id at once and deliver the result later as a notice"`
 }
 
 // TaskDelivery is how a task call reached its subagent, when it didn't
@@ -64,11 +64,11 @@ func withDelivery(resp fantasy.ToolResponse, delivery TaskDelivery, childSession
 // can't run task calls in the background: nothing wakes them to receive
 // the result.
 type subagentTaskParams struct {
-	Prompt       string `json:"prompt" jsonschema:"description=The task for the agent to perform. When resuming, the follow-up message for it,required"`
-	SubagentType string `json:"subagent_type,omitempty" jsonschema:"description=The type of specialized agent to use for this task. Required unless resuming"`
-	Description  string `json:"description" jsonschema:"description=A short (3-5 words) description of the task"`
-	Model        string `json:"model,omitempty" jsonschema:"description=Rarely needed. Overrides the agent's configured model (exact provider/model ID). Omit unless you have a specific reason to deviate from the agent's tuned default."`
-	Resume       string `json:"resume,omitempty" jsonschema:"description=The subagent_id of a subagent you spawned earlier in this session. Continues it with its history instead of starting a new one"`
+	Prompt       string `json:"prompt" description:"The task for the agent to perform. When resuming, the follow-up message for it"`
+	SubagentType string `json:"subagent_type,omitempty" description:"The type of specialized agent to use for this task. Required unless resuming"`
+	Description  string `json:"description" description:"A short (3-5 words) description of the task"`
+	Model        string `json:"model,omitempty" description:"Rarely needed. Overrides the agent's configured model (exact provider/model ID). Omit unless you have a specific reason to deviate from the agent's tuned default."`
+	Resume       string `json:"resume,omitempty" description:"The subagent_id of a subagent you spawned earlier in this session. Continues it with its history instead of starting a new one"`
 }
 
 const (
