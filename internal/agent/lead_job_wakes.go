@@ -16,6 +16,10 @@ import (
 	"github.com/Broderick-Westrope/anvil/internal/session"
 )
 
+// JobWakeMessagePrefix starts the message ID of a lead's job wake, so the
+// ID of the call it resumes says a job woke the lead.
+const JobWakeMessagePrefix = "job-wake-"
+
 const leadJobWakePrompt = "A background job you left running ended or matched a watch you set; its notice follows. Carry on from it, and end your turn with your report as usual."
 
 // leadJobWakes counts each lead's job wakes since a resume that wasn't
@@ -125,7 +129,7 @@ func (c *coordinator) WakeLead(ctx context.Context, sessionID string) bool {
 		return true
 	}
 	ctx = context.WithValue(context.WithoutCancel(ctx), tools.SessionIDContextKey, c.chiefID())
-	ctx = context.WithValue(ctx, tools.MessageIDContextKey, "job-wake-"+uuid.NewString())
+	ctx = context.WithValue(ctx, tools.MessageIDContextKey, JobWakeMessagePrefix+uuid.NewString())
 	go func() {
 		err := ErrRestarting
 		var resp fantasy.ToolResponse

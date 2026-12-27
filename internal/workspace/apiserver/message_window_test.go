@@ -333,8 +333,8 @@ func TestAResumedLeadsWindowCarriesBothRuns(t *testing.T) {
 
 	require.Len(t, got.Runs, 3)
 	require.Equal(t, []string{leadID + "-start", "msg-1$$call-1", "msg-2$$call-2"}, []string{got.Runs[0].CallID, got.Runs[1].CallID, got.Runs[2].CallID})
-	require.Equal(t, api.LeadRun{CallID: "msg-1$$call-1", Kind: "new", State: "completed", CreatedAt: 200, FinishedAt: 250, Cost: 0.25}, got.Runs[1])
-	require.Equal(t, api.LeadRun{CallID: "msg-2$$call-2", Kind: "resume", State: "running", CreatedAt: 300, Cost: 0.25}, got.Runs[2])
+	require.Equal(t, api.LeadRun{CallID: "msg-1$$call-1", Kind: "new", State: "completed", CreatedAt: 200, FinishedAt: 250, Cost: 0.25, OpenedBy: "chief"}, got.Runs[1])
+	require.Equal(t, api.LeadRun{CallID: "msg-2$$call-2", Kind: "resume", State: "running", CreatedAt: 300, Cost: 0.25, OpenedBy: "chief"}, got.Runs[2])
 }
 
 func TestAWholeBranchReadCarriesNoRuns(t *testing.T) {

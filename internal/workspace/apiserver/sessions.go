@@ -343,13 +343,15 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 	return asks, nil
 }
 
-// messageRuns maps each message of branch, a branch of sessionID, to the
-// run of calls it belongs to, by the TUI's rule (messagesOfCall): the
-// first call owns everything up to the first resume, and each resume owns
-// everything from its injected message up to the next. A resume of a call
-// not in calls starts no run. It also returns each run's opener by call
-// (see api.LeadRun). injected reads the session's injected messages; of
-// the rest, only the branch's first message is read whole.
+// messageRuns maps each message of branch, a branch of the calls'
+// session, to the run of calls it belongs to, by the TUI's rule
+// (messagesOfCall): the first call owns everything up to the first resume,
+// and each resume owns everything from its injected message up to the
+// next. A resume of a call not in calls starts no run. It also returns
+// each run's opener and who opened it by call (see api.LeadRun); a job
+// wake's opener text is the job notice its run holds first, if any.
+// injected reads the session's injected messages; of the rest, only the
+// branch's first message and its job notices are read whole.
 func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (map[string]string, map[string]api.LeadRun, error) {
 	resumed, err := injected()
 	if err != nil {
@@ -383,8 +385,10 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 		}
 	}
 	runOf := map[string]string{}
+	opening := map[string]message.InjectionContent{}
+	openerAt := map[string]int{}
 	current := calls[0].ID
-	for _, id := range branch {
+	for i, id := range branch {
 		if inj, ok := resumes[id]; ok {
 			current = inj.CallID
 			if _, seen := openers[current]; !seen {
@@ -392,11 +396,58 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 					OpenerID: id, OpenerText: firstRunes(inj.Text, maxOpenerText), Source: string(inj.Source),
 					ByUser: answeredByUser(inj), OpenedAt: openedAt[id],
 				}
+				opening[current] = inj
+				openerAt[current] = i
 			}
 		}
 		runOf[id] = current
 	}
+	notices := sync.OnceValues(func() ([]message.Message, error) {
+		return s.app.Messages.ListByType(ctx, calls[0].SessionID, message.MessageTypeJobEvent)
+	})
+	for i, call := range calls {
+		run := openers[call.ID]
+		run.OpenedBy = openedBy(i == 0, call.ID, opening[call.ID])
+		if at, ok := openerAt[call.ID]; ok && run.OpenedBy == "job" {
+			stored, err := notices()
+			if err != nil {
+				return nil, nil, err
+			}
+			text := map[string]string{}
+			for _, msg := range stored {
+				text[msg.ID] = msg.Content().Text
+			}
+			for _, id := range branch[at+1:] {
+				if runOf[id] != call.ID {
+					break
+				}
+				if notice, ok := text[id]; ok {
+					run.OpenerText = firstRunes(notice, maxOpenerText)
+					break
+				}
+			}
+		}
+		openers[call.ID] = run
+	}
 	return runOf, openers, nil
+}
+
+// openedBy says who opened a run: the brief opens the first, and a later
+// one by its call's ID, then by inj, the resume that opened it.
+func openedBy(first bool, callID string, inj message.InjectionContent) string {
+	switch {
+	case first:
+		return "brief"
+	case strings.HasPrefix(callID, session.UserCloseMessagePrefix):
+		return "you"
+	case strings.HasPrefix(callID, agent.JobWakeMessagePrefix):
+		return "job"
+	case inj.Source == message.InjectionSourceHarness:
+		return "anvil"
+	case inj.Source == message.InjectionSourceHuman, answeredByUser(inj):
+		return "you"
+	}
+	return "chief"
 }
 
 // userAnswerWords open the host's delivery of an answer the user typed

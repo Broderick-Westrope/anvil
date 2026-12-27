@@ -96,7 +96,9 @@ type LeadAsk struct {
 // a later one, and none when the branch holds neither. OpenerText is that
 // message's first 300 characters of text, Source and ByUser are the
 // injection's (empty for the first run), and OpenedAt is the message's
-// creation time in Unix seconds.
+// creation time in Unix seconds; a job wake's OpenerText is the first job
+// notice its run holds, when it holds one. OpenedBy is who opened it:
+// "brief" (the first run), "chief", "you", "job" or "anvil".
 type LeadRun struct {
 	CallID     string  `json:"call_id"`
 	Kind       string  `json:"kind"`
@@ -109,6 +111,7 @@ type LeadRun struct {
 	Source     string  `json:"source,omitempty"`
 	ByUser     bool    `json:"by_user,omitempty"`
 	OpenedAt   int64   `json:"opened_at,omitempty"`
+	OpenedBy   string  `json:"opened_by"`
 }
 
 // ClientCount is the result of client.count: how many clients have an
