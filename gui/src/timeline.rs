@@ -219,8 +219,7 @@ fn merge_newest(
     let mut recut = Vec::new();
     for message in window.iter_mut().filter(|m| m.trimmed) {
         let Some(whole) = held.iter().find(|h| h.id == message.id && !h.trimmed) else { continue };
-        let text = |p: &&Part| matches!(p, Part::Text(_));
-        if whole.updated_at != message.updated_at || !whole.parts.iter().filter(text).eq(message.parts.iter().filter(text)) {
+        if whole.updated_at != message.updated_at || !whole.parts.iter().filter_map(same).eq(message.parts.iter().filter_map(same)) {
             recut.push(message.id.clone());
             continue;
         }
@@ -245,6 +244,17 @@ fn merge_newest(
     }
     let kept_earlier = loaded && !older.is_empty();
     (older.into_iter().chain(window).chain(newer).collect(), kept_earlier, recut)
+}
+
+/// What a cut copy must share with a held whole one for the whole one to stand: its text and
+/// which tool calls and results it holds, how they ended.
+fn same(part: &Part) -> Option<(u8, &str, &str, bool)> {
+    match part {
+        Part::Text(text) => Some((0, text, "", false)),
+        Part::ToolCall(call) => Some((1, &call.id, &call.name, call.finished)),
+        Part::ToolResult(r) => Some((2, &r.tool_call_id, &r.name, r.is_error)),
+        _ => None,
+    }
 }
 
 fn cut_outputs(message: &mut Message) -> bool {
@@ -1291,6 +1301,31 @@ mod tests {
         let recut = t.take_newest(BranchWindow { messages: vec![cut], runs: Some(Vec::new()), ..BranchWindow::default() });
         assert_eq!(recut, ["m1"]);
         assert_eq!(t.messages[0].parts[0], Part::Text("Ran on".into()));
+    }
+
+    #[test]
+    fn a_newest_window_whose_tool_parts_differ_from_a_held_whole_copy_in_the_same_second_replaces_it() {
+        let cases = [
+            ("a failure", result("c1", "bash", "cut", true, 0)),
+            ("another call", result("c2", "bash", "cut", false, 0)),
+            ("another tool", result("c1", "view", "cut", false, 0)),
+        ];
+        for (what, changed) in cases {
+            let mut t = Timeline::new("lead-tally");
+            t.messages = vec![msg("m1", "tool", "message", 5, vec![result("c1", "bash", "whole", false, 0)])];
+            t.loaded = true;
+            let cut = Message { trimmed: true, ..msg("m1", "tool", "message", 5, vec![changed]) };
+            let recut = t.take_newest(BranchWindow { messages: vec![cut], runs: Some(Vec::new()), ..BranchWindow::default() });
+            assert_eq!(recut, ["m1"], "{what}");
+            assert!(t.messages[0].trimmed, "{what}");
+        }
+        let mut t = Timeline::new("lead-tally");
+        let unfinished = json!({"type": "tool_call", "data": {"id": "c1", "name": "bash", "input": "{}", "finished": false}});
+        t.messages = vec![msg("m1", "assistant", "message", 5, vec![unfinished])];
+        t.loaded = true;
+        let cut = Message { trimmed: true, ..msg("m1", "assistant", "message", 5, vec![call("c1", "bash", json!({"command": "ls"}))]) };
+        let recut = t.take_newest(BranchWindow { messages: vec![cut], runs: Some(Vec::new()), ..BranchWindow::default() });
+        assert_eq!(recut, ["m1"], "a call that finished since");
     }
 
     fn by_user(mut message: Message) -> Message {
