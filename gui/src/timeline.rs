@@ -48,7 +48,18 @@ pub struct Timeline {
     pub open: BTreeSet<String>,
     /// Trimmed messages being read whole, by ID.
     pub fetching: BTreeSet<String>,
+    /// The specialists' own sessions its task rows opened to, by session ID.
+    pub specialists: BTreeMap<String, Steps>,
     pub version: u64,
+}
+
+/// A specialist's own session as its task row read it: its newest window's messages, oldest
+/// first, while the read is out, or after it failed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Steps {
+    pub messages: Vec<Message>,
+    pub reading: bool,
+    pub failed: bool,
 }
 
 impl Timeline {
@@ -249,23 +260,58 @@ impl State {
     }
 
     /// Opens or shuts a tool row. Opening one whose result `message.branch_path` trimmed reads
-    /// that message whole with `message.get`, once.
+    /// that message whole with `message.get`, once; opening a specialist's reads the newest
+    /// window of its own session, once.
     pub fn toggle_tool(&mut self, call_id: &str) {
         let key = tool_key(call_id);
         self.toggle_fold(&key);
         let Some(t) = self.timeline.as_ref().filter(|t| t.open.contains(&key)) else { return };
-        let holder = t
-            .messages
-            .iter()
-            .find(|m| m.trimmed && m.parts.iter().any(|part| matches!(part, Part::ToolResult(r) if r.tool_call_id == call_id)));
-        let Some(id) = holder.map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id)) else { return };
+        let held = || t.messages.iter().chain(t.specialists.values().flat_map(|steps| &steps.messages));
+        let holder = held().find(|m| m.trimmed && m.parts.iter().any(|part| matches!(part, Part::ToolResult(r) if r.tool_call_id == call_id)));
+        let whole = holder.map(|m| m.id.clone()).filter(|id| !t.fetching.contains(id));
+        let result = held().flat_map(|m| &m.parts).find_map(|part| match part {
+            Part::ToolResult(r) if r.tool_call_id == call_id => Some(r),
+            _ => None,
+        });
+        let session = held()
+            .find_map(|m| {
+                m.parts.iter().find_map(|part| match part {
+                    Part::ToolCall(call) if call.id == call_id => Some((m.id.as_str(), call)),
+                    _ => None,
+                })
+            })
+            .and_then(|(from, call)| specialist_session(&Tool { call, result, holder: None, running: false, from }, from))
+            .filter(|session| !t.specialists.contains_key(session));
         let lead = t.lead.clone();
         let Some((_, chief, _)) = self.timeline_lead() else { return };
         let Some(socket) = self.model.chief_socket(&chief) else { return };
-        self.actions.read(Call { socket, method: "message.get".into(), params: json!({"id": id}) }, Read::Whole { lead, id: id.clone() });
-        if let Some(t) = self.timeline.as_mut() {
-            t.fetching.insert(id);
+        if let Some(id) = whole {
+            let call = Call { socket: socket.clone(), method: "message.get".into(), params: json!({"id": id}) };
+            self.actions.read(call, Read::Whole { lead: lead.clone(), id: id.clone() });
+            if let Some(t) = self.timeline.as_mut() {
+                t.fetching.insert(id);
+            }
         }
+        if let Some(session) = session {
+            let call = Call { socket, method: "message.branch_path".into(), params: json!({"session_id": session, "limit": LIMIT}) };
+            self.actions.read(call, Read::Steps { lead, session: session.clone() });
+            if let Some(t) = self.timeline.as_mut() {
+                t.specialists.insert(session, Steps { reading: true, ..Steps::default() });
+                t.changed();
+            }
+        }
+    }
+
+    /// A specialist's session window came back for its task row.
+    pub fn steps_arrived(&mut self, lead: &str, session: &str, window: Option<BranchWindow>) -> bool {
+        let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
+        let steps = match window {
+            Some(window) => Steps { messages: window.messages, ..Steps::default() },
+            None => Steps { failed: true, ..Steps::default() },
+        };
+        t.specialists.insert(session.to_string(), steps);
+        t.changed();
+        true
     }
 
     /// `message.get` came back: the whole message replaces the trimmed one.
@@ -273,7 +319,8 @@ impl State {
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         t.fetching.remove(id);
         if let Some(mut message) = message
-            && let Some(held) = t.messages.iter_mut().find(|m| m.id == id)
+            && let Some(held) =
+                t.messages.iter_mut().chain(t.specialists.values_mut().flat_map(|steps| &mut steps.messages)).find(|m| m.id == id)
         {
             message.trimmed = false;
             *held = message;
@@ -281,6 +328,27 @@ impl State {
         t.changed();
         true
     }
+}
+
+/// The session a specialist's `task` (or `agent`) call `from` message `from` ran in: the one its
+/// result's metadata names (`child_session_id`), else, for a new call, Go's agent tool session ID
+/// (`<message id>$$<tool call id>`); none for a resume, whose session is its first call's, which
+/// it doesn't name.
+pub fn specialist_session(tool: &Tool, from: &str) -> Option<String> {
+    if !matches!(tool.call.name.as_str(), "task" | "agent") {
+        return None;
+    }
+    let named = tool
+        .result
+        .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.metadata).ok())
+        .and_then(|metadata| metadata.get("child_session_id")?.as_str().map(str::to_string))
+        .filter(|session| !session.is_empty());
+    if named.is_some() {
+        return named;
+    }
+    let input: serde_json::Value = serde_json::from_str(&tool.call.input).unwrap_or_default();
+    let resumed = input.get("resume").and_then(serde_json::Value::as_str).is_some_and(|handle| !handle.is_empty());
+    (!resumed && !from.is_empty()).then(|| format!("{from}$${}", tool.call.id))
 }
 
 /// The key a tool row opens under.
@@ -374,13 +442,14 @@ pub enum Item<'a> {
 }
 
 /// A tool call with its result, the message holding that result (which `message.branch_path` may
-/// have trimmed), and whether it still runs.
+/// have trimmed), whether it still runs, and the ID of the message holding the call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool<'a> {
     pub call: &'a ToolCall,
     pub result: Option<&'a ToolResult>,
     pub holder: Option<&'a Message>,
     pub running: bool,
+    pub from: &'a str,
 }
 
 impl Tool<'_> {
@@ -554,6 +623,9 @@ fn new_run(messages: &[Message], at: usize) -> bool {
 /// window when it's the window's first message.
 fn marker(messages: &[Message], start: usize, whole: bool, runs: &[Run]) -> Option<Marker> {
     let opener = &messages[start];
+    if runs.is_empty() {
+        return None;
+    }
     if start == 0 && whole && role(opener) == Role::Human {
         let at = runs.first().filter(|run| run.created_at > 0).map_or(opener.created_at, |run| run.created_at) * 1000;
         return Some(Marker { run: 1, by: None, at, line: readable::first_line(&text_of(opener)), continued: false });
@@ -652,6 +724,7 @@ fn turn<'a>(
                                 result: found.map(|(r, _)| *r),
                                 holder: found.map(|(_, m)| *m),
                                 running: found.is_none() && !ended && running,
+                                from: id,
                             }));
                         }
                         _ => {}
@@ -1173,7 +1246,7 @@ mod tests {
     }
 
     fn tool_of<'a>(call: &'a ToolCall, result: Option<&'a ToolResult>) -> Tool<'a> {
-        Tool { call, result, holder: None, running: false }
+        Tool { call, result, holder: None, running: false, from: "" }
     }
 
     fn a_call(name: &str, input: Value) -> ToolCall {
@@ -1182,6 +1255,17 @@ mod tests {
 
     fn a_result(content: &str) -> ToolResult {
         ToolResult { tool_call_id: "c1".into(), content: content.into(), ..ToolResult::default() }
+    }
+
+    #[test]
+    fn a_specialists_session_is_its_calls_unless_its_result_names_one_and_a_resume_without_one_has_none() {
+        let call = a_call("task", json!({"subagent_type": "reviewer", "prompt": "Review it"}));
+        assert_eq!(specialist_session(&tool_of(&call, None), "m12").as_deref(), Some("m12$$c1"));
+        let queued = ToolResult { metadata: r#"{"delivery": "queued", "child_session_id": "m3$$c0"}"#.into(), ..a_result("") };
+        assert_eq!(specialist_session(&tool_of(&call, Some(&queued)), "m12").as_deref(), Some("m3$$c0"));
+        let resume = a_call("task", json!({"resume": "reviewer-2", "prompt": "Look again"}));
+        assert_eq!(specialist_session(&tool_of(&resume, None), "m12"), None, "its session is its first call's, which it doesn't name");
+        assert_eq!(specialist_session(&tool_of(&a_call("bash", json!({})), None), "m12"), None);
     }
 
     #[test]
@@ -1622,6 +1706,41 @@ mod tests {
             let all = texts(&rt);
             assert!(all.contains(&"Asked the chief".to_string()), "{all:?}");
             assert!(!all.iter().any(|t| t.starts_with("q12")), "{all:?}");
+        }
+
+        #[test]
+        fn a_specialist_row_reads_its_own_session_and_opens_to_its_steps_then_its_result() {
+            let mut rt = runtime(lint());
+            press(&mut rt, "tl-fold-m1");
+            press(&mut rt, "tl-tool-c-review");
+            let reads: Vec<_> =
+                rt.state.actions.reads().iter().filter(|c| c.method == "message.branch_path").map(|c| c.params.clone()).collect();
+            assert_eq!(reads, [serde_json::json!({"session_id": "m12$$c-review", "limit": 200})]);
+            let child = |value: serde_json::Value| -> crate::api::Message { serde_json::from_value(value).unwrap() };
+            let window = crate::api::BranchWindow {
+                messages: vec![
+                    child(serde_json::json!({"id": "s1", "role": "user", "session_id": "m12$$c-review", "created_at": 10,
+                        "parts": [{"type": "text", "data": {"text": "Review the rule."}}]})),
+                    child(serde_json::json!({"id": "s2", "role": "assistant", "session_id": "m12$$c-review", "created_at": 11, "parts": [
+                        {"type": "tool_call", "data": {"id": "s-read", "name": "view", "input": "{\"file_path\":\"/w/lint/rules.go\"}", "finished": true}},
+                        {"type": "finish", "data": {"reason": "tool_use"}}]})),
+                    child(serde_json::json!({"id": "s3", "role": "tool", "session_id": "m12$$c-review", "created_at": 12, "parts": [
+                        {"type": "tool_result", "data": {"tool_call_id": "s-read", "name": "view", "content": "package lint"}}]})),
+                    child(serde_json::json!({"id": "s4", "role": "assistant", "session_id": "m12$$c-review", "created_at": 13, "parts": [
+                        {"type": "text", "data": {"text": "Looks right; one nit."}}, {"type": "finish", "data": {"reason": "end_turn"}}]})),
+                ],
+                ..Default::default()
+            };
+            rt.update(move |s: &mut State, _: &mut rune::Tx| {
+                s.steps_arrived("lead-lint", "m12$$c-review", Some(window));
+            });
+            rt.frame(1.0 / 60.0);
+            for key in ["tl-tool-c-review/steps", "tl-fold-s1", "tl-reply-s4"] {
+                assert!(rt.find(key).is_some(), "no {key}");
+            }
+            assert!(rt.find("tl-tool-s-read").is_none(), "its steps fold as the lead's do");
+            let top = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[1]).expect(key);
+            assert!(top("tl-tool-c-review/detail") > top("tl-reply-s4"), "the result comes last");
         }
 
         #[test]

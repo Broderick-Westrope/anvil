@@ -13,6 +13,12 @@ use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
 use crate::timeline::{self, Item, Marker, Section, Settled, Tool, Turn, Who};
 
+/// A specialist row's note while its steps are read.
+const STEPS_READING: &str = "Reading its steps…";
+
+/// A specialist row's note when its steps couldn't be read.
+const STEPS_UNREAD: &str = "Its steps couldn't be read";
+
 /// Lines of the brief shown before "Show all".
 const BRIEF_LINES: usize = 3;
 
@@ -237,6 +243,7 @@ impl View<'_> {
         if !open {
             return line;
         }
+        let steps = timeline::specialist_session(tool, tool.from).map(|session| self.steps(&key, &session));
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
         if let Some(holder) = tool.holder.filter(|m| m.trimmed) {
             let note = if self.t.fetching.contains(&holder.id) { timeline::READING_WHOLE } else { timeline::UNREAD_WHOLE };
@@ -246,7 +253,21 @@ impl View<'_> {
             detail = detail.child(text(name).key(format!("{key}/label-{at}")).font(sans(12.0, 600.0)).color(p.ink3));
             detail = detail.child(self.section(&format!("{key}/part-{at}"), part));
         }
-        col().key(format!("{key}/open")).w_full().gap(6.0).child(line).child(detail)
+        col().key(format!("{key}/open")).w_full().gap(6.0).child(line).children(steps).child(detail)
+    }
+
+    /// A specialist's own steps under its row, from its session's newest window, folded per turn
+    /// as the lead's are; a quiet line while they're read or when they couldn't be.
+    fn steps(&self, key: &str, session: &str) -> El {
+        let key = format!("{key}/steps");
+        let out = col().key(key.clone()).w_full().pl(22.0).gap(6.0);
+        match self.t.specialists.get(session) {
+            Some(steps) if !steps.reading && !steps.failed => {
+                timeline::turns(&steps.messages, &[], true, false).iter().fold(out, |out, turn| out.child(self.turn(turn)))
+            }
+            Some(steps) if steps.failed => out.child(quiet(&format!("{key}/note"), STEPS_UNREAD, self.p)),
+            _ => out.child(quiet(&format!("{key}/note"), STEPS_READING, self.p)),
+        }
     }
 
     fn section(&self, key: &str, part: Section) -> El {
