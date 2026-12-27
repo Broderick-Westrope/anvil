@@ -291,10 +291,13 @@ impl State {
     /// The lead's own call or an opened specialist's changed, from the lead's stream or its
     /// chief's: a run may have started or ended, or the specialist taken steps, which a streamed
     /// message of the lead's doesn't say, so its window is read again once the changes settle.
+    /// So is the lead's when one of its specialists that no window has named changes, since only
+    /// a newer window names its task.
     pub(crate) fn timeline_call(&mut self, call: &SubagentCall) {
         let clock = self.clock;
         let Some(t) = self.timeline.as_mut() else { return };
-        if t.lead == call.session_id {
+        let unnamed = call.parent_id == t.lead && t.task_of_run(&call.call_id).is_none();
+        if t.lead == call.session_id || unnamed {
             t.reread_at = Some(clock + CALL_SETTLE);
         }
         if !call.state.is_empty()
@@ -2249,16 +2252,32 @@ mod tests {
             assert_eq!(reads(&rt, "message.branch_path").len(), 2, "and only once");
         }
 
-        #[test]
-        fn a_specialists_call_doesnt_read_the_leads_window_again() {
-            let mut rt = gate_loaded();
+        fn specialists_call(rt: &mut rune::Runtime<State>) {
             let data = json!({"call_id": "m4$$t1", "session_id": "m4$$t1", "parent_id": "lead-gate", "state": "running"});
-            feed(
-                &mut rt,
-                vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }],
-            );
+            feed(rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }]);
             rt.frame(super::super::CALL_SETTLE + 0.05);
             rt.frame(1.0 / 60.0);
+        }
+
+        #[test]
+        fn a_specialist_started_after_the_read_reads_the_leads_window_again_once_it_settles() {
+            let mut rt = gate_loaded();
+            specialists_call(&mut rt);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+        }
+
+        #[test]
+        fn a_specialist_the_window_names_doesnt_read_the_leads_window_again() {
+            let mut rt = gate_loaded();
+            let mut win = window(vec![message("m1", "lead-gate", 10, "Mapping")], false).unwrap();
+            win.tasks = vec![crate::api::BranchTask {
+                tool_call_id: "t1".into(),
+                call_id: "m4$$t1".into(),
+                session_id: "m4$$t1".into(),
+                state: "running".into(),
+            }];
+            feed(&mut rt, vec![Update::Timeline { lead: "lead-gate".into(), before: None, window: Some(win) }]);
+            specialists_call(&mut rt);
             assert_eq!(reads(&rt, "message.branch_path").len(), 1);
         }
 
