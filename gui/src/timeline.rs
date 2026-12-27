@@ -1435,7 +1435,7 @@ mod tests {
         }
 
         #[test]
-        fn a_done_lead_resumed_while_open_reads_its_newest_window_again_and_follows_from_it() {
+        fn a_done_lead_resumed_while_open_reads_its_newest_window_again() {
             let mut rt = runtime(Target::Lead("lead-lint".into()));
             rt.state.followed = Default::default();
             rt.frame(DWELL + 0.05);
@@ -1448,6 +1448,7 @@ mod tests {
                 }],
             );
             lint_changed(&mut rt, "working");
+            let opened = cursors(&rt).len();
             feed(&mut rt, vec![Update::Messages { lead: "lead-lint".into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }]);
             rt.frame(1.0 / 60.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 2, "read again once it's followed");
@@ -1460,10 +1461,26 @@ mod tests {
             resumed.seq = "e1.70".into();
             feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(resumed) }]);
             assert_eq!(held(&rt), ["m1", "m2"]);
-            assert_eq!(cursors(&rt).last().cloned().flatten().as_deref(), Some("e1.70"), "the stream follows from the window's own seq");
+            assert_eq!(cursors(&rt)[opened..], [Some("e1.40".to_string())], "a stream opened from a cursor misses nothing the window doesn't hold");
             lint_changed(&mut rt, "done");
             rt.frame(1.0 / 60.0);
             assert_eq!(reads(&rt, "message.branch_path").len(), 3, "and again once it stops");
+        }
+
+        #[test]
+        fn a_stream_opened_from_now_follows_on_from_the_first_window_only() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.state.followed = Default::default();
+            lint_changed(&mut rt, "working");
+            rt.frame(DWELL + 0.05);
+            let opened = cursors(&rt).len();
+            feed(&mut rt, vec![Update::Messages { lead: "lead-lint".into(), seq: None, messages: None }]);
+            for seq in ["e1.70", "e1.90"] {
+                let mut win = window(vec![message("m1", "lead-lint", 10, "Working")], false).unwrap();
+                win.seq = seq.into();
+                feed(&mut rt, vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: Some(win) }]);
+            }
+            assert_eq!(cursors(&rt)[opened..], [None, Some("e1.70".to_string())]);
         }
 
         #[test]

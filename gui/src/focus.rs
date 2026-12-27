@@ -179,7 +179,7 @@ impl State {
     }
 
     pub(crate) fn follow_from(&mut self, lead: &str, seq: &str) {
-        if seq.is_empty() || !self.followed.following(lead) {
+        if seq.is_empty() || !self.followed.following(lead) || self.followed.follower.as_ref().is_some_and(|f| f.cursor) {
             return;
         }
         let Some(socket) = self.model.socket_for(&Target::Lead(lead.to_string())) else { return };

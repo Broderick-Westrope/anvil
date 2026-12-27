@@ -101,13 +101,15 @@ fn stream(id: String, client: Client, stop: Arc<AtomicBool>, updates: Sender<Upd
 pub struct Follow {
     /// The scope it follows.
     pub scope: String,
+    /// Whether it opened from a cursor, so it misses nothing after it.
+    pub cursor: bool,
     stop: Arc<AtomicBool>,
     conn: Arc<Mutex<Option<UnixStream>>>,
 }
 
 impl Follow {
-    fn new(scope: String) -> Follow {
-        Follow { scope, stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
+    fn new(scope: String, cursor: bool) -> Follow {
+        Follow { scope, cursor, stop: Arc::new(AtomicBool::new(false)), conn: Arc::new(Mutex::new(None)) }
     }
 
     pub fn stop(&self) {
@@ -156,7 +158,7 @@ impl Sessions {
     /// filters and decodes what it reads (see [`transcript::news`] and [`chat::chief_news`]) and
     /// sends only that, as [`Update::Session`] or [`Update::Chief`].
     pub fn open(&mut self, socket: &str, stream: Stream, since: Option<String>) -> Follow {
-        let follow = Follow::new(stream.scope());
+        let follow = Follow::new(stream.scope(), since.is_some());
         match self {
             Sessions::Capture { opened, since: cursors, .. } => {
                 opened.push(stream.scope());
