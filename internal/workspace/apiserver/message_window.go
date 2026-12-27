@@ -296,10 +296,11 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 		run := r.openers[call.ID]
 		run.OpenedBy = openedBy(i == 0, call.ID, r.opening[call.ID])
 		if at, ok := r.openerAt[call.ID]; ok && run.OpenedBy == "job" {
-			for _, id := range branch[at+1:] {
-				if r.runOf[id] != call.ID {
-					break
-				}
+			held := branch[at+1:]
+			if end := slices.IndexFunc(held, func(id string) bool { return r.runOf[id] != call.ID }); end >= 0 {
+				held = held[:end]
+			}
+			for _, id := range held {
 				msg, err := s.app.Messages.Get(ctx, id)
 				if err != nil {
 					return runIndex{}, err

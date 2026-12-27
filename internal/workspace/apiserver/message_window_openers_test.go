@@ -141,3 +141,20 @@ func TestAWindowOfASessionWithoutRunsSendsThemEmpty(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(got), `"runs":[]`)
 }
+
+func TestARunOpensAtItsResumePastAnEarlierInjectionOfAnotherKind(t *testing.T) {
+	h := startChief(t)
+	leadID := resumedLead(t, h, "msg-2$$call-2")
+	appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, Text: "also check the docs",
+	})
+	chatTurn(t, h, leadID, "c1", "one")
+	appendInjection(t, h, leadID, message.InjectionContent{
+		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-2$$call-2", Text: "go on",
+	})
+
+	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+	require.Len(t, got.Runs, 2)
+	require.Equal(t, "go on", got.Runs[1].OpenerText)
+}
