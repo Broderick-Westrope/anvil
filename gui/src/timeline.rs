@@ -2292,7 +2292,7 @@ mod tests {
             let rt = runtime(lint());
             assert!(rt.find("timeline-lead-lint").is_some());
             let all = texts(&rt);
-            let time = |minutes: i64| crate::ui::clock(crate::fixture::NOW - minutes * 60_000);
+            let time = |minutes: i64| crate::time::clock(crate::fixture::NOW - minutes * 60_000);
             assert!(all.contains(&format!("Run 1 · {}", time(120))), "{all:?}");
             assert!(all.contains(&format!("Run 2 · resumed by the chief · {}", time(40))), "{all:?}");
             assert!(rt.find("tl-prompt-m15-The chief").is_some(), "what the chief resumed it with");
@@ -2781,7 +2781,7 @@ mod tests {
             rt.update(|s: &mut State, _: &mut rune::Tx| s.timeline = Some(cut_lint()));
             rt.frame(1.0 / 60.0);
             let all = texts(&rt);
-            let time = |minutes: i64| crate::ui::clock(crate::fixture::NOW - minutes * 60_000);
+            let time = |minutes: i64| crate::time::clock(crate::fixture::NOW - minutes * 60_000);
             assert!(all.contains(&format!("Run 1 · {}", time(120))), "{all:?}");
             assert!(all.iter().any(|t| t.contains("lint rule to tally")), "the brief's first lines: {all:?}");
             assert!(!all.iter().any(|t| t.contains("Report the PR")), "only its first lines: {all:?}");

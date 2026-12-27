@@ -1,6 +1,5 @@
 use rune::{Color, Cycle, El, Icon, Span, Tx, col, icon, memo, rich, row, text};
 
-use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{Look, markdown, rendered, section};
 use super::shell::{ButtonLook, card, small_button};
@@ -9,6 +8,7 @@ use crate::app::{Mode, State};
 use crate::model::Target;
 use crate::readable;
 use crate::theme::{self, Palette, mono, sans};
+use crate::time::clock;
 use crate::timeline::{self, Item, Marker, Section, Tool, Turn, Who};
 
 const STEPS_READING: &str = "Reading its steps…";
