@@ -24,68 +24,31 @@ pub enum Update {
     /// News from one endpoint's stream, by endpoint ID.
     Stream(String, StreamMsg),
     /// A held send's call came back: its result, or the server's refusal as text.
-    Sent {
-        id: u64,
-        result: Result<Value, String>,
-    },
+    Sent { id: u64, result: Result<Value, String> },
     /// `message.list` for a lead's session came back, slimmed on the worker: its messages and
     /// cursor, or none when the read failed.
-    Messages {
-        lead: String,
-        seq: Option<String>,
-        messages: Option<Vec<crate::transcript::SlimMessage>>,
-    },
+    Messages { lead: String, seq: Option<String>, messages: Option<Vec<crate::transcript::SlimMessage>> },
     /// `message.list_user` for a lead's brief came back: its first line, or none when the read
     /// failed.
-    Brief {
-        lead: String,
-        line: Option<String>,
-    },
+    Brief { lead: String, line: Option<String> },
     /// `lead.artifacts` for a closed lead came back, or none when the read failed.
-    Artifacts {
-        lead: String,
-        artifacts: Option<crate::api::LeadArtifacts>,
-    },
-    Timeline {
-        lead: String,
-        before: Option<String>,
-        window: Option<crate::api::BranchWindow>,
-    },
-    Steps {
-        lead: String,
-        call: String,
-        before: Option<String>,
-        window: Option<crate::api::BranchWindow>,
-    },
-    Whole {
-        lead: String,
-        id: String,
-        message: Option<crate::api::Message>,
-    },
+    Artifacts { lead: String, artifacts: Option<crate::api::LeadArtifacts> },
+    /// `message.branch_path` for a lead's timeline came back: its newest window, or the page
+    /// before `before`; none when the read failed.
+    Timeline { lead: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
+    /// `message.branch_path` for a specialist's call's steps came back, as `Timeline` does.
+    Steps { lead: String, call: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
+    /// `message.get` for a timeline message a window cut came back, or none when it failed.
+    Whole { lead: String, id: String, message: Option<crate::api::Message> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.
-    Session {
-        lead: String,
-        news: crate::transcript::SessionNews,
-    },
+    Session { lead: String, news: crate::transcript::SessionNews },
     /// The chief's branch ending at `leaf` came back, filtered on the worker: the lines the
     /// conversation keeps and every message ID on it, or none when the read failed.
-    ChiefLines {
-        chief: String,
-        leaf: String,
-        lines: Option<(Vec<crate::chat::Line>, Vec<String>)>,
-    },
+    ChiefLines { chief: String, leaf: String, lines: Option<(Vec<crate::chat::Line>, Vec<String>)> },
     /// News from the chief's session stream, filtered and decoded on its thread.
-    Chief {
-        chief: String,
-        news: crate::chat::ChiefNews,
-    },
+    Chief { chief: String, news: crate::chat::ChiefNews },
     /// `turn.submit` to the chief came back.
-    Turned {
-        local: String,
-        prompt: String,
-        files: Vec<crate::attachments::Attachment>,
-        result: Result<crate::api::TurnTicket, String>,
-    },
+    Turned { local: String, prompt: String, files: Vec<crate::attachments::Attachment>, result: Result<crate::api::TurnTicket, String> },
     /// `question.list` for the Chief handled fold came back.
     Handled(Result<Vec<Question>, String>),
     /// `lead.list` with the closed leads home lists came back.
@@ -94,10 +57,7 @@ pub enum Update {
     Known(Result<Vec<Lead>, String>),
     /// `lead.mark_viewed` for a lead at an activity time came back; `failed` holds the reason
     /// when it didn't go through (the contract's `reason`, else the error).
-    Viewed {
-        activity: (String, i64),
-        failed: Option<String>,
-    },
+    Viewed { activity: (String, i64), failed: Option<String> },
     /// A `client.presence` report came back, with the reason when it failed.
     ChiefPresence(Option<String>),
     /// Today's cost, from `usage.summary`.
