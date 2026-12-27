@@ -5,13 +5,11 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use rune::time::LocalTime;
 use rune::{
     Color, Cx, Cycle, El, IntersectionEntry, IntersectionSpec, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, Transition, Tx, col, el, icon,
     memo, rich, row, text, text_input,
 };
 
-use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{Look, body, kind_line, kvline, markdown, rendered, subtitle, title};
 use crate::api::Question;
@@ -22,6 +20,7 @@ use crate::chief::handled_answer;
 use crate::model::{self, Item, Target};
 use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
+use crate::time::clock;
 
 pub fn rail(s: &State, p: &Palette) -> El {
     let word =
@@ -159,7 +158,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
             }
             Entry::Compaction(line) => {
                 let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
-                let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::chief::midnight(s.wall()));
+                let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::time::midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
@@ -214,10 +213,10 @@ fn watched(entry: El, id: String) -> El {
 }
 
 fn since_words(read_at: i64, now: i64) -> String {
-    if crate::chief::midnight(read_at) >= crate::chief::midnight(now) {
+    if crate::time::midnight(read_at) >= crate::time::midnight(now) {
         return clock(read_at);
     }
-    let days = (crate::chief::midnight(now) - crate::chief::midnight(read_at) + 43_200_000) / 86_400_000;
+    let days = (crate::time::midnight(now) - crate::time::midnight(read_at) + 43_200_000) / 86_400_000;
     let day = if days == 1 { "yesterday".to_string() } else { format!("{days} days ago") };
     format!("{day} {}", clock(read_at))
 }
@@ -276,11 +275,10 @@ const FAILED_COMPACTION: &str = "Summary failed, so nothing was compacted";
 
 fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
     let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
-    let when = if crate::chief::midnight(at) >= crate::chief::midnight(now) {
+    let when = if crate::time::midnight(at) >= crate::time::midnight(now) {
         clock(at)
     } else {
-        let day = LocalTime::at(at);
-        format!("{} {} {}", day.day, super::cost::MONTHS[(day.month as usize).clamp(1, 12) - 1], clock(at))
+        format!("{} {}", crate::time::day_month(at), clock(at))
     };
     format!("Context compacted: {size}, {when}")
 }
@@ -746,12 +744,14 @@ pub fn handled_view(s: &State, q: &Question, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
+    use rune::time::LocalTime;
+
     use super::{compaction_words, since_words};
 
     #[test]
     fn the_divider_names_the_day_when_it_isnt_today() {
         let now = crate::fixture::NOW;
-        let midnight = crate::chief::midnight(now);
+        let midnight = crate::time::midnight(now);
         assert!(!since_words(midnight + 60_000, now).contains("yesterday"));
         assert!(since_words(midnight - 3_600_000, now).starts_with("yesterday "));
         assert!(since_words(midnight - 3 * 86_400_000 + 1, now).starts_with("3 days ago "));
@@ -760,12 +760,12 @@ mod tests {
     #[test]
     fn a_compaction_line_rounds_its_sizes_and_names_the_day_when_it_isnt_today() {
         let now = crate::fixture::NOW;
-        let midnight = crate::chief::midnight(now);
+        let midnight = crate::time::midnight(now);
         let today = midnight + 14 * 3_600_000 + 32 * 60_000;
         assert_eq!(compaction_words(631_226, 58_400, today, now), "Context compacted: 631k → 58k, 14:32");
         assert_eq!(compaction_words(999, 0, today, now), "Context compacted: 999, 14:32", "no size after on an older compaction");
         assert_eq!(compaction_words(1_049_000, 58_400, today, now), "Context compacted: 1.0M → 58k, 14:32");
-        let earlier = rune::time::LocalTime::at(midnight - 3_600_000);
+        let earlier = LocalTime::at(midnight - 3_600_000);
         let words = compaction_words(1_500, 600, midnight - 3_600_000, now);
         assert!(words.starts_with(&format!("Context compacted: 2k → 600, {} ", earlier.day)), "{words}");
         assert!(words.ends_with(" 23:00"), "{words}");

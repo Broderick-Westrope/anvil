@@ -1,16 +1,12 @@
 //! Cost today: the top bar's button and the popover it opens, as the mock's `.cost` and
 //! `#costPop`.
 
-use rune::time::LocalTime;
 use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 
 use super::fit::clipped;
 use crate::app::State;
 use crate::model::{self, CostRow};
 use crate::theme::{Palette, sans};
-
-pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /// An amount to two places, never `-0.00`: anything that rounds to zero is `0.00`.
 pub(super) fn amount(cost: f64) -> String {
@@ -44,14 +40,6 @@ pub fn button(s: &State, amount: Option<String>, word: bool, p: &Palette) -> Opt
         out = out.fill(p.hover);
     }
     Some(out)
-}
-
-/// When the day the popover counts from began, as the mock writes it: `Sun 20 Dec`.
-fn day(now: i64) -> String {
-    let at = LocalTime::at(now);
-    let local_days = (now + i64::from(at.offset) * 1000).div_euclid(86_400_000);
-    let weekday = DAYS[(local_days + 4).rem_euclid(7) as usize];
-    format!("{weekday} {} {}", at.day, MONTHS[(at.month as usize).saturating_sub(1).min(11)])
 }
 
 /// A popover row: name, label, cost. A lead that has closed has its name lighter, as the mock's
@@ -92,7 +80,7 @@ pub fn popover(s: &State, height: f32, p: &Palette) -> Option<[El; 2]> {
         .px(12.0)
         .pb(12.0)
         .child(text("Cost today").font(sans(14.0, 600.0)).color(p.ink))
-        .child(text(format!("{}, from 00:00 local", day(s.now))).font(sans(12.5, 400.0)).color(p.ink3));
+        .child(text(format!("{}, from 00:00 local", crate::time::weekday_day_month(s.now))).font(sans(12.5, 400.0)).color(p.ink3));
     let mut rows = col().w_full().child(cost_row("Chief", "", today.chief, (false, false), p));
     for CostRow { name, label, cost, closed, unknown } in &today.leads {
         rows = rows.child(cost_row(name, label, *cost, (*closed, *unknown), p));

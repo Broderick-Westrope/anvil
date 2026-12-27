@@ -33,6 +33,7 @@ pub mod review;
 pub mod settings;
 pub mod sizing;
 pub mod theme;
+pub mod time;
 pub mod today;
 pub mod touched;
 pub mod transcript;

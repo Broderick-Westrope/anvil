@@ -478,7 +478,7 @@ impl State {
         }
         let Some(socket) = self.model.usage_socket() else { return };
         let to = self.now;
-        let params = serde_json::json!({"from": crate::chief::midnight(to), "to": to});
+        let params = serde_json::json!({"from": crate::time::midnight(to), "to": to});
         self.actions.read(actions::Call { socket, method: "usage.summary".into(), params }, actions::Read::Usage);
         self.usage_asked = Some(clock);
     }

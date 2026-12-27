@@ -4,7 +4,6 @@
 
 use rune::{Color, Cycle, El, Icon, Key, KeyEvent, Span, Tx, col, el, icon, rich, row, text, text_input};
 
-use super::clock;
 use super::fit::{clipped, prose};
 use super::sheet::{asked, kind_line, kvline, section, title};
 use super::shell::{ButtonLook, card, small_button};
@@ -12,6 +11,7 @@ use crate::api::{DisplayState, Lead};
 use crate::app::{Mode, State};
 use crate::model;
 use crate::theme::{self, Palette, mono, sans, serif};
+use crate::time::clock;
 use crate::transcript::{self, HISTORY_LEN, ReceiptState, SpecState, Specialist, Summary, TRACE_LEN};
 
 pub fn view(s: &State, lead: &Lead, p: &Palette) -> El {

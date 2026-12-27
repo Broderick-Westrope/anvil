@@ -316,7 +316,7 @@ pub fn closed_time(lead: &Lead) -> i64 {
 /// Where the closed-lead read starts, Unix ms: a day before local midnight. `lines` picks
 /// what is new from that.
 pub fn window_start(now: i64) -> i64 {
-    crate::chief::midnight(now) - DAY
+    crate::time::midnight(now) - DAY
 }
 
 impl State {
@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn the_read_starts_a_day_before_midnight() {
         let now = crate::fixture::NOW;
-        assert_eq!(window_start(now), crate::chief::midnight(now) - DAY);
+        assert_eq!(window_start(now), crate::time::midnight(now) - DAY);
     }
 }
 
@@ -1254,7 +1254,7 @@ mod headless {
         let reads = lists(&rt);
         assert_eq!(reads.len(), 1, "read once the hosts settle");
         assert_eq!(reads[0].socket, "/tmp/anvil-fixture/chief.sock");
-        let since = crate::chief::midnight(fixture::NOW) - DAY;
+        let since = crate::time::midnight(fixture::NOW) - DAY;
         assert_eq!(reads[0].params, json!({"chief_session_id": "chief-topics", "include_closed": true, "closed_since": since}));
         step(&mut rt, HOME_EVERY + 1.0);
         assert_eq!(lists(&rt).len(), 2, "every minute while home shows");
