@@ -1005,7 +1005,7 @@ fn part_size(part: &Part) -> (usize, bool) {
         Part::Finish { reason, details } => (reason.len() + details.len(), false),
         Part::Binary(name) => (name.len(), false),
         Part::Compaction(compaction) => (compaction.summary.len(), false),
-        Part::Injection(inj) => (inj.text.len() + inj.answer.len(), inj.dismissed),
+        Part::Injection(inj) => (inj.text.len(), inj.by_user),
         Part::Other => (0, false),
     }
 }

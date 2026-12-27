@@ -473,9 +473,7 @@ pub struct Injection {
     pub text: String,
     pub call_id: String,
     pub question_id: i64,
-    pub dismissed: bool,
     pub by_user: bool,
-    pub answer: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -745,20 +743,18 @@ mod tests {
                 text: "Add the ferry case".into(),
                 call_id: "call-2".into(),
                 question_id: 12,
-                dismissed: false,
                 ..Injection::default()
             })
         );
     }
 
     #[test]
-    fn an_injection_decodes_whether_brodie_wrote_it_and_the_answer_it_delivers() {
+    fn an_injection_decodes_whether_brodie_wrote_it() {
         let part: Part = serde_json::from_value(serde_json::json!({"type": "injection", "data": {"source": "orchestrator",
-            "kind": "resume", "text": "The user answered your question q12:\n\nYes", "question_id": 12, "by_user": true, "answer": "Yes"}}))
+            "kind": "resume", "text": "The user answered your question q12:\n\nYes", "question_id": 12, "by_user": true}}))
         .unwrap();
         let Part::Injection(inj) = part else { panic!("an injection") };
         assert!(inj.by_user);
-        assert_eq!(inj.answer, "Yes");
     }
 
     #[test]
@@ -837,7 +833,7 @@ mod tests {
         let message = std::fs::read_to_string(format!("{root}message.go")).unwrap();
         assert!(message.contains(r#"injectionType           partType = "injection""#), "the injection part's type tag moved");
         let injection = std::fs::read_to_string(format!("{root}injection.go")).unwrap();
-        for tag in [r#"json:"source""#, r#"json:"kind""#, r#"json:"text""#, r#"json:"call_id""#, r#"json:"question_id,omitempty""#] {
+        for tag in [r#"json:"source""#, r#"json:"kind""#, r#"json:"text""#, r#"json:"call_id""#, r#"json:"question_id,omitempty""#, r#"json:"by_user,omitempty""#] {
             assert!(injection.contains(tag), "InjectionContent lost {tag}");
         }
         for kind in [r#"InjectionKindResume InjectionKind = "resume""#, r#"InjectionSourceHuman        InjectionSource = "human""#] {
