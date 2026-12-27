@@ -136,6 +136,8 @@ func (o *ownQuestions) settle(d questionDelivery) (sentAnswer, bool) {
 	return sent, true
 }
 
+// questionDelivery is one answer or dismissal sent to a lead: its
+// question, and the answer_sent_at that tells it from a later one.
 type questionDelivery struct {
 	id, sentAt int64
 }
