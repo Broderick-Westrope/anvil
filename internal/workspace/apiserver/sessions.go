@@ -155,14 +155,14 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	injected := sync.OnceValues(func() ([]message.Message, error) {
 		return s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
 	})
-	var runOf map[string]string
-	var openers map[string]api.LeadRun
+	var runs runIndex
 	if len(calls) > 0 {
-		runOf, openers, err = s.messageRuns(ctx, branch, calls, injected)
+		runs, err = s.messageRuns(ctx, branch, calls, injected)
 		if err != nil {
 			return api.Messages{}, err
 		}
 	}
+	runOf := runs.runOf
 	limit := min(p.Limit, maxBranchWindow)
 	var positions []int
 	for i := range upTo {
@@ -206,18 +206,18 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		m.CallID = runOf[m.ID]
 		wire = append(wire, m)
 	}
-	runs := []api.LeadRun{}
+	leadRuns := []api.LeadRun{}
 	for _, call := range calls {
-		run := openers[call.ID]
+		run := runs.openers[call.ID]
 		run.CallID = call.ID
 		run.Kind = string(call.Kind)
 		run.State = string(call.State)
 		run.CreatedAt = call.CreatedAt
 		run.FinishedAt = call.FinishedAt
 		run.Cost = call.Cost
-		runs = append(runs, run)
+		leadRuns = append(leadRuns, run)
 	}
-	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: runs, Asks: asks, Tasks: tasks}, nil
+	return api.Messages{Messages: wire, HasEarlier: hasEarlier, Runs: leadRuns, Asks: asks, Tasks: tasks}, nil
 }
 
 func (s *Server) taskCalls(ctx context.Context, msgs []message.Message) ([]api.LeadTask, error) {
@@ -326,82 +326,95 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 	return asks, nil
 }
 
-func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (map[string]string, map[string]api.LeadRun, error) {
-	resumed, err := injected()
-	if err != nil {
-		return nil, nil, err
-	}
-	openers := map[string]api.LeadRun{}
-	if len(branch) > 0 {
-		first, err := s.app.Messages.Get(ctx, branch[0])
-		if err != nil {
-			return nil, nil, err
-		}
-		if first.Role == message.User {
-			openers[calls[0].ID] = api.LeadRun{
-				OpenerID: first.ID, OpenerText: firstRunes(first.Content().Text, maxOpenerText), OpenedAt: first.CreatedAt,
-			}
-		}
-	}
-	known := map[string]bool{}
+// runIndex attributes a branch's messages to the runs of its session: the
+// first run owns the branch up to the first resume of a known call, and each
+// resume owns from its injection to the next.
+type runIndex struct {
+	runOf    map[string]string
+	openers  map[string]api.LeadRun
+	opening  map[string]message.InjectionContent
+	openerAt map[string]int
+}
+
+func newRunIndex(branch []string, calls []session.SubagentCall, injected []message.Message) runIndex {
+	known := map[string]struct{}{}
 	for _, call := range calls {
-		known[call.ID] = true
+		known[call.ID] = struct{}{}
 	}
 	resumes := map[string]message.InjectionContent{}
 	openedAt := map[string]int64{}
-	for _, msg := range resumed {
+	for _, msg := range injected {
 		i := slices.IndexFunc(msg.Injections(), func(inj message.InjectionContent) bool {
 			return inj.Kind == message.InjectionKindResume
 		})
-		if i >= 0 && known[msg.Injections()[i].CallID] {
+		if i < 0 {
+			continue
+		}
+		if _, ok := known[msg.Injections()[i].CallID]; ok {
 			resumes[msg.ID] = msg.Injections()[i]
 			openedAt[msg.ID] = msg.CreatedAt
 		}
 	}
-	runOf := map[string]string{}
-	opening := map[string]message.InjectionContent{}
-	openerAt := map[string]int{}
+	r := runIndex{
+		runOf: map[string]string{}, openers: map[string]api.LeadRun{},
+		opening: map[string]message.InjectionContent{}, openerAt: map[string]int{},
+	}
 	current := calls[0].ID
 	for i, id := range branch {
 		if inj, ok := resumes[id]; ok {
 			current = inj.CallID
-			if _, seen := openers[current]; !seen {
-				openers[current] = api.LeadRun{
+			if _, seen := r.openers[current]; !seen {
+				r.openers[current] = api.LeadRun{
 					OpenerID: id, OpenerText: firstRunes(inj.Text, maxOpenerText), Source: string(inj.Source),
 					ByUser: answeredByUser(inj), OpenedAt: openedAt[id],
 				}
-				opening[current] = inj
-				openerAt[current] = i
+				r.opening[current] = inj
+				r.openerAt[current] = i
 			}
 		}
-		runOf[id] = current
+		r.runOf[id] = current
 	}
-	notices := sync.OnceValues(func() ([]message.Message, error) {
-		return s.app.Messages.ListByType(ctx, calls[0].SessionID, message.MessageTypeJobEvent)
-	})
+	return r
+}
+
+func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (runIndex, error) {
+	resumed, err := injected()
+	if err != nil {
+		return runIndex{}, err
+	}
+	r := newRunIndex(branch, calls, resumed)
+	if len(branch) > 0 {
+		first, err := s.app.Messages.Get(ctx, branch[0])
+		if err != nil {
+			return runIndex{}, err
+		}
+		if first.Role == message.User {
+			r.openers[calls[0].ID] = api.LeadRun{
+				OpenerID: first.ID, OpenerText: firstRunes(first.Content().Text, maxOpenerText), OpenedAt: first.CreatedAt,
+			}
+		}
+	}
 	for i, call := range calls {
-		run := openers[call.ID]
-		run.OpenedBy = openedBy(i == 0, call.ID, opening[call.ID])
-		if at, ok := openerAt[call.ID]; ok && run.OpenedBy == "job" {
-			stored, err := notices()
-			if err != nil {
-				return nil, nil, err
-			}
-			text := map[string]string{}
-			for _, msg := range stored {
-				text[msg.ID] = msg.Content().Text
-			}
-			held := branch[at+1:]
-			if end := slices.IndexFunc(held, func(id string) bool { return runOf[id] != call.ID }); end >= 0 {
-				held = held[:end]
-			}
-			if i := slices.IndexFunc(held, func(id string) bool { _, ok := text[id]; return ok }); i >= 0 {
-				run.OpenerText = firstRunes(text[held[i]], maxOpenerText)
+		run := r.openers[call.ID]
+		run.OpenedBy = openedBy(i == 0, call.ID, r.opening[call.ID])
+		if at, ok := r.openerAt[call.ID]; ok && run.OpenedBy == "job" {
+			for _, id := range branch[at+1:] {
+				if r.runOf[id] != call.ID {
+					break
+				}
+				msg, err := s.app.Messages.Get(ctx, id)
+				if err != nil {
+					return runIndex{}, err
+				}
+				if msg.MessageType == message.MessageTypeJobEvent {
+					run.OpenerText = firstRunes(msg.Content().Text, maxOpenerText)
+					break
+				}
 			}
 		}
-		openers[call.ID] = run
+		r.openers[call.ID] = run
 	}
-	return runOf, openers, nil
+	return r, nil
 }
 
 func openedBy(first bool, callID string, inj message.InjectionContent) string {
