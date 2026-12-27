@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::json;
 
 use crate::actions::{Call, Read};
-use crate::api::{BranchWindow, Injection, Message, Part, Question, Run, ToolCall, ToolResult};
+use crate::api::{BranchWindow, Injection, Message, Part, Question, Run, SubagentCall, ToolCall, ToolResult};
 use crate::app::State;
 use crate::readable;
 use crate::transcript::SessionNews;
@@ -24,6 +24,10 @@ pub const TOO_OLD: &str = "This host is too old to show the timeline";
 
 /// How many messages a window asks for.
 pub const LIMIT: usize = 200;
+
+/// How long the lead's own call has to stay unchanged before its newest window is read again,
+/// seconds, so a burst of changes reads once.
+pub const CALL_SETTLE: f64 = 0.5;
 
 /// The selected lead's timeline as read so far: its messages, oldest first, and its runs; the
 /// reads out; which folds and rows Brodie opened; and `version`, bumped on every change, the
@@ -42,6 +46,9 @@ pub struct Timeline {
     /// the newest window again.
     pub followed: bool,
     pub reading: bool,
+    /// When the newest window is due to be read again, on the window clock, after the lead's own
+    /// call changed (a run started or ended); pushed back by each change until they settle.
+    pub reread_at: Option<f64>,
     pub reading_earlier: bool,
     /// The last newest read failed with nothing held.
     pub failed: bool,
@@ -110,10 +117,16 @@ impl Timeline {
         }
     }
 
-    /// A message created or updated: replaces the held copy, or comes last. True when it changed
-    /// what's held.
-    pub fn put(&mut self, message: Message) -> bool {
+    /// A message created or updated: replaces the held copy, or comes last. A streamed copy
+    /// carries no run, so it keeps the held copy's. True when it changed what's held.
+    pub fn put(&mut self, mut message: Message) -> bool {
         match self.messages.iter_mut().find(|m| m.id == message.id) {
+            Some(held) if message.call_id.is_empty() && !held.call_id.is_empty() => {
+                message.call_id = held.call_id.clone();
+                let changed = *held != message;
+                *held = message;
+                changed
+            }
             Some(held) if *held == message => false,
             Some(held) => {
                 *held = message;
@@ -166,12 +179,14 @@ impl State {
             return changed;
         }
         if let Some(t) = &self.timeline {
-            if t.reading || t.followed == followed {
+            let settled = t.reread_at.is_some_and(|at| self.clock >= at);
+            if t.reading || (t.followed == followed && !settled) {
                 return changed;
             }
             let reading = self.read_window(&lead, &chief, None);
             let t = self.timeline.as_mut().expect("held");
             (t.reading, t.followed) = (reading, followed);
+            t.reread_at = None;
             return changed;
         }
         let mut timeline = Timeline::new(&lead);
@@ -179,6 +194,22 @@ impl State {
         timeline.followed = followed;
         self.timeline = Some(timeline);
         true
+    }
+
+    /// When the newest window is next due to be read, for `poll` to wake: once the lead's own call
+    /// settles, unless a read is out, whose arrival wakes it anyway.
+    pub fn timeline_due(&self) -> Option<f64> {
+        self.timeline.as_ref().filter(|t| !t.reading)?.reread_at
+    }
+
+    /// The lead's own call changed, from its stream or its chief's: a run may have started or
+    /// ended, which a streamed message doesn't say (it carries no `call_id`), so the newest
+    /// window is read again once the changes settle.
+    pub(crate) fn timeline_call(&mut self, call: &SubagentCall) {
+        let clock = self.clock;
+        if let Some(t) = self.timeline.as_mut().filter(|t| t.lead == call.session_id) {
+            t.reread_at = Some(clock + CALL_SETTLE);
+        }
     }
 
     /// "Show earlier": reads the window before the oldest held message, one read at a time.
@@ -227,6 +258,9 @@ impl State {
     /// reads the newest window again.
     pub(crate) fn timeline_news(&mut self, lead: &str, news: &SessionNews) -> bool {
         let reread = matches!(news, SessionNews::Snapshot { again: true, .. });
+        if let SessionNews::Call(call) = news {
+            self.timeline_call(call);
+        }
         let Some(t) = self.timeline.as_mut().filter(|t| t.lead == lead) else { return false };
         let changed = match news {
             SessionNews::Message(_, message) => t.put((**message).clone()),
@@ -1128,6 +1162,16 @@ mod tests {
     }
 
     #[test]
+    fn a_streamed_copy_keeps_the_run_its_windowed_copy_named() {
+        let mut t = Timeline { messages: in_run(finished_run(), "call-1"), ..Timeline::new("lead-tally") };
+        let streamed = msg("m6", "assistant", "message", 1_131, vec![text("Added the rule as an error."), finish("end_turn")]);
+        assert!(t.put(streamed));
+        let held = t.messages.iter().find(|m| m.id == "m6").unwrap();
+        assert_eq!(held.call_id, "call-1");
+        assert_eq!(held.parts[0], Part::Text("Added the rule as an error.".into()));
+    }
+
+    #[test]
     fn a_turn_with_nothing_before_its_text_folds_nothing() {
         let messages = vec![brief(), msg("m2", "assistant", "message", 1_010, vec![text("Done already."), finish("end_turn")])];
         let turn = &turns(&messages, &[], true, false)[0];
@@ -1718,6 +1762,90 @@ mod tests {
             assert_eq!(first.parts[0], crate::api::Part::Text("Mapped the gates".into()), "an update replaces the held copy");
             feed(&mut rt, vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Deleted("m2".into()) }]);
             assert_eq!(held(&rt), ["m1"]);
+        }
+
+        fn own_call(lead: &str, call_id: &str, state: &str) -> Update {
+            let data = json!({"call_id": call_id, "session_id": lead, "parent_id": "chief-topics", "state": state});
+            Update::Session { lead: lead.into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }
+        }
+
+        /// lead-gate's page, followed, with its newest window held.
+        fn gate_loaded() -> rune::Runtime<State> {
+            let mut rt = runtime(Target::Lead("lead-gate".into()));
+            rt.state.followed = Default::default();
+            rt.frame(DWELL + 0.05);
+            feed(&mut rt, vec![Update::Messages { lead: "lead-gate".into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }]);
+            rt.frame(1.0 / 60.0);
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-gate".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-gate", 10, "Mapping")], false),
+                }],
+            );
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1);
+            rt
+        }
+
+        #[test]
+        fn a_burst_of_changes_to_the_leads_own_call_reads_the_newest_window_once_it_settles() {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![own_call("lead-gate", "call-2", "running"), own_call("lead-gate", "call-2", "running")]);
+            feed(&mut rt, vec![own_call("lead-gate", "call-2", "running")]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "not mid-burst");
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "once the burst settles");
+            rt.frame(1.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "and only once");
+        }
+
+        #[test]
+        fn a_change_to_the_leads_own_call_waits_for_a_read_thats_out() {
+            let mut rt = gate_loaded();
+            feed(&mut rt, vec![own_call("lead-gate", "call-2", "running")]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            feed(&mut rt, vec![own_call("lead-gate", "call-2", "completed")]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "never while a read is out");
+            feed(
+                &mut rt,
+                vec![Update::Timeline {
+                    lead: "lead-gate".into(),
+                    before: None,
+                    window: window(vec![message("m1", "lead-gate", 10, "Mapping")], false),
+                }],
+            );
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 3, "read once the one out is back");
+        }
+
+        #[test]
+        fn a_change_to_the_leads_call_on_its_chiefs_stream_reads_the_newest_window_too() {
+            let mut rt = gate_loaded();
+            let data = json!({"call_id": "call-2", "session_id": "lead-gate", "parent_id": "chief-topics", "state": "running"});
+            let news = crate::chat::ChiefNews::Call(serde_json::from_value(data).unwrap());
+            feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news }]);
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+        }
+
+        #[test]
+        fn a_specialists_call_doesnt_read_the_leads_window_again() {
+            let mut rt = gate_loaded();
+            let data = json!({"call_id": "m4$$t1", "session_id": "m4$$t1", "parent_id": "lead-gate", "state": "running"});
+            feed(
+                &mut rt,
+                vec![Update::Session { lead: "lead-gate".into(), news: SessionNews::Call(serde_json::from_value(data).unwrap()) }],
+            );
+            rt.frame(super::super::CALL_SETTLE + 0.05);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1);
         }
 
         #[test]

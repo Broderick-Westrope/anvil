@@ -376,6 +376,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_at(due);
     }
     changed |= s.read_timeline();
+    if let Some(due) = s.timeline_due() {
+        tx.wake_at(due);
+    }
     s.follow_chief();
     s.drop_stale_offer();
     if s.scene_selection.is_some() {

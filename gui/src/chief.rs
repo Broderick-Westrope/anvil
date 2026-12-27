@@ -250,6 +250,7 @@ impl State {
             self.stream_dirty = true;
         }
         for call in calls {
+            self.timeline_call(&call);
             let Some(t) = self.followed.of_mut(&call.session_id) else { continue };
             let applied = t.apply(SessionNews::Call(call));
             visible |= applied.visible;
