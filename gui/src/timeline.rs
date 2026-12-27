@@ -1012,8 +1012,7 @@ mod tests {
     #[test]
     fn a_marker_says_who_opened_its_run_by_opened_by_over_its_source() {
         let (messages, runs) = resumed_twice();
-        let cases =
-            [("chief", "resumed by the chief"), ("you", "resumed by you"), ("job", "woken by a job"), ("anvil", "restarted by Anvil")];
+        let cases = [("chief", "resumed by the chief"), ("you", "resumed by you"), ("job", "woken by a job")];
         for (opened_by, words) in cases {
             let runs: Vec<Run> = runs
                 .iter()

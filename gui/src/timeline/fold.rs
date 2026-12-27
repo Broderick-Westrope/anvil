@@ -31,7 +31,6 @@ pub enum Opener {
     Chief,
     You,
     Job,
-    Anvil,
 }
 
 impl Opener {
@@ -40,7 +39,6 @@ impl Opener {
             Opener::Chief => "resumed by the chief",
             Opener::You => "resumed by you",
             Opener::Job => "woken by a job",
-            Opener::Anvil => "restarted by Anvil",
         }
     }
 
@@ -49,11 +47,9 @@ impl Opener {
             "chief" => Some(Opener::Chief),
             "you" => Some(Opener::You),
             "job" => Some(Opener::Job),
-            "anvil" => Some(Opener::Anvil),
             _ => inj.map(|inj| match who(inj) {
-                Who::Brief | Who::Chief => Opener::Chief,
+                Who::Brief | Who::Chief | Who::Anvil => Opener::Chief,
                 Who::You => Opener::You,
-                Who::Anvil => Opener::Anvil,
             }),
         }
     }
