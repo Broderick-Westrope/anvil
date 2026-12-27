@@ -167,7 +167,7 @@ impl Sessions {
                 client.conn = Some(follow.conn.clone());
                 let (updates, waker, stop) = (updates.clone(), waker.clone(), follow.stop.clone());
                 let _ = std::thread::Builder::new().name("anvil-gui-session".into()).spawn(move || {
-                    let mut snapshots = 0;
+                    let mut snapshots = usize::from(since.is_some());
                     wire::follow_from(&client, &stop, since, &mut |msg| {
                         if stop.load(Ordering::Relaxed) {
                             return;
@@ -204,6 +204,7 @@ impl Sessions {
 mod tests {
     use super::*;
     use crate::chat::ChiefNews;
+    use crate::transcript::SessionNews;
     use crate::wire::fake::{events_response, fake_server, info_response};
 
     fn frame(seq: &str, kind: &str, scope: &str, data: &str) -> String {
@@ -244,5 +245,29 @@ mod tests {
             "the server records session.updated in the project scope: {}",
             lines[1]
         );
+    }
+
+    #[test]
+    fn a_snapshot_on_a_stream_opened_from_a_cursor_is_a_resync() {
+        let body = [
+            frame("e1.9", "resync", "", "{}"),
+            frame("e1.9", "snapshot", "", r#"{"seq":"e1.9","scopes":{"session:lead-a":{}}}"#),
+        ]
+        .concat();
+        let (_dir, socket, _requests) = fake_server(vec![info_response(), events_response(&body)]);
+        let (tx, rx) = mpsc::channel();
+        let mut sessions = Sessions::Live { updates: tx, waker: Arc::new(|| {}) };
+        let follow = sessions.open(socket.to_str().unwrap(), Stream::Lead("lead-a".into()), Some("e1.4".into()));
+
+        let again = loop {
+            if let Update::Session { news: SessionNews::Snapshot { again, .. }, .. } =
+                rx.recv_timeout(Duration::from_secs(5)).expect("the lead's stream stalled")
+            {
+                break again;
+            }
+        };
+        sessions.close(follow);
+
+        assert!(again, "the timeline reads its window again");
     }
 }
