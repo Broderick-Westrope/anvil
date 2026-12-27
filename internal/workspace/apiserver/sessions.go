@@ -43,6 +43,7 @@ type (
 	branchPathParams struct {
 		SessionID string `json:"session_id"`
 		LeafID    string `json:"leaf_id"`
+		CallID    string `json:"call_id"`
 		Before    string `json:"before"`
 		Limit     int    `json:"limit"`
 	}
@@ -111,6 +112,9 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branch
 		window.Seq = s.j.Cursor(head)
 		return window, err
 	}
+	if p.CallID != "" {
+		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "call_id needs a limit"}
+	}
 	msgs, err := s.ws.GetBranchPath(ctx, p.LeafID)
 	if err != nil {
 		return api.Messages{}, err
@@ -127,7 +131,8 @@ const maxBranchWindow = 500
 
 // branchWindow is the newest p.Limit messages of the session's branch
 // ending at p.LeafID (by default its current leaf), or of those before
-// p.Before when set.
+// p.Before when set; with p.CallID, only that run's messages count (see
+// messageRuns).
 func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Messages, error) {
 	leaf := p.LeafID
 	if leaf == "" {
@@ -145,25 +150,12 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if err != nil {
 		return api.Messages{}, err
 	}
-	end := leaf
+	upTo := len(branch)
 	if p.Before != "" {
-		if !slices.Contains(branch, p.Before) {
+		upTo = slices.Index(branch, p.Before)
+		if upTo < 0 {
 			return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "message " + p.Before + " isn't on the branch"}
 		}
-		before, err := s.app.Messages.Get(ctx, p.Before)
-		if err != nil {
-			return api.Messages{}, err
-		}
-		end = before.ParentMessageID
-	}
-	limit := min(p.Limit, maxBranchWindow)
-	msgs, err := s.app.Messages.GetBranchPathTail(ctx, end, int64(limit)+1)
-	if err != nil {
-		return api.Messages{}, err
-	}
-	hasEarlier := len(msgs) > limit
-	if hasEarlier {
-		msgs = windowStart(msgs[0], msgs[1:])
 	}
 	injected := sync.OnceValues(func() ([]message.Message, error) {
 		return s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
@@ -175,6 +167,30 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		if err != nil {
 			return api.Messages{}, err
 		}
+	}
+	limit := min(p.Limit, maxBranchWindow)
+	var positions []int
+	for i := range upTo {
+		if p.CallID == "" || runOf[branch[i]] == p.CallID {
+			positions = append(positions, i)
+		}
+	}
+	positions = positions[max(0, len(positions)-limit-1):]
+	var msgs []message.Message
+	if len(positions) > 0 {
+		first := positions[0]
+		last := positions[len(positions)-1]
+		msgs, err = s.app.Messages.GetBranchPathTail(ctx, branch[last], int64(last-first+1))
+		if err != nil {
+			return api.Messages{}, err
+		}
+		msgs = slices.DeleteFunc(msgs, func(msg message.Message) bool {
+			return p.CallID != "" && runOf[msg.ID] != p.CallID
+		})
+	}
+	hasEarlier := len(msgs) > limit
+	if hasEarlier {
+		msgs = windowStart(msgs[0], msgs[1:])
 	}
 	asks, err := s.settleAsks(ctx, p.SessionID, askCalls(msgs), injected)
 	if err != nil {
