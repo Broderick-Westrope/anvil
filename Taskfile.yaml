@@ -70,13 +70,11 @@ tasks:
       - go.mod
       - internal/agent/**/*.md
       - internal/agent/**/*.md.tpl
-      - internal/agent/hyper/provider.json
       - internal/skills/**/*.md
       - internal/db/migrations/*.sql
       - internal/cmd/gitignore/*
-      - internal/oauth/callback/page.*
-      - internal/oauth/callback/*.svg
-      - internal/ui/notification/*.png
+      - internal/oauth/callback/*.{html,css,js,svg}
+      - internal/ui/notification/anvil-icon-solo.png
     generates:
       - anvil{{exeExt}}
 
@@ -148,13 +146,11 @@ tasks:
       - go.mod
       - internal/agent/**/*.md
       - internal/agent/**/*.md.tpl
-      - internal/agent/hyper/provider.json
       - internal/skills/**/*.md
       - internal/db/migrations/*.sql
       - internal/cmd/gitignore/*
-      - internal/oauth/callback/page.*
-      - internal/oauth/callback/*.svg
-      - internal/ui/notification/*.png
+      - internal/oauth/callback/*.{html,css,js,svg}
+      - internal/ui/notification/anvil-icon-solo.png
 
   install-gui:
     desc: Build the GUI and install it as ~/Applications/Anvil.app (macOS)
