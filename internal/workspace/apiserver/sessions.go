@@ -417,14 +417,12 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 			for _, msg := range stored {
 				text[msg.ID] = msg.Content().Text
 			}
-			for _, id := range branch[at+1:] {
-				if runOf[id] != call.ID {
-					break
-				}
-				if notice, ok := text[id]; ok {
-					run.OpenerText = firstRunes(notice, maxOpenerText)
-					break
-				}
+			held := branch[at+1:]
+			if end := slices.IndexFunc(held, func(id string) bool { return runOf[id] != call.ID }); end >= 0 {
+				held = held[:end]
+			}
+			if i := slices.IndexFunc(held, func(id string) bool { _, ok := text[id]; return ok }); i >= 0 {
+				run.OpenerText = firstRunes(text[held[i]], maxOpenerText)
 			}
 		}
 		openers[call.ID] = run

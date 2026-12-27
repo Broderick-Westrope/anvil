@@ -65,28 +65,40 @@ func TestAWindowSaysWhoOpenedEachRun(t *testing.T) {
 	}
 }
 
-func TestAJobWakesRunOpensWithTheNoticeThatFollowsIt(t *testing.T) {
+// appendNotice appends a job notice reading text to the session's branch.
+func appendNotice(t *testing.T, h *harness, sessionID, text string) {
+	t.Helper()
+	_, err := h.f.Messages.AppendToLeaf(h.f.Context, sessionID, message.CreateMessageParams{
+		Role: message.User, MessageType: message.MessageTypeJobEvent, Parts: []message.ContentPart{message.TextContent{Text: text}},
+	})
+	require.NoError(t, err)
+}
+
+func TestARunsOpenerTextTakesOnlyAJobWakesFirstNotice(t *testing.T) {
 	tests := map[string]struct {
-		notice string
-		want   string
+		callID  string
+		notices []string
+		want    string
 	}{
-		"with a notice":    {notice: "Job 3 (go test) exited 0.", want: "Job 3 (go test) exited 0."},
-		"without a notice": {want: "a job ended"},
+		"a job wake with a notice": {
+			callID: agent.JobWakeMessagePrefix + "m$$wake-1", notices: []string{"Job 3 (go test) exited 0."}, want: "Job 3 (go test) exited 0.",
+		},
+		"a job wake with two notices": {
+			callID: agent.JobWakeMessagePrefix + "m$$wake-1", notices: []string{"Job 3 exited 0.", "Job 4 exited 1."}, want: "Job 3 exited 0.",
+		},
+		"a job wake without a notice": {callID: agent.JobWakeMessagePrefix + "m$$wake-1", want: "resumed"},
+		"the chief's resume":          {callID: "msg-2$$call-2", notices: []string{"Job 3 exited 0."}, want: "resumed"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			h := startChief(t)
-			callID := agent.JobWakeMessagePrefix + "m$$wake-1"
-			leadID := resumedLead(t, h, callID)
+			leadID := resumedLead(t, h, tc.callID)
 			chatTurn(t, h, leadID, "c1", "one")
 			appendInjection(t, h, leadID, message.InjectionContent{
-				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: callID, Text: "a job ended",
+				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: tc.callID, Text: "resumed",
 			})
-			if tc.notice != "" {
-				_, err := h.f.Messages.AppendToLeaf(h.f.Context, leadID, message.CreateMessageParams{
-					Role: message.User, MessageType: message.MessageTypeJobEvent, Parts: []message.ContentPart{message.TextContent{Text: tc.notice}},
-				})
-				require.NoError(t, err)
+			for _, notice := range tc.notices {
+				appendNotice(t, h, leadID, notice)
 			}
 			chatTurn(t, h, leadID, "c2", "two")
 
@@ -99,25 +111,34 @@ func TestAJobWakesRunOpensWithTheNoticeThatFollowsIt(t *testing.T) {
 }
 
 func TestAJobWakesRunOpensWithNoNoticeFromALaterRun(t *testing.T) {
-	h := startChief(t)
-	wake := agent.JobWakeMessagePrefix + "m$$wake-1"
-	leadID := resumedLead(t, h, wake, "msg-3$$call-3")
-	appendInjection(t, h, leadID, message.InjectionContent{
-		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: wake, Text: "a job ended",
-	})
-	chatTurn(t, h, leadID, "c1", "one")
-	appendInjection(t, h, leadID, message.InjectionContent{
-		Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-3$$call-3", Text: "go on",
-	})
-	_, err := h.f.Messages.AppendToLeaf(h.f.Context, leadID, message.CreateMessageParams{
-		Role: message.User, MessageType: message.MessageTypeJobEvent, Parts: []message.ContentPart{message.TextContent{Text: "Job 3 exited 0."}},
-	})
-	require.NoError(t, err)
+	tests := map[string]struct {
+		wakeHoldsMore bool
+	}{
+		"right after the wake":  {},
+		"after the wake's turn": {wakeHoldsMore: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := startChief(t)
+			wake := agent.JobWakeMessagePrefix + "m$$wake-1"
+			leadID := resumedLead(t, h, wake, "msg-3$$call-3")
+			appendInjection(t, h, leadID, message.InjectionContent{
+				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: wake, Text: "a job ended",
+			})
+			if tc.wakeHoldsMore {
+				chatTurn(t, h, leadID, "c1", "one")
+			}
+			appendInjection(t, h, leadID, message.InjectionContent{
+				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-3$$call-3", Text: "go on",
+			})
+			appendNotice(t, h, leadID, "Job 3 exited 0.")
 
-	got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+			got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
 
-	require.Len(t, got.Runs, 3)
-	require.Equal(t, "a job ended", got.Runs[1].OpenerText)
+			require.Len(t, got.Runs, 3)
+			require.Equal(t, "a job ended", got.Runs[1].OpenerText)
+		})
+	}
 }
 
 func TestAWindowOfASessionWithoutRunsSendsThemEmpty(t *testing.T) {
