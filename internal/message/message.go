@@ -838,7 +838,7 @@ const branchPathPage = 10000
 
 func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error) {
 	var path []string
-	seen := map[string]bool{}
+	seen := map[string]struct{}{}
 	for next := leafMessageID; next != ""; {
 		rows, err := s.q.GetBranchPathIDs(ctx, db.GetBranchPathIDsParams{LeafID: next, MaxDepth: s.branchPage})
 		if err != nil {
@@ -846,11 +846,11 @@ func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([
 		}
 		next = ""
 		for i, row := range slices.Backward(rows) {
-			if seen[row.ID] {
+			if _, ok := seen[row.ID]; ok {
 				slices.Reverse(path)
 				return path, nil
 			}
-			seen[row.ID] = true
+			seen[row.ID] = struct{}{}
 			path = append(path, row.ID)
 			if i == 0 {
 				next = row.ParentMessageID.String

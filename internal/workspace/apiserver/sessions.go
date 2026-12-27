@@ -119,7 +119,8 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branch
 }
 
 func (s *Server) messageGet(ctx context.Context, _ *callContext, p idRef) (api.Message, error) {
-	if err := s.app.Messages.Flush(ctx, p.ID); err != nil {
+	err := s.app.Messages.Flush(ctx, p.ID)
+	if err != nil {
 		return api.Message{}, err
 	}
 	msg, err := s.app.Messages.Get(ctx, p.ID)

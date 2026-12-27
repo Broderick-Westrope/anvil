@@ -192,9 +192,9 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 			}
 		}
 	}
-	matched := map[int64]bool{}
+	matched := map[int64]struct{}{}
 	for _, call := range calls {
-		matched[call.questionID] = true
+		matched[call.questionID] = struct{}{}
 	}
 	var asks []api.LeadAsk
 	for _, call := range calls {
@@ -202,13 +202,14 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 			if call.questionID != 0 {
 				return q.ID == call.questionID
 			}
-			return !matched[q.ID] && q.Body == call.question
+			_, taken := matched[q.ID]
+			return !taken && q.Body == call.question
 		})
 		if i < 0 {
 			continue
 		}
 		q := questions[i]
-		matched[q.ID] = true
+		matched[q.ID] = struct{}{}
 		asks = append(asks, api.LeadAsk{
 			ToolCallID: call.toolCallID, QuestionID: q.ID, State: string(q.State), Answer: q.Answer, ByUser: byUser[q.ID],
 		})
@@ -402,7 +403,8 @@ var wholeInputField = map[string]string{agent.AskChiefToolName: "question"}
 
 func trimInput(input, keep string) string {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(input), &fields); err != nil || fields == nil {
+	err := json.Unmarshal([]byte(input), &fields)
+	if err != nil || fields == nil {
 		return "{}"
 	}
 	for key, raw := range fields {
@@ -432,7 +434,8 @@ func marshalUnescaped(v any) json.RawMessage {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	err := enc.Encode(v)
+	if err != nil {
 		return json.RawMessage("{}")
 	}
 	return bytes.TrimSpace(buf.Bytes())
