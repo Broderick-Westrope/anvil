@@ -76,3 +76,12 @@ func TestACallsWholeBranchIsABadRequest(t *testing.T) {
 
 	requireReason(t, err, api.ReasonBadRequest)
 }
+
+func TestAWindowOfACallNotAmongALeadsRunsIsABadRequest(t *testing.T) {
+	h := startChief(t)
+	l := newThreeRunLead(t, h)
+
+	_, err := h.client("gui").Call(t.Context(), "message.branch_path", map[string]any{"session_id": l.id, "call_id": "call-elsewhere", "limit": 4}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
