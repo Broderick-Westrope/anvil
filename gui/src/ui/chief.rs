@@ -20,7 +20,7 @@ use crate::chief::handled_answer;
 use crate::model::{self, Item, Target};
 use crate::quote::Source;
 use crate::theme::{self, Palette, sans, serif};
-use crate::time::clock;
+use crate::time::{clock, day_month, midnight};
 
 pub fn rail(s: &State, p: &Palette) -> El {
     let word =
@@ -158,7 +158,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
             }
             Entry::Compaction(line) => {
                 let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
-                let version = (s.compactions_open.contains(&line.id), size, links, wide, crate::time::midnight(s.wall()));
+                let version = (s.compactions_open.contains(&line.id), size, links, wide, midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
@@ -213,10 +213,10 @@ fn watched(entry: El, id: String) -> El {
 }
 
 fn since_words(read_at: i64, now: i64) -> String {
-    if crate::time::midnight(read_at) >= crate::time::midnight(now) {
+    if midnight(read_at) >= midnight(now) {
         return clock(read_at);
     }
-    let days = (crate::time::midnight(now) - crate::time::midnight(read_at) + 43_200_000) / 86_400_000;
+    let days = (midnight(now) - midnight(read_at) + 43_200_000) / 86_400_000;
     let day = if days == 1 { "yesterday".to_string() } else { format!("{days} days ago") };
     format!("{day} {}", clock(read_at))
 }
@@ -275,11 +275,7 @@ const FAILED_COMPACTION: &str = "Summary failed, so nothing was compacted";
 
 fn compaction_words(before: u64, after: u64, at: i64, now: i64) -> String {
     let size = if after > 0 { format!("{} → {}", compact_tokens(before), compact_tokens(after)) } else { compact_tokens(before) };
-    let when = if crate::time::midnight(at) >= crate::time::midnight(now) {
-        clock(at)
-    } else {
-        format!("{} {}", crate::time::day_month(at), clock(at))
-    };
+    let when = if midnight(at) >= midnight(now) { clock(at) } else { format!("{} {}", day_month(at), clock(at)) };
     format!("Context compacted: {size}, {when}")
 }
 
