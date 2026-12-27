@@ -604,6 +604,32 @@ func TestABranchWindowTrimsBulkyToolParts(t *testing.T) {
 	}
 }
 
+func TestABranchWindowDropsReasoningAndBinaryParts(t *testing.T) {
+	tests := map[string]struct {
+		part message.ContentPart
+	}{
+		"reasoning": {part: message.ReasoningContent{Thinking: "mull it over", Signature: "sig"}},
+		"binary":    {part: message.BinaryContent{Path: "shot.png", MIMEType: "image/png", Data: []byte("png")}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, false)
+			sess := createSession(t, h.client("gui"))
+			appendMessage(t, h, sess.ID, message.User, message.TextContent{Text: "go"})
+			appendMessage(t, h, sess.ID, message.Assistant, tc.part, message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn})
+
+			got := branchWindow(t, h, map[string]any{"session_id": sess.ID, "limit": 2})
+
+			require.Len(t, got.Messages, 2)
+			msg, err := apiconv.FromMessage(got.Messages[1])
+			require.NoError(t, err)
+			require.Equal(t, []message.ContentPart{message.TextContent{Text: "done"}, message.Finish{Reason: message.FinishReasonEndTurn}}, msg.Parts)
+			require.True(t, got.Messages[1].Trimmed)
+			require.False(t, got.Messages[0].Trimmed)
+		})
+	}
+}
+
 func TestABranchWindowKeepsTheShortFieldsOfALargeInput(t *testing.T) {
 	big := strings.Repeat("x", 5000)
 	tests := map[string]struct {
