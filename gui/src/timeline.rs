@@ -726,20 +726,24 @@ pub fn turns<'a>(messages: &'a [Message], runs: &[Run], whole: bool, running: bo
             let end = bounds.get(n + 1).copied().unwrap_or(messages.len());
             let last = n + 1 == count;
             let marker = marker(messages, start, whole, &runs);
-            turn(&messages[start..end], start == 0 && whole, marker, &results, last, running)
+            turn(&messages[start..end], start == 0 && whole, start == 0 && !whole, marker, &results, last, running)
         })
         .collect()
 }
 
+/// One turn of `messages`: `first` when it opens at the session's first message, `edge` when it
+/// opens at a window's that has earlier messages.
 fn turn<'a>(
     messages: &'a [Message],
     first: bool,
+    edge: bool,
     marker: Option<Marker>,
     results: &BTreeMap<&str, (&'a ToolResult, &'a Message)>,
     last: bool,
     running: bool,
 ) -> Turn<'a> {
     let opener = &messages[0];
+    let mid_run = edge && role(opener) == Role::Injected && !injections(opener).any(|inj| inj.kind == "resume");
     let ended =
         !last || messages.iter().rev().find(|m| role(m) == Role::Assistant).is_some_and(|m| !matches!(finish_reason(m), "" | "tool_use"));
     let mut items: Vec<Item<'a>> = Vec::new();
@@ -789,13 +793,13 @@ fn turn<'a>(
             }
             Role::Tool | Role::Other => {}
         }
-        if at == 0 && matches!(role(message), Role::Human | Role::Injected) {
+        if at == 0 && !mid_run && matches!(role(message), Role::Human | Role::Injected) {
             head_len = items.len();
         }
     }
     let key = opener.id.as_str();
     let duration_ms = duration(messages);
-    let unloaded = matches!(role(opener), Role::Assistant | Role::Tool | Role::Other);
+    let unloaded = mid_run || matches!(role(opener), Role::Assistant | Role::Tool | Role::Other);
     if let Some(reply) = reply.filter(|_| head_len > 0 || unloaded) {
         let after = items.split_off(reply + 1);
         let reply_item = items.pop();
@@ -1144,6 +1148,22 @@ mod tests {
         assert!(turn.reply.is_some());
         let parts = turn.counts.as_ref().expect("a fold").parts();
         assert_eq!(parts.last(), Some(&("earlier steps not loaded".to_string(), false)), "{parts:?}");
+    }
+
+    #[test]
+    fn a_window_that_opens_on_an_injection_folds_it_as_mid_turn() {
+        let run = finished_run();
+        let mut messages = vec![injection("human", "steer", "Skip the vendored gates", "")];
+        messages.extend(run[3..].iter().cloned());
+        let turns = turns(&messages, &[], false, false);
+        assert_eq!(turns.len(), 1);
+        let turn = &turns[0];
+        assert!(turn.head.is_empty(), "not a turn's start: {:?}", texts(&turn.head));
+        assert_eq!(texts(&turn.folded), ["You: Skip the vendored gates", "bash"]);
+        let parts = turn.counts.as_ref().expect("a fold").parts();
+        assert_eq!(parts.last(), Some(&(UNLOADED.to_string(), false)), "{parts:?}");
+        let whole = super::turns(&messages, &[], true, false);
+        assert_eq!(texts(&whole[0].head), ["You: Skip the vendored gates"], "the session's own first message starts a turn");
     }
 
     #[test]
