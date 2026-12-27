@@ -45,9 +45,12 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	injected := sync.OnceValues(func() ([]message.Message, error) {
 		return s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeSubagentInjection)
 	})
+	notices := sync.OnceValues(func() ([]message.Message, error) {
+		return s.app.Messages.ListByType(ctx, p.SessionID, message.MessageTypeJobEvent)
+	})
 	var runs runIndex
 	if len(calls) > 0 {
-		runs, err = s.messageRuns(ctx, branch, calls, injected)
+		runs, err = s.messageRuns(ctx, branch, calls, injected, notices)
 		if err != nil {
 			return api.Messages{}, err
 		}
@@ -275,7 +278,7 @@ func newRunIndex(branch []string, calls []session.SubagentCall, injected []messa
 	return r
 }
 
-func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected func() ([]message.Message, error)) (runIndex, error) {
+func (s *Server) messageRuns(ctx context.Context, branch []string, calls []session.SubagentCall, injected, notices func() ([]message.Message, error)) (runIndex, error) {
 	resumed, err := injected()
 	if err != nil {
 		return runIndex{}, err
@@ -300,13 +303,14 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 			if end := slices.IndexFunc(held, func(id string) bool { return r.runOf[id] != call.ID }); end >= 0 {
 				held = held[:end]
 			}
+			jobEvents, err := notices()
+			if err != nil {
+				return runIndex{}, err
+			}
 			for _, id := range held {
-				msg, err := s.app.Messages.Get(ctx, id)
-				if err != nil {
-					return runIndex{}, err
-				}
-				if msg.MessageType == message.MessageTypeJobEvent {
-					run.OpenerText = firstRunes(msg.Content().Text, maxOpenerText)
+				i := slices.IndexFunc(jobEvents, func(msg message.Message) bool { return msg.ID == id })
+				if i >= 0 {
+					run.OpenerText = firstRunes(jobEvents[i].Content().Text, maxOpenerText)
 					break
 				}
 			}
