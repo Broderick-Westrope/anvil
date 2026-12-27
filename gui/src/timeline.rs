@@ -2559,6 +2559,13 @@ mod tests {
         }
 
         #[test]
+        fn each_turn_is_keyed_by_its_first_message() {
+            let rt = runtime(lint());
+            assert!(rt.find("tl-turn-m1").is_some());
+            assert!(rt.find("tl-turn-memo-m1").is_none());
+        }
+
+        #[test]
         fn a_done_sheet_ends_with_the_timeline_and_its_run_markers() {
             let rt = runtime(lint());
             assert!(rt.find("timeline-lead-lint").is_some());

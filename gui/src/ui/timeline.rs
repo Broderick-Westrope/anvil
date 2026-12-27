@@ -70,7 +70,7 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         }
         for turn in timeline::turns(&t.messages, &t.runs, !t.has_earlier, running) {
             let deps = (timeline::turn_version(&turn, t), shared.clone());
-            out = out.child(memo(format!("tl-turn-memo-{}", turn.key), deps, || view.turn(&turn)));
+            out = out.child(memo(format!("tl-turn-{}", turn.key), deps, || view.turn(&turn)));
         }
         out
     }))
@@ -124,7 +124,7 @@ fn answering(s: &State) -> Option<Answering> {
 impl View<'_> {
     fn turn(&self, turn: &Turn) -> El {
         let p = self.p;
-        let mut out = col().key(format!("tl-turn-{}", turn.key)).w_full().pt(16.0).gap(10.0);
+        let mut out = col().w_full().pt(16.0).gap(10.0);
         if let Some(marker) = &turn.marker {
             out = out.child(self.marker(marker));
         }
@@ -373,7 +373,7 @@ impl View<'_> {
                     out = out.child(earlier_steps(&format!("{key}/earlier"), steps.reading_earlier, self.p).on_press(press));
                 }
                 let turns = timeline::turns(&steps.messages, &[], !steps.has_earlier, tool.running);
-                turns.iter().fold(out, |out, turn| out.child(self.turn(turn)))
+                turns.iter().fold(out, |out, turn| out.child(self.turn(turn).key(format!("tl-turn-{}", turn.key))))
             }
             _ => out.child(quiet(&format!("{key}/note"), STEPS_READING, self.p)),
         }
