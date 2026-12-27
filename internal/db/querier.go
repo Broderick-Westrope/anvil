@@ -53,7 +53,7 @@ type Querier interface {
 	GetAllSessionMessages(ctx context.Context, sessionID string) ([]Message, error)
 	GetBackgroundJob(ctx context.Context, id int64) (BackgroundJob, error)
 	GetBranchPath(ctx context.Context, leafID string) ([]GetBranchPathRow, error)
-	GetBranchPathIDs(ctx context.Context, leafID string) ([]string, error)
+	GetBranchPathIDs(ctx context.Context, arg GetBranchPathIDsParams) ([]GetBranchPathIDsRow, error)
 	GetBranchPathTail(ctx context.Context, arg GetBranchPathTailParams) ([]GetBranchPathTailRow, error)
 	GetCallResumeMarker(ctx context.Context, callID string) (ResumeMarker, error)
 	GetChiefSessionID(ctx context.Context) (string, error)

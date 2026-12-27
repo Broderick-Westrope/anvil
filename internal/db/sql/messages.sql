@@ -107,9 +107,9 @@ WITH RECURSIVE branch AS (
     UNION ALL
     SELECT p.id, p.parent_message_id, b.depth + 1
     FROM messages p JOIN branch b ON p.id = b.parent_message_id
-    WHERE b.depth < 10000
+    WHERE b.depth + 1 < CAST(@max_depth AS INTEGER)
 )
-SELECT id FROM branch ORDER BY depth DESC;
+SELECT id, parent_message_id FROM branch ORDER BY depth DESC;
 
 -- name: GetMessageChildren :many
 SELECT *

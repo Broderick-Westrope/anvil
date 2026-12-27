@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -221,6 +222,8 @@ type service struct {
 	conn     *sql.DB
 	q        db.Querier
 	debounce time.Duration
+	// branchPage is how many IDs one query of a branch reads.
+	branchPage int64
 
 	mu      sync.Mutex
 	pending map[string]*pendingState
@@ -248,10 +251,11 @@ func WithConn(conn *sql.DB) ServiceOption {
 
 func NewService(q db.Querier, opts ...ServiceOption) Service {
 	s := &service{
-		Broker:   pubsub.NewBroker[Message](),
-		q:        q,
-		debounce: defaultUpdateDebounce,
-		pending:  make(map[string]*pendingState),
+		Broker:     pubsub.NewBroker[Message](),
+		q:          q,
+		debounce:   defaultUpdateDebounce,
+		branchPage: branchPathPage,
+		pending:    make(map[string]*pendingState),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -831,12 +835,35 @@ func (s *service) GetBranchPath(ctx context.Context, leafMessageID string) ([]Me
 	return messages, nil
 }
 
+// branchPathPage caps how many IDs one query of a branch reads, which
+// bounds the query's recursion should a branch's parents loop.
+const branchPathPage = 10000
+
+// GetBranchPathIDs reads the branch a page at a time, each from the
+// parent of the last page's oldest message, so no depth cuts it short; it
+// stops at a message already read, should the parents loop.
 func (s *service) GetBranchPathIDs(ctx context.Context, leafMessageID string) ([]string, error) {
-	ids, err := s.q.GetBranchPathIDs(ctx, leafMessageID)
-	if err != nil {
-		return nil, fmt.Errorf("get branch path IDs to %s: %w", leafMessageID, err)
+	var path []string
+	seen := map[string]bool{}
+	for next := leafMessageID; next != ""; {
+		rows, err := s.q.GetBranchPathIDs(ctx, db.GetBranchPathIDsParams{LeafID: next, MaxDepth: s.branchPage})
+		if err != nil {
+			return nil, fmt.Errorf("get branch path IDs to %s: %w", leafMessageID, err)
+		}
+		next = ""
+		for i, row := range slices.Backward(rows) {
+			if seen[row.ID] {
+				break
+			}
+			seen[row.ID] = true
+			path = append(path, row.ID)
+			if i == 0 {
+				next = row.ParentMessageID.String
+			}
+		}
 	}
-	return ids, nil
+	slices.Reverse(path)
+	return path, nil
 }
 
 // GetBranchPathTail returns at most limit messages of the branch
