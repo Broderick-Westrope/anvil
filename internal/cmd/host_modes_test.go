@@ -144,23 +144,25 @@ func TestAHostRestartedWithAWindowsModesKeepsItsOwnToReturnTo(t *testing.T) {
 	require.Equal(t, permission.BouncerOff, perms.bouncer)
 }
 
-func TestAHostRefusesAnUnknownWindowMode(t *testing.T) {
-	tests := map[string]struct {
-		args []string
-		err  string
-	}{
-		"yolo":    {args: []string{"--window-yolo", "loud"}, err: "loud"},
-		"bouncer": {args: []string{"--window-bouncer", "loud"}, err: `unknown bouncer mode "loud"`},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			c := newServeTestCommand(t, t.TempDir(), tc.args...)
+func TestAHostRefusesAnUnknownWindowBouncerMode(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir(), "--window-bouncer", "loud")
 
-			_, err := hostModesFor(c, &modePerms{configured: true}, func() int { return 0 })
+	_, err := hostModesFor(c, &modePerms{configured: true}, func() int { return 0 })
 
-			require.ErrorContains(t, err, tc.err)
-		})
-	}
+	require.ErrorContains(t, err, `unknown bouncer mode "loud"`)
+}
+
+// An older host carries a level it can't name, such as yolo auto set by a
+// newer window, as "YoloLevel(3)"; refusing it would stop the host on the
+// restart that installs the newer build.
+func TestAHostStartsAtItsOwnLevelWhenItCantReadAWindowsLevel(t *testing.T) {
+	c := newServeTestCommand(t, t.TempDir(), "--window-yolo", "YoloLevel(3)")
+	perms := &modePerms{configured: true, yolo: config.YoloStandard}
+
+	_, err := hostModesFor(c, perms, func() int { return 0 })
+
+	require.NoError(t, err)
+	require.Equal(t, config.YoloStandard, perms.yolo)
 }
 
 func TestAHostChecksForWindowsEveryTenSeconds(t *testing.T) {
