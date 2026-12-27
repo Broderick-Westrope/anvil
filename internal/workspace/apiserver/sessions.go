@@ -315,7 +315,7 @@ func (s *Server) settleAsks(ctx context.Context, sessionID string, calls []askCa
 	for _, msg := range delivered {
 		for _, inj := range msg.Injections() {
 			if inj.QuestionID != 0 {
-				byUser[inj.QuestionID] = inj.ByUser
+				byUser[inj.QuestionID] = answeredByUser(inj)
 			}
 		}
 	}
@@ -390,13 +390,24 @@ func (s *Server) messageRuns(ctx context.Context, branch []string, calls []sessi
 			if _, seen := openers[current]; !seen {
 				openers[current] = api.LeadRun{
 					OpenerID: id, OpenerText: firstRunes(inj.Text, maxOpenerText), Source: string(inj.Source),
-					ByUser: inj.ByUser, OpenedAt: openedAt[id],
+					ByUser: answeredByUser(inj), OpenedAt: openedAt[id],
 				}
 			}
 		}
 		runOf[id] = current
 	}
 	return runOf, openers, nil
+}
+
+// userAnswerWords open the host's delivery of an answer the user typed
+// (answerQuestion in internal/agent/lead_questions.go).
+const userAnswerWords = "The user answered your question q"
+
+// answeredByUser reports whether inj delivers an answer the user typed:
+// it says so, or, delivered before injections said so, it answers a
+// question in the host's words for the user's answers.
+func answeredByUser(inj message.InjectionContent) bool {
+	return inj.ByUser || inj.QuestionID != 0 && strings.HasPrefix(inj.Text, userAnswerWords)
 }
 
 // maxOpenerText caps the characters of a run's opener a window carries.

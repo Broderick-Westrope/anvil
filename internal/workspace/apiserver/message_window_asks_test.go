@@ -129,3 +129,59 @@ func TestAWindowLeavesOutOnlyTheAsksWithNoQuestion(t *testing.T) {
 
 	require.Equal(t, []api.LeadAsk{{ToolCallID: "a3", QuestionID: id, State: "open"}}, got.Asks)
 }
+
+func TestAWindowTakesAnOlderAnswerInTheUsersWordsAsTheUsers(t *testing.T) {
+	tests := map[string]struct {
+		text string
+		want bool
+	}{
+		"the user's":         {text: "The user answered your question q%d:\n\nthe main one", want: true},
+		"the chief's":        {text: "The chief answered your question q%d:\n\nthe main one"},
+		"quoting the user's": {text: "Note: The user answered your question q%d:\n\nthe main one"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := startChief(t)
+			_, leadID := chiefWithLead(t, h)
+			id := askQuestion(t, h, leadID, "Which pool?")
+			settleQuestion(t, h, id, "answered", "the main one")
+			appendAsk(t, h, leadID, "a1", "Which pool?", id)
+			appendInjection(t, h, leadID, message.InjectionContent{
+				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindFollowUp, QuestionID: id, Text: fmt.Sprintf(tc.text, id),
+			})
+
+			got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+			require.Len(t, got.Asks, 1)
+			require.Equal(t, tc.want, got.Asks[0].ByUser)
+		})
+	}
+}
+
+func TestARunOpenedByAnOlderAnswerInTheUsersWordsIsTheUsers(t *testing.T) {
+	tests := map[string]struct {
+		questionID int64
+		text       string
+		want       bool
+	}{
+		"the user's answer":       {questionID: 4, text: "The user answered your question q4:\n\nyes", want: true},
+		"the chief's answer":      {questionID: 4, text: "The chief answered your question q4:\n\nyes"},
+		"the words without an ID": {text: "The user answered your question q4:\n\nyes"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := startChief(t)
+			leadID := resumedLead(t, h, "msg-2$$call-2")
+			chatTurn(t, h, leadID, "c1", "one")
+			appendInjection(t, h, leadID, message.InjectionContent{
+				Source: message.InjectionSourceOrchestrator, Kind: message.InjectionKindResume, CallID: "msg-2$$call-2",
+				QuestionID: tc.questionID, Text: tc.text,
+			})
+
+			got := branchWindow(t, h, map[string]any{"session_id": leadID, "limit": 10})
+
+			require.Len(t, got.Runs, 2)
+			require.Equal(t, tc.want, got.Runs[1].ByUser)
+		})
+	}
+}
