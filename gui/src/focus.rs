@@ -80,10 +80,15 @@ impl State {
         self.clock - self.chosen_at >= DWELL
     }
 
-    /// The selected lead whose sheet shows its session: working, waiting, idle or stopped.
+    /// The selected lead whose sheet shows its session: working, waiting, idle or stopped, on its
+    /// own page or its question's (`ask_chief` doesn't block, so a lead works on while its question
+    /// stands in for it in the queue).
     pub(crate) fn followed_lead(&self) -> Option<(String, String)> {
-        let Some(Target::Lead(id)) = &self.selected else { return None };
-        let lead = self.model.lead(id)?;
+        let lead = match &self.selected {
+            Some(Target::Lead(id)) => self.model.lead(id)?,
+            Some(Target::Question(_)) => self.page_lead()?,
+            _ => return None,
+        };
         matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted)
             .then(|| (lead.session_id.clone(), lead.chief_session_id.clone()))
     }

@@ -98,9 +98,16 @@ impl State {
         }
     }
 
-    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary.
+    /// ⌘Enter in a steer box: the text reaches the lead at its next tool boundary. The box is on
+    /// the lead's page and on its question's.
     pub fn send_steer(&mut self, tx: &mut Tx) {
-        let Some((id, _)) = self.lead_in(STEERABLE) else { return };
+        let steered = match &self.selected {
+            Some(Target::Question(_)) => self.page_lead(),
+            _ => self.selected_lead(),
+        };
+        let Some(id) = steered.filter(|lead| STEERABLE.contains(&lead.display_state)).map(|lead| lead.session_id.clone()) else {
+            return;
+        };
         let text = crate::compose::sendable(&self.dock.steer.text);
         if text.is_empty() {
             self.actions.say("Write a steer first", tx.clock());

@@ -20,8 +20,11 @@ pub fn page(s: &State, lead: &Lead, closed: bool, beside: bool, p: &Palette) -> 
 }
 
 /// `lead`'s page around `card`, its question's: the header over it, keyed `lead-…` so the card
-/// keeps its own `focus-…` keys, then the timeline, and Touched as on its page.
+/// keeps its own `focus-…` keys, then, while the lead works on past its question, its running
+/// cards (specialists, trace, steer box), then the timeline, and Touched as on its page.
 pub fn around(s: &State, lead: &Lead, card: El, beside: bool, p: &Palette) -> El {
+    let live = matches!(lead.display_state, DisplayState::Working | DisplayState::Waiting | DisplayState::Idle | DisplayState::Interrupted);
+    let card = if live { col().key("lead-cards").w_full().child(card).child(super::lead::view(s, lead, p).mt(24.0)) } else { card };
     layout(s, lead, header(s, lead, "lead", p), card, beside, p)
 }
 
@@ -404,8 +407,58 @@ mod tests {
         rt.frame(DWELL + 0.05);
         let reads: Vec<(String, serde_json::Value)> =
             rt.state.actions.reads().iter().map(|c| (c.method.clone(), c.params.clone())).collect();
-        assert!(reads.contains(&("message.branch_path".into(), json!({"session_id": "lead-retry", "limit": 200}))), "{reads:?}");
+        assert!(reads.contains(&("message.list".into(), json!({"session_id": "lead-retry"}))), "its stream, then its timeline: {reads:?}");
         assert!(reads.contains(&("lead.artifacts".into(), json!({"session_id": "lead-retry"}))), "{reads:?}");
+    }
+
+    #[test]
+    fn a_working_leads_question_page_follows_its_stream_and_reads_its_timeline_from_it() {
+        let mut rt = runtime(Target::Question(41));
+        rt.state.timeline = None;
+        rt.state.followed = Default::default();
+        rt.frame(DWELL + 0.05);
+        let reads = |rt: &rune::Runtime<State>, method: &str| -> Vec<serde_json::Value> {
+            rt.state.actions.reads().iter().filter(|c| c.method == method).map(|c| c.params.clone()).collect()
+        };
+        assert_eq!(reads(&rt, "message.list"), [json!({"session_id": "lead-retry"})]);
+        assert!(reads(&rt, "message.branch_path").is_empty(), "the window waits for the stream");
+        let (updates, inbox) = std::sync::mpsc::channel();
+        rt.state.inbox = Some(inbox);
+        updates.send(Update::Messages { lead: "lead-retry".into(), seq: Some("e1.40".into()), messages: Some(Vec::new()) }).unwrap();
+        rt.frame(1.0 / 60.0);
+        rt.frame(1.0 / 60.0);
+        let crate::live::Sessions::Capture { opened, .. } = &rt.state.sessions else { unreachable!() };
+        assert!(opened.contains(&"session:lead-retry".to_string()), "{opened:?}");
+        assert_eq!(reads(&rt, "message.branch_path"), [json!({"session_id": "lead-retry", "limit": 200})]);
+        assert!(rt.state.timeline.as_ref().is_some_and(|t| t.followed), "read as followed, so a done lead reads again");
+    }
+
+    #[test]
+    fn a_working_leads_question_page_shows_its_running_cards_between_the_question_and_the_timeline() {
+        let mut rt = runtime(Target::Question(41));
+        rt.update(|s: &mut State, _: &mut Tx| s.timeline = Some(crate::fixture::timeline_of("lead-retry")));
+        rt.frame(1.0 / 60.0);
+        let (card, running, timeline) = (rect(&rt, "focus-question"), rect(&rt, "focus-lead"), rect(&rt, "timeline-lead-retry"));
+        assert!(running[1] >= card[1] + card[3] - 0.5, "the running cards {running:?} under the question {card:?}");
+        assert!(timeline[1] >= running[1] + running[3] - 0.5, "the timeline {timeline:?} under them {running:?}");
+        assert!(rt.find("steerbox").is_some(), "the steer box");
+    }
+
+    #[test]
+    fn a_steer_from_a_leads_question_page_goes_to_the_lead() {
+        let mut rt = runtime(Target::Question(41));
+        rt.update(|s: &mut State, tx: &mut Tx| {
+            s.dock.steer = rune::TextEdit::new("Keep the retries to three");
+            s.send_steer(tx);
+        });
+        rt.frame(5.1);
+        rt.frame(1.0 / 60.0);
+        let calls: Vec<(String, serde_json::Value)> =
+            rt.state.actions.captured().iter().map(|c| (c.method.clone(), c.params.clone())).collect();
+        assert_eq!(
+            calls,
+            [("lead.message".into(), json!({"session_id": "lead-retry", "text": "Keep the retries to three", "interrupt": false}))]
+        );
     }
 
     #[test]
