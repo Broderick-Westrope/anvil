@@ -1,6 +1,8 @@
 package message_test
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/message"
@@ -91,6 +93,42 @@ func TestStartsTurn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, message.StartsTurn(tc.prev, tc.cur))
+		})
+	}
+}
+
+func TestStartsTurnSharedCases(t *testing.T) {
+	t.Parallel()
+
+	type storedMessage struct {
+		Role        message.MessageRole `json:"role"`
+		MessageType message.MessageType `json:"message_type"`
+		Parts       json.RawMessage     `json:"parts"`
+	}
+	data, err := os.ReadFile("testdata/turn_starts.json")
+	require.NoError(t, err)
+	var cases []struct {
+		Name string        `json:"name"`
+		Prev storedMessage `json:"prev"`
+		Cur  storedMessage `json:"cur"`
+		Want bool          `json:"want"`
+	}
+	require.NoError(t, json.Unmarshal(data, &cases))
+	require.Len(t, cases, 11)
+
+	decode := func(t *testing.T, stored storedMessage) message.Message {
+		t.Helper()
+		parts, err := message.DecodeParts(stored.Parts)
+		require.NoError(t, err)
+		var raw []json.RawMessage
+		require.NoError(t, json.Unmarshal(stored.Parts, &raw))
+		require.Len(t, parts, len(raw), "every part in the case decodes")
+		return message.Message{Role: stored.Role, MessageType: stored.MessageType, Parts: parts}
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.Want, message.StartsTurn(decode(t, tc.Prev), decode(t, tc.Cur)))
 		})
 	}
 }
