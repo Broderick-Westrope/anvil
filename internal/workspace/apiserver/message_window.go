@@ -31,6 +31,9 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 	if err != nil {
 		return api.Messages{}, err
 	}
+	if p.CallID != "" && !slices.ContainsFunc(calls, func(call session.SubagentCall) bool { return call.ID == p.CallID }) {
+		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "call " + p.CallID + " isn't one of the session's runs"}
+	}
 	branch, err := s.app.Messages.GetBranchPathIDs(ctx, leaf)
 	if err != nil {
 		return api.Messages{}, err

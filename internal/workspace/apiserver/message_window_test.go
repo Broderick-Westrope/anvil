@@ -833,3 +833,22 @@ func TestPagingBeforeAMessageWithoutALimitIsABadRequest(t *testing.T) {
 
 	requireReason(t, err, api.ReasonBadRequest)
 }
+
+func TestAWindowOfAnUnknownSessionIsNotFound(t *testing.T) {
+	h := start(t, false)
+
+	_, err := h.client("gui").Call(t.Context(), "message.branch_path", map[string]any{"session_id": "tally-missing", "limit": 4}, nil)
+
+	requireReason(t, err, api.ReasonNotFound)
+}
+
+func TestAWindowOfARunNotInTheSessionIsABadRequest(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	sess := createSession(t, c)
+	chatTurn(t, h, sess.ID, "c1", "one")
+
+	_, err := c.Call(t.Context(), "message.branch_path", map[string]any{"session_id": sess.ID, "limit": 4, "call_id": "call-elsewhere"}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
