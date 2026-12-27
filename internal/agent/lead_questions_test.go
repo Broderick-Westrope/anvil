@@ -1245,13 +1245,34 @@ func (f *leadQuestionFixture) questionInjections(t *testing.T, id int64) []messa
 	return found
 }
 
-var questionVerdicts = map[string]struct {
+type questionVerdict struct {
 	tool          string
 	input         map[string]string
+	byUser        bool
 	wantDismissed bool
-}{
-	"an answer":   {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}},
-	"a dismissal": {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}, wantDismissed: true},
+	wantAnswer    string
+}
+
+// send delivers the verdict on q id from the chief's tool, or as the
+// user's answer when byUser, and returns the reply's text.
+func (v questionVerdict) send(t *testing.T, f *leadQuestionFixture, id int64) string {
+	t.Helper()
+	if v.byUser {
+		_, err := f.c.AnswerLeadQuestion(t.Context(), id, v.input["text"])
+		require.NoError(t, err)
+		return ""
+	}
+	input := map[string]string{"id": fmt.Sprintf("q%d", id)}
+	maps.Copy(input, v.input)
+	resp := f.chiefTool(t, v.tool, input)
+	require.False(t, resp.IsError, resp.Content)
+	return resp.Content
+}
+
+var questionVerdicts = map[string]questionVerdict{
+	"an answer":     {tool: QuestionAnswerToolName, input: map[string]string{"text": "Use main."}, wantAnswer: "Use main."},
+	"a user answer": {input: map[string]string{"text": "Use dev."}, byUser: true, wantAnswer: "Use dev."},
+	"a dismissal":   {tool: QuestionDismissToolName, input: map[string]string{"reason": "Not needed."}, wantDismissed: true},
 }
 
 func TestAStoppedLeadsResumeSaysWhetherItDismisses(t *testing.T) {
@@ -1261,17 +1282,16 @@ func TestAStoppedLeadsResumeSaysWhetherItDismisses(t *testing.T) {
 			t.Parallel()
 			f := newLeadQuestionFixture(t)
 			id := f.ask(t, "Which branch?")
-			input := map[string]string{"id": fmt.Sprintf("q%d", id)}
-			maps.Copy(input, tc.input)
 
-			resp := f.chiefTool(t, tc.tool, input)
-			require.False(t, resp.IsError, resp.Content)
+			tc.send(t, f, id)
 			f.eventuallyIdle(t)
 
 			got := f.questionInjections(t, id)
 			require.Len(t, got, 1)
 			require.Equal(t, message.InjectionKindResume, got[0].Kind)
 			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
+			require.Equal(t, tc.byUser, got[0].ByUser)
+			require.Equal(t, tc.wantAnswer, got[0].Answer)
 		})
 	}
 }
@@ -1290,12 +1310,10 @@ func TestARunningLeadsFollowUpSaysWhetherItDismisses(t *testing.T) {
 			resp := runTaskTool(t, task, f.chief.ID, TaskParams{Prompt: "keep going", Resume: f.handle, Description: "Fix the leak"})
 			require.False(t, resp.IsError, resp.Content)
 			<-started
-			input := map[string]string{"id": fmt.Sprintf("q%d", id)}
-			maps.Copy(input, tc.input)
 
-			resp = f.chiefTool(t, tc.tool, input)
-			require.False(t, resp.IsError, resp.Content)
-			require.Contains(t, resp.Content, "still running, so your message was queued")
+			if content := tc.send(t, f, id); !tc.byUser {
+				require.Contains(t, content, "still running, so your message was queued")
+			}
 			release()
 			f.eventuallyIdle(t)
 
@@ -1303,6 +1321,8 @@ func TestARunningLeadsFollowUpSaysWhetherItDismisses(t *testing.T) {
 			require.Len(t, got, 1)
 			require.Equal(t, message.InjectionKindFollowUp, got[0].Kind)
 			require.Equal(t, tc.wantDismissed, got[0].Dismissed)
+			require.Equal(t, tc.byUser, got[0].ByUser)
+			require.Equal(t, tc.wantAnswer, got[0].Answer)
 		})
 	}
 }

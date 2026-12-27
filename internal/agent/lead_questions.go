@@ -144,6 +144,9 @@ func (o *ownQuestions) settle(d questionDelivery) (sentAnswer, bool) {
 type questionDelivery struct {
 	id, sentAt int64
 	dismissed  bool
+	// answer is the answer's text, without the words the message wraps it
+	// in, or empty for a dismissal.
+	answer string
 }
 
 // createQuestion asks the chief body from leadID, as this process's own.
@@ -433,6 +436,7 @@ func (c *coordinator) answerQuestion(ctx context.Context, q session.LeadQuestion
 	if byUser {
 		who = "user"
 	}
+	delivery.answer = text
 	opts := resumeOptions{question: delivery, answeredByUser: byUser}
 	resp, err := c.sendToLead(ctx, q, fmt.Sprintf("The %s answered your question q%d:\n\n%s", who, q.ID, text), opts, toolCallID)
 	if err != nil || resp.IsError {

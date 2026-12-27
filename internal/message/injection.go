@@ -65,6 +65,13 @@ type InjectionContent struct {
 	// Dismissed marks a message carrying the dismissal of QuestionID
 	// rather than its answer.
 	Dismissed bool `json:"dismissed,omitempty"`
+	// ByUser marks an answer to QuestionID that the user typed, rather
+	// than the chief's. Source stays orchestrator, since the source is
+	// rendered into the lead's prompt and marks a steer.
+	ByUser bool `json:"by_user,omitempty"`
+	// Answer is the text of the answer to QuestionID, without the words
+	// Text wraps it in; it's empty for a dismissal.
+	Answer string `json:"answer,omitempty"`
 	// QuestionSentAt is the answer_sent_at of the answer or dismissal the
 	// message carries, which tells it from a later one to the same
 	// question. It isn't stored.
