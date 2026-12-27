@@ -235,12 +235,14 @@ pub enum Read {
         lead: String,
         before: Option<String>,
     },
-    /// `message.branch_path` for the newest window of a specialist's own session, which the task
-    /// row of subagent call `call` in a lead's timeline opens to.
+    /// `message.branch_path` for a window of subagent call `call`'s messages in a specialist's
+    /// session, which its task row in a lead's timeline opens to: the newest, or the one `before`
+    /// a message.
     Steps {
         lead: String,
         session: String,
         call: String,
+        before: Option<String>,
     },
     /// `message.get` for a trimmed message of a lead's timeline.
     Whole {
@@ -398,8 +400,8 @@ impl Actions {
             Read::Timeline { lead, before } => {
                 self.outbox.run::<BranchWindow>(call, move |reply| Some(Update::Timeline { lead, before, window: reply.ok() }))
             }
-            Read::Steps { lead, call: subagent, .. } => {
-                self.outbox.run::<BranchWindow>(call, move |reply| Some(Update::Steps { lead, call: subagent, window: reply.ok() }))
+            Read::Steps { lead, call: subagent, before, .. } => {
+                self.outbox.run::<BranchWindow>(call, move |reply| Some(Update::Steps { lead, call: subagent, before, window: reply.ok() }))
             }
             Read::Whole { lead, id } => {
                 self.outbox.run::<Message>(call, move |reply| Some(Update::Whole { lead, id, message: reply.ok() }))

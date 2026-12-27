@@ -36,9 +36,9 @@ pub enum Update {
     /// `message.branch_path` for the selected lead's timeline came back: its newest window
     /// (`before` none) or an earlier one, or none when the read failed.
     Timeline { lead: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
-    /// A specialist's session window, for the task row of subagent call `call` in a lead's
-    /// timeline, came back, or none when the read failed.
-    Steps { lead: String, call: String, window: Option<crate::api::BranchWindow> },
+    /// A window of subagent call `call`'s messages, for its task row in a lead's timeline, came
+    /// back: its newest (`before` none) or an earlier one, or none when the read failed.
+    Steps { lead: String, call: String, before: Option<String>, window: Option<crate::api::BranchWindow> },
     /// `message.get` for a trimmed timeline message came back, or none when the read failed.
     Whole { lead: String, id: String, message: Option<crate::api::Message> },
     /// News from the selected lead's session stream, filtered and decoded on its thread.

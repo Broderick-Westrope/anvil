@@ -20,6 +20,10 @@ const STEPS_READING: &str = "Reading its steps…";
 /// A specialist row's note when its steps couldn't be read.
 const STEPS_UNREAD: &str = "Its steps couldn't be read";
 
+/// A specialist row's note when no window read names its task, so its run isn't known: an
+/// older host, or a call the host recorded no run for.
+const STEPS_UNAVAILABLE: &str = "Its steps aren't available";
+
 /// The line under a run marker whose steps before the window aren't held.
 const EARLIER_STEPS: &str = "Earlier steps not loaded";
 
@@ -70,6 +74,24 @@ pub(super) fn timeline(s: &State, lead: &Lead, p: &Palette) -> Option<El> {
         }
         out
     }))
+}
+
+/// "Earlier steps not loaded · Show earlier" ("· Reading…" while `reading`), a Tab stop that
+/// Return presses; the caller adds what pressing it does.
+fn earlier_steps(key: &str, reading: bool, p: &Palette) -> El {
+    let words = if reading { "Reading…" } else { "Show earlier" };
+    row()
+        .key(key.to_string())
+        .label(format!("{EARLIER_STEPS}: show earlier messages"))
+        .w_full()
+        .min_h(24.0)
+        .gap(8.0)
+        .items_center()
+        .hover_group()
+        .focusable(true)
+        .press_on_return()
+        .child(icon(&theme::RIGHT, 13.0).color(p.ink4).group_color(p.ink2))
+        .child(clipped(text(format!("{EARLIER_STEPS} · {words}")).font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2)))
 }
 
 fn quiet(key: &str, words: &str, p: &Palette) -> El {
@@ -177,22 +199,9 @@ impl View<'_> {
                 p,
             )));
         }
-        let words = if self.t.reading_earlier { "Reading…" } else { "Show earlier" };
-        let line = format!("{EARLIER_STEPS} · {words}");
         out.child(
-            row()
-                .key(format!("{key}/earlier"))
-                .label(format!("{EARLIER_STEPS}: show earlier messages"))
-                .w_full()
-                .min_h(24.0)
+            earlier_steps(&format!("{key}/earlier"), self.t.reading_earlier, p)
                 .mt(4.0)
-                .gap(8.0)
-                .items_center()
-                .hover_group()
-                .focusable(true)
-                .press_on_return()
-                .child(icon(&theme::RIGHT, 13.0).color(p.ink4).group_color(p.ink2))
-                .child(clipped(text(line).font(sans(13.0, 400.0)).color(p.ink3).group_color(p.ink2)))
                 .on_press(super::guard(|s: &mut State, _: &mut Tx| s.show_earlier())),
         )
     }
@@ -339,7 +348,7 @@ impl View<'_> {
         if !open {
             return line;
         }
-        let steps = timeline::subagent_call(tool).map(|call| self.steps(&key, &call, tool.running));
+        let steps = tool.specialist().then(|| self.steps(&key, tool));
         let mut detail = col().key(format!("{key}/detail")).w_full().pl(22.0).gap(6.0);
         let trimmed = tool.trimmed();
         if !trimmed.is_empty() {
@@ -357,22 +366,28 @@ impl View<'_> {
         col().key(format!("{key}/open")).w_full().gap(6.0).child(line).children(steps).child(detail)
     }
 
-    /// A specialist call's own steps under its row (subagent call `call`), from its session's
-    /// newest window, folded per turn as the lead's are, `running` while the call has no result;
-    /// a quiet line first when the window cut their start, or alone while they're read or when
-    /// they couldn't be.
-    fn steps(&self, key: &str, call: &str, running: bool) -> El {
+    /// A specialist call's own steps under its row, the windows of its run (its task in the
+    /// timeline's `tasks`) read so far, folded per turn as the lead's are, running while the call
+    /// has no result; "Show earlier" first while earlier steps exist, or a quiet line alone while
+    /// they're read, when they couldn't be, or when no window names its task.
+    fn steps(&self, key: &str, tool: &Tool) -> El {
         let key = format!("{key}/steps");
         let mut out = col().key(key.clone()).w_full().pl(22.0).gap(6.0);
-        match self.t.specialists.get(call) {
+        let Some(task) = self.t.tasks.get(&tool.call.id) else {
+            return out.child(quiet(&format!("{key}/note"), STEPS_UNAVAILABLE, self.p));
+        };
+        match self.t.specialists.get(&task.call_id) {
             Some(steps) if !steps.reading || !steps.messages.is_empty() => {
                 if steps.failed {
                     return out.child(quiet(&format!("{key}/note"), STEPS_UNREAD, self.p));
                 }
                 if steps.has_earlier {
-                    out = out.child(quiet(&format!("{key}/earlier"), EARLIER_STEPS, self.p));
+                    let call = task.call_id.clone();
+                    let press = super::guard(move |s: &mut State, _: &mut Tx| s.show_earlier_steps(&call));
+                    out = out.child(earlier_steps(&format!("{key}/earlier"), steps.reading_earlier, self.p).on_press(press));
                 }
-                timeline::turns(&steps.messages, &[], !steps.has_earlier, running).iter().fold(out, |out, turn| out.child(self.turn(turn)))
+                let turns = timeline::turns(&steps.messages, &[], !steps.has_earlier, tool.running);
+                turns.iter().fold(out, |out, turn| out.child(self.turn(turn)))
             }
             _ => out.child(quiet(&format!("{key}/note"), STEPS_READING, self.p)),
         }

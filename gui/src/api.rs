@@ -573,8 +573,10 @@ pub struct Messages {
 
 /// The result of `message.branch_path {session_id, limit, before}`: a window of a session's
 /// branch, oldest first, starting where a turn starts; whether older messages come before it;
-/// the session's calls (runs), each a task call that started or resumed it; and the window's
-/// `ask_chief` calls, each with the question it filed.
+/// the session's calls (runs), each a task call that started or resumed it; the window's
+/// `ask_chief` calls, each with the question it filed; and its specialists' task calls, each with
+/// the run and session it started or resumed. With `call_id` it is a window of that run's
+/// messages alone, `has_earlier` saying earlier ones of that run exist.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct BranchWindow {
@@ -583,6 +585,7 @@ pub struct BranchWindow {
     pub has_earlier: bool,
     pub runs: Vec<Run>,
     pub asks: Vec<BranchAsk>,
+    pub tasks: Vec<BranchTask>,
 }
 
 /// One call of a lead: `kind` new or resume, and the message that opened it (`opener_id`, the
@@ -615,6 +618,18 @@ pub struct BranchAsk {
     pub state: String,
     pub answer: String,
     pub by_user: bool,
+}
+
+/// A specialist's task call in a branch window (`tool_call_id`): the run it started or resumed
+/// (`call_id`, `<message id>$$<tool call id>`), the specialist's session (a resume's being the
+/// session it resumed) and the run's `state`, running or how it ended.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BranchTask {
+    pub tool_call_id: String,
+    pub call_id: String,
+    pub session_id: String,
+    pub state: String,
 }
 
 /// The result of `lead.message`: `steer` when the running lead got it, `chief` when its chief
@@ -810,6 +825,23 @@ mod tests {
         assert_eq!(
             window.asks,
             [BranchAsk { tool_call_id: "c-ask".into(), question_id: 12, state: "answered".into(), answer: "Yes".into(), by_user: true }]
+        );
+    }
+
+    #[test]
+    fn a_branch_window_decodes_its_specialist_tasks() {
+        let window: BranchWindow = serde_json::from_value(serde_json::json!({
+            "tasks": [{"tool_call_id": "c-again", "call_id": "m17a$$c-again", "session_id": "m12$$c-review", "state": "running"}]
+        }))
+        .unwrap();
+        assert_eq!(
+            window.tasks,
+            [BranchTask {
+                tool_call_id: "c-again".into(),
+                call_id: "m17a$$c-again".into(),
+                session_id: "m12$$c-review".into(),
+                state: "running".into()
+            }]
         );
     }
 
