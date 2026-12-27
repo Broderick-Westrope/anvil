@@ -588,9 +588,20 @@ impl Marker {
 pub enum Item<'a> {
     /// `answers` is the question whose answer the prompt only delivers to a
     /// running lead, 0 for any other prompt.
-    Prompt { id: &'a str, who: Who, text: String, answers: i64 },
-    Notice { id: &'a str, text: String },
-    Text { id: &'a str, text: String },
+    Prompt {
+        id: &'a str,
+        who: Who,
+        text: String,
+        answers: i64,
+    },
+    Notice {
+        id: &'a str,
+        text: String,
+    },
+    Text {
+        id: &'a str,
+        text: String,
+    },
     Tool(Tool<'a>),
 }
 
@@ -1360,14 +1371,8 @@ mod tests {
         let runs = [run("call-1", 1_000), run("call-2", 2_005)];
         let turns = turns(&messages, &runs, true, false);
         assert_eq!(turns.len(), 2);
-        assert_eq!(
-            turns[0].marker,
-            Some(Marker { run: 1, by: None, at: 1_000_000, line: String::new(), continued: false })
-        );
-        assert_eq!(
-            turns[1].marker,
-            Some(Marker { run: 2, by: Some(Opener::Chief), at: 2_005_000, line: String::new(), continued: false })
-        );
+        assert_eq!(turns[0].marker, Some(Marker { run: 1, by: None, at: 1_000_000, line: String::new(), continued: false }));
+        assert_eq!(turns[1].marker, Some(Marker { run: 2, by: Some(Opener::Chief), at: 2_005_000, line: String::new(), continued: false }));
         assert_eq!(texts(&turns[1].head), ["The chief: Promote the rule to an error\nonce the backlog is under five"]);
     }
 
