@@ -1,6 +1,7 @@
 package apiserver_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Broderick-Westrope/anvil/internal/agent"
@@ -117,4 +118,16 @@ func TestAJobWakesRunOpensWithNoNoticeFromALaterRun(t *testing.T) {
 
 	require.Len(t, got.Runs, 3)
 	require.Equal(t, "a job ended", got.Runs[1].OpenerText)
+}
+
+func TestAWindowOfASessionWithoutRunsSendsThemEmpty(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	sess := createSession(t, c)
+
+	var got json.RawMessage
+	_, err := c.Call(t.Context(), "message.branch_path", map[string]any{"session_id": sess.ID, "limit": 4}, &got)
+
+	require.NoError(t, err)
+	require.Contains(t, string(got), `"runs":[]`)
 }

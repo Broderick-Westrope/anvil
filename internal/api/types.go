@@ -55,13 +55,14 @@ type Message struct {
 
 // Messages is a list of messages consistent as of Seq. A window of a
 // branch also says whether the branch holds messages before it, and lists
-// the runs of its session (the task calls that ran in it), oldest first,
-// the asks in it, and the task calls in it that ran a specialist.
+// the runs of its session (the task calls that ran in it), oldest first
+// and empty rather than nil when it has none, the asks in it, and the
+// task calls in it that ran a specialist.
 type Messages struct {
 	Messages   []Message  `json:"messages"`
 	Seq        string     `json:"seq"`
 	HasEarlier bool       `json:"has_earlier,omitempty"`
-	Runs       []LeadRun  `json:"runs,omitempty"`
+	Runs       []LeadRun  `json:"runs,omitzero"`
 	Asks       []LeadAsk  `json:"asks,omitempty"`
 	Tasks      []LeadTask `json:"tasks,omitempty"`
 }

@@ -211,7 +211,7 @@ func (s *Server) branchWindow(ctx context.Context, p branchPathParams) (api.Mess
 		m.CallID = runOf[m.ID]
 		wire = append(wire, m)
 	}
-	var runs []api.LeadRun
+	runs := []api.LeadRun{}
 	for _, call := range calls {
 		run := openers[call.ID]
 		run.CallID = call.ID
