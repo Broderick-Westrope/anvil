@@ -511,10 +511,8 @@ impl State {
             (None, None) => {
                 t.reading = false;
                 t.failed = !t.loaded;
-                if t.failed {
-                    t.reread_at = Some(self.clock + RETRY_AFTER[t.failures.min(RETRY_AFTER.len() - 1)]);
-                    t.failures += 1;
-                }
+                t.reread_at = Some(self.clock + RETRY_AFTER[t.failures.min(RETRY_AFTER.len() - 1)]);
+                t.failures += 1;
             }
             (Some(before), window) => {
                 t.reading_earlier = false;
@@ -542,7 +540,9 @@ impl State {
         if changed {
             t.changed();
         }
-        if reread && !t.reading {
+        if reread && t.reading {
+            t.reread_at = Some(self.clock);
+        } else if reread {
             let chief = self.timeline_lead().map(|(_, chief, _)| chief).unwrap_or_default();
             let reading = self.read_newest(lead, &chief);
             if let Some(t) = self.timeline.as_mut() {
@@ -1623,6 +1623,42 @@ mod tests {
             );
             assert_eq!(held(&rt), ["m300", "m301"]);
             assert!(rt.state.timeline.as_ref().unwrap().has_earlier);
+        }
+
+        fn resync() -> Update {
+            Update::Session { lead: "lead-lint".into(), news: SessionNews::Snapshot { calls: Vec::new(), again: true } }
+        }
+
+        #[test]
+        fn a_resync_while_a_read_is_out_reads_again_once_it_is_back() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(&mut rt, vec![resync()]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 1, "never while a read is out");
+            feed(
+                &mut rt,
+                vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![message("m1", "lead-lint", 10, "One")], false) }],
+            );
+            rt.frame(1.0 / 60.0);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "read once the one out is back");
+        }
+
+        #[test]
+        fn a_failed_read_after_the_first_is_tried_again_after_2_seconds() {
+            let mut rt = runtime(Target::Lead("lead-lint".into()));
+            rt.frame(DWELL + 0.05);
+            feed(
+                &mut rt,
+                vec![Update::Timeline { lead: "lead-lint".into(), before: None, window: window(vec![message("m1", "lead-lint", 10, "One")], false) }],
+            );
+            feed(&mut rt, vec![resync()]);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2);
+            fails(&mut rt);
+            rt.frame(2.0 - 0.1);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 2, "not before 2s");
+            rt.frame(0.15);
+            assert_eq!(reads(&rt, "message.branch_path").len(), 3, "after 2s");
+            assert!(rt.find("timeline-retry").is_none(), "what's held still shows");
         }
 
         #[test]
