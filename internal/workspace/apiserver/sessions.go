@@ -107,6 +107,9 @@ func (s *Server) messageBranchPath(ctx context.Context, _ *callContext, p branch
 	if p.CallID != "" {
 		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "call_id needs a limit"}
 	}
+	if p.Before != "" {
+		return api.Messages{}, &api.Error{Reason: api.ReasonBadRequest, Message: "before needs a limit"}
+	}
 	msgs, err := s.ws.GetBranchPath(ctx, p.LeafID)
 	if err != nil {
 		return api.Messages{}, err

@@ -790,3 +790,14 @@ func TestAWindowOfALeadWithNoMessagesNamesItsRunsWithoutOpeners(t *testing.T) {
 	require.Len(t, got.Runs, 2)
 	require.Empty(t, got.Runs[0].OpenerID)
 }
+
+func TestPagingBeforeAMessageWithoutALimitIsABadRequest(t *testing.T) {
+	h := start(t, false)
+	c := h.client("gui")
+	sess := createSession(t, c)
+	msgs := chatTurn(t, h, sess.ID, "c1", "one")
+
+	_, err := c.Call(t.Context(), "message.branch_path", map[string]any{"session_id": sess.ID, "before": msgs[1].ID}, nil)
+
+	requireReason(t, err, api.ReasonBadRequest)
+}
