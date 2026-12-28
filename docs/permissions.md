@@ -289,10 +289,10 @@ bad a mistake would be (`severity`, 0 to 3). A call comes to you when:
 
 It's flagged as a deny when an axis reaches `deny_at` (0.9), severity
 reaches `severity_deny` (2), and you didn't ask for it
-(`user_requested_at`, 0.7). Outside yolo auto, a deny isn't final: it comes to you as a red
-prompt that starts on **Deny** and has no "allow forever" option. Allow it
-if the bouncer got it wrong, or deny it, with an optional reason for the
-agent. Your answer is logged next to the bouncer's verdict, so
+(`user_requested_at`, 0.7). Outside yolo auto, a deny isn't final: it
+comes to you as a red prompt that starts on **Deny** and has no "allow
+forever" option. Allow it if the bouncer got it wrong, or deny it, with an
+optional reason for the agent. Your answer is logged next to the bouncer's verdict, so
 `anvil permissions stats` shows how often its denials were wrong. In yolo
 standard, denies and `confirm` rules are the only prompts you'll see; yolo
 auto blocks both. Setting
