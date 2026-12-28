@@ -209,17 +209,17 @@ limit which agents the run may delegate to.
 
 ### Yolo Auto
 
-`--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts,
-in the spirit of Claude Code's auto mode but without its classifier: only
-your rules (and the bouncer, if you run one) decide what's risky, so
-anything no `deny` or `confirm` rule names runs, protected-path writes
-included. It approves every `ask` as standard yolo does, but never asks you
-anything: a `deny` or `confirm` rule, or an enforcing bouncer's deny, blocks
-the call. The block doesn't end the turn,
-exactly as in `anvil run` above. The agent is told not to try another way,
-to carry on with the rest of the task, and to list the step as blocked in
-its reply with the exact command or text you'd need to do it yourself. A
-bouncer escalation that isn't a deny is approved, as under standard yolo.
+`--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts, in
+the spirit of Claude Code's auto mode but without its classifier: only your
+rules (and the bouncer, if you run one) decide what's risky, so anything no
+`deny` or `confirm` rule names runs, protected-path writes included. It
+approves every `ask` as standard yolo does, but never asks you anything: a
+`deny` or `confirm` rule, or an enforcing bouncer's deny, blocks the call. The
+block doesn't end the turn, exactly as in `anvil run` above. The agent is told
+not to try another way, to carry on with the rest of the task, and to list the
+step as blocked in its reply with the exact command or text you'd need to do
+it yourself. A bouncer escalation that isn't a deny is approved, as under
+standard yolo.
 
 The level belongs to the host, so leads and the chief on it block the same
 way. Set `"yolo": "auto"` in config for hosts that run with no window

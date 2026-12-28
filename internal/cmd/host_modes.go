@@ -35,7 +35,7 @@ type hostModes struct {
 func hostModesFor(cmd *cobra.Command, perms modePermissions, clients func() int) (hostModes, error) {
 	m := hostModes{perms: perms, clients: clients, yolo: perms.PermissionYoloLevel(), bouncer: bouncerModeOf(perms)}
 	if s, _ := cmd.Flags().GetString("window-yolo"); s != "" {
-		// An older host carries a level it doesn't know as "YoloLevel(N)".
+		// A level this build has no name for arrives as "YoloLevel(N)".
 		level, err := config.YoloMode(s).Level()
 		if err != nil {
 			slog.Warn("Ignoring a window's yolo level this host can't read", "level", s, "error", err)

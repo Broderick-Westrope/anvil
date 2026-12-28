@@ -320,15 +320,16 @@ A tool rule whose sub-rules all miss falls through to earlier matches — add a
 
 `--yolo` promotes `ask` to `allow` but honours `deny` and `confirm`;
 `--yolo=auto` does the same but never prompts: a `deny` or `confirm` rule (or
-a bouncer deny) blocks the call and the agent carries on and hands the step
-to the user; `--yolo=full` bypasses everything. `confirm` prompts with only
-Allow and Deny: no yolo-standard, bouncer or session grant answers it, a
-later `allow` doesn't lift it, and it denies in `anvil run` and under yolo
-auto. A rule covers only the spellings its pattern matches, so add `git -C * push *` beside
-`git push *`. To start every interactive session at a level without the
+a bouncer deny) blocks the call and the agent carries on and hands the step to
+the user; `--yolo=full` bypasses everything. `confirm` prompts with only Allow
+and Deny: no yolo-standard, bouncer or session grant answers it, a later
+`allow` doesn't lift it, and it denies in `anvil run` and under yolo auto. A
+rule covers only the spellings its pattern matches, so add `git -C * push *`
+beside `git push *`. To start every interactive session at a level without the
 flag, set top-level `"yolo": "off" | "standard" | "auto" | "full"` in the
-user-level config (`~/.config/anvil/anvil.json`). It is ignored in project and workspace
-configs, `--yolo` / `--yolo=false` override it, and `anvil run` ignores it.
+user-level config (`~/.config/anvil/anvil.json`). It is ignored in project and
+workspace configs, `--yolo` / `--yolo=false` override it, and `anvil run`
+ignores it.
 
 Anvil masks credentials in everything it sends to a model, replacing each
 with a placeholder like `[SECRET:stripe_key:3f9a01c2d4e5f6]`; `write`,
