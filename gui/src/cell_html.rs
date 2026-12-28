@@ -23,10 +23,14 @@ const BULLET: &str = "• ";
 /// No-break spaces, which the text doesn't collapse.
 const INDENT: &str = "\u{a0}\u{a0}\u{a0}";
 
+/// The renderer's block depth (`rune-kit`'s `PARSER_MAX_BLOCK_DEPTH`), so a deeply quoted table
+/// is a table here too.
+const MAX_BLOCK_DEPTH: usize = 1024;
+
 const ALLOWED: [&str; 7] = ["ul", "ol", "li", "br", "code", "strong", "em"];
 
-/// The tags whose opener is rewritten only when a closer follows in the cell.
-const PAIRED: [&str; 3] = ["strong", "em", "code"];
+/// Nested lists indent this many levels at most.
+const MAX_INDENT: usize = 6;
 
 /// `source` with the allowlisted inline HTML in each table cell rewritten; everything else
 /// unchanged.
@@ -41,7 +45,7 @@ pub fn lists_in_cells(source: &str) -> String {
         | Options::TABLES_INTERRUPT_PARAGRAPH;
     let mut out = String::with_capacity(source.len());
     let mut from = 0;
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext_with_max_block_depth(source, options, MAX_BLOCK_DEPTH).into_offset_iter() {
         if !matches!(event, Event::Start(MdTag::TableCell)) || !source[range.clone()].contains('<') {
             continue;
         }
@@ -109,7 +113,7 @@ fn tag_at(text: &str) -> Option<(&str, bool, usize)> {
         Some(rest) => (true, rest),
         None => (false, rest),
     };
-    let name_len = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let name_len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'-').count();
     if name_len == 0 || !rest.as_bytes()[0].is_ascii_alphabetic() {
         return None;
     }
@@ -141,8 +145,9 @@ enum List {
 struct Cell {
     out: String,
     lists: Vec<List>,
-    /// Open `strong` and `em` spans: each one's marker and where its text starts.
-    styles: Vec<(&'static str, usize)>,
+    /// Open `strong` and `em` spans: each one's marker, where its text starts, and the tag as
+    /// written, which goes back in if the cell ends with it still open.
+    styles: Vec<(&'static str, usize, String)>,
     /// At the start of a line, or just after a marker: whitespace here is dropped.
     fresh: bool,
     /// A list just closed: the next text starts a new line.
@@ -156,9 +161,12 @@ impl Cell {
         self.out.trim_end_matches([' ', '\t', BREAK]).len()
     }
 
+    /// Drops trailing spaces, but not one a backslash escapes, which would then escape whatever
+    /// comes next.
     fn trim_end(&mut self) {
         let kept = self.out.trim_end_matches([' ', '\t']).len();
-        self.out.truncate(kept);
+        let escaped = self.out[..kept].ends_with('\\') && kept < self.out.len();
+        self.out.truncate(if escaped { kept + 1 } else { kept });
     }
 
     fn break_line(&mut self) {
@@ -176,7 +184,7 @@ impl Cell {
             self.break_line();
         }
         self.after_list = false;
-        for _ in 1..self.lists.len() {
+        for _ in 1..self.lists.len().min(MAX_INDENT + 1) {
             self.out.push_str(INDENT);
         }
         match self.lists.last_mut() {
@@ -194,6 +202,18 @@ impl Cell {
     fn text(&mut self, text: &str) {
         for c in text.chars() {
             if c.is_whitespace() && (self.fresh || self.after_list) {
+                continue;
+            }
+            if c.is_whitespace()
+                && let Some((marker, start, _)) = self.styles.last_mut()
+                && *start == self.out.len()
+            {
+                // A space just inside an opener goes before it, where Markdown needs it.
+                let at = *start - marker.len();
+                if !self.out[..at].ends_with([' ', '\t']) {
+                    self.out.insert(at, ' ');
+                    *start += 1;
+                }
                 continue;
             }
             if self.after_list {
@@ -217,21 +237,22 @@ impl Cell {
         self.delimiter = delimiter.chars().next_back();
     }
 
-    fn open_style(&mut self, marker: &'static str) {
+    fn open_style(&mut self, marker: &'static str, written: &str) {
         if self.after_list {
             self.break_line();
         }
         self.delimit(marker);
-        self.styles.push((marker, self.out.len()));
-        self.fresh = true;
+        self.styles.push((marker, self.out.len(), written.to_string()));
     }
 
     fn close_style(&mut self) {
-        let Some((marker, start)) = self.styles.pop() else { return };
+        let Some((marker, start, _)) = self.styles.pop() else { return };
         let spaces = self.out.len() - self.out.trim_end_matches(' ').len();
         self.trim_end();
         if self.out.len() == start {
+            // An empty span leaves a boundary, so what was either side of it stays apart.
             self.out.truncate(start - marker.len());
+            self.out.push(JOIN);
             self.delimiter = None;
             self.fresh = false;
             return;
@@ -242,6 +263,14 @@ impl Cell {
     }
 
     fn code(&mut self, content: &str) {
+        let content: String = content
+            .chars()
+            .flat_map(|c| match c {
+                '\r' | '\n' => vec![' '],
+                '|' => vec!['\\', '|'],
+                c => vec![c],
+            })
+            .collect();
         if content.is_empty() {
             return;
         }
@@ -262,11 +291,20 @@ impl Cell {
         self.fresh = false;
     }
 
-    fn finish(mut self) -> String {
+    /// The cell's text: spans left open get their tags back as written, and text that a removed
+    /// tag left at the cell's start can't open a block.
+    fn finish(mut self, source: &str) -> String {
+        while let Some((marker, start, written)) = self.styles.pop() {
+            self.out.replace_range(start - marker.len()..start, &written);
+        }
         let end = self.content_end();
         self.out.truncate(end);
         if self.out.ends_with('\\') {
             self.out.push(' ');
+        }
+        let first = self.out.chars().next();
+        if first.is_some_and(|c| "#>-+=".contains(c)) && source.chars().next() != first {
+            self.out.insert(0, '\\');
         }
         self.out
     }
@@ -275,14 +313,12 @@ impl Cell {
 /// One table cell's source with its allowlisted tags rewritten.
 fn cell(text: &str) -> String {
     let tokens = tokens(text);
-    let slot = |name: &str| PAIRED.iter().position(|paired| *paired == name);
-    let mut closers = [0usize; PAIRED.len()];
-    for token in &tokens {
-        if let Token::Tag(tag) = token
-            && tag.closing
-            && let Some(at) = slot(tag.name)
-        {
-            closers[at] += 1;
+    let mut next_code_close = vec![None; tokens.len()];
+    let mut close = None;
+    for (at, token) in tokens.iter().enumerate().rev() {
+        next_code_close[at] = close;
+        if let Token::Tag(Tag { name: "code", closing: true, .. }) = token {
+            close = Some(at);
         }
     }
     let mut cell = Cell {
@@ -303,13 +339,8 @@ fn cell(text: &str) -> String {
             }
             Token::Tag(tag) => tag,
         };
-        if tag.closing
-            && let Some(paired) = slot(tag.name)
-        {
-            closers[paired] -= 1;
-        }
-        let closed_later = slot(tag.name).is_some_and(|paired| closers[paired] > 0);
-        let open_marker = cell.styles.last().map(|(marker, _)| *marker);
+        let written = &text[tag.range.clone()];
+        let open_marker = cell.styles.last().map(|(marker, _, _)| *marker);
         match (tag.name, tag.closing) {
             ("ul", false) => {
                 cell.lists.push(List::Bullet);
@@ -327,34 +358,24 @@ fn cell(text: &str) -> String {
             ("li", false) => cell.item(),
             ("li", true) => cell.trim_end(),
             ("br", _) => cell.break_line(),
-            ("strong", false) if closed_later => cell.open_style("**"),
-            ("em", false) if closed_later => cell.open_style("*"),
+            ("strong", false) => cell.open_style("**", written),
+            ("em", false) => cell.open_style("*", written),
             ("strong", true) if open_marker == Some("**") => cell.close_style(),
             ("em", true) if open_marker == Some("*") => cell.close_style(),
-            ("code", false) if closed_later => {
-                let mut close = at + 1;
-                loop {
-                    if let Token::Tag(inner) = &tokens[close]
-                        && inner.closing
-                        && let Some(paired) = slot(inner.name)
-                    {
-                        closers[paired] -= 1;
-                        if inner.name == "code" {
-                            cell.code(&decode_entities(&text[tag.range.end..inner.range.start]));
-                            break;
-                        }
-                    }
-                    close += 1;
+            ("code", false) if next_code_close[at].is_some() => {
+                let close = next_code_close[at].unwrap_or(at);
+                if let Token::Tag(end) = &tokens[close] {
+                    cell.code(&decode_entities(&text[tag.range.end..end.range.start]));
                 }
                 at = close + 1;
                 continue;
             }
-            _ => cell.text(&text[tag.range.clone()]),
+            _ => cell.text(written),
         }
         at += 1;
     }
     let padding = &text[text.trim_end_matches([' ', '\t']).len()..];
-    cell.finish() + padding
+    cell.finish(text) + padding
 }
 
 /// `text` with its character references decoded: the common named ones and numeric ones.
@@ -384,7 +405,7 @@ fn decode_entities(text: &str) -> String {
 
 /// The character the reference at the start of `text` (`&…;`) stands for, and its length.
 fn entity(text: &str) -> Option<(char, usize)> {
-    let end = text[1..].find(';').filter(|&end| end <= 10)?;
+    let end = text[1..].char_indices().take(12).find(|&(_, c)| c == ';')?.0;
     let name = &text[1..1 + end];
     let c = match name {
         "lt" => '<',
@@ -469,8 +490,36 @@ mod tests {
     }
 
     #[test]
-    fn empty_spans_draw_nothing() {
-        assert_eq!(rewritten("a<strong></strong>b<code></code>c<em> </em> d"), "abc d");
+    fn empty_spans_draw_nothing_but_keep_their_sides_apart() {
+        assert_eq!(rewritten("a<strong></strong>b<code></code>c"), format!("a{JOIN}bc"));
+        assert_eq!(rewritten("[click]<em></em>(https://tally.test)"), format!("[click]{JOIN}(https://tally.test)"));
+    }
+
+    #[test]
+    fn a_space_just_inside_a_span_goes_before_it() {
+        assert_eq!(rewritten("Hello<strong> world</strong>!"), "Hello **world**!");
+    }
+
+    #[test]
+    fn an_opener_left_unclosed_stays_as_written() {
+        assert_eq!(rewritten("<strong><strong>text</strong>"), format!("<strong>{JOIN}**text**"));
+        assert_eq!(rewritten("<em>open <strong>x</strong>"), "<em>open **x**");
+    }
+
+    #[test]
+    fn code_keeps_its_cell_and_row() {
+        assert_eq!(rewritten("<code>a&#124;b&#10;# c</code>"), "`a\\|b # c`");
+    }
+
+    #[test]
+    fn a_space_a_backslash_escapes_is_kept() {
+        assert_eq!(rewritten(r"<li>x\ </li><code>&lt;lead:x&gt;</code>"), r"• x\ `<lead:x>`");
+    }
+
+    #[test]
+    fn deep_nesting_indents_only_so_far() {
+        let deep = format!("{}<li>x</li>", "<ul>".repeat(40));
+        assert_eq!(rewritten(&deep), format!("{}• x", INDENT.repeat(MAX_INDENT)));
     }
 
     #[test]
@@ -491,6 +540,7 @@ mod tests {
             "`<li>code</li>`",
             r"\<li>",
             "<strong>`</strong>`",
+            r#"<x-note title="<br>">"#,
         ] {
             assert_eq!(rewritten(kept), kept);
         }
@@ -525,6 +575,7 @@ mod tests {
     fn a_table_in_a_quote_and_a_row_without_pipes_are_cells_too() {
         assert_eq!(lists_in_cells("> | a | b |\n> |---|---|\n> | x<br>y | z |\n"), format!("> | a | b |\n> |---|---|\n> | x{B}y | z |\n"));
         assert_eq!(lists_in_cells("a | b\n--|--\nx<br>y | z\n"), format!("a | b\n--|--\nx{B}y | z\n"));
+        assert_eq!(lists_in_cells("a | b\n--|--\n<br># not a heading | z\n"), "a | b\n--|--\n\\# not a heading | z\n");
     }
 
     #[test]
