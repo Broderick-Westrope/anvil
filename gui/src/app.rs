@@ -21,7 +21,7 @@ use crate::home;
 use crate::live::{self, Follow, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::notify::{self, Alerts, Notifier};
-use crate::palette::Overlays;
+use crate::palette::{Overlay, Overlays};
 use crate::theme;
 use crate::transcript::Receipt;
 use crate::ui;
@@ -523,12 +523,15 @@ impl State {
         None
     }
 
-    /// Opens or closes the cost popover; opening reads the cost again.
+    /// Opens the cost popover, closing any other overlay, or closes it; opening reads the cost
+    /// again.
     pub fn toggle_cost(&mut self) {
-        self.overlays.cost_open = !self.overlays.cost_open;
-        if self.overlays.cost_open {
-            self.usage_asked = None;
+        if self.overlays.is_open(Overlay::Cost) {
+            self.overlays.close(Overlay::Cost);
+            return;
         }
+        self.overlays.open(Overlay::Cost);
+        self.usage_asked = None;
     }
 }
 
@@ -687,7 +690,7 @@ pub fn spec() -> AppSpec<State> {
             ("answer-held", answer_held),
             ("cost", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.overlays.cost_open = true;
+                s.overlays.open(Overlay::Cost);
             }),
             ("palette", |s| palette(s, Some(Target::Lead("lead-lint".into())), "re")),
             ("palette-steer", |s| {
@@ -829,6 +832,7 @@ pub fn app() -> App<State> {
 mod tests {
     use super::*;
     use crate::actions::Call;
+    use crate::palette::Overlay;
     use rune::{Env, Key, KeyEvent, Mods};
     use serde_json::json;
 
@@ -961,7 +965,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.overlays.cost_open && rt.find("cost-popover").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Cost) && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
         for want in [
             "Cost today",
@@ -978,12 +982,12 @@ mod tests {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.overlays.cost_open && rt.find("cost-popover").is_none());
+        assert!(!rt.state.overlays.is_open(Overlay::Cost) && rt.find("cost-popover").is_none());
         rt.click("cost");
         rt.frame(1.0 / 60.0);
         rt.click("row-lead-lead-docs");
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.overlays.cost_open, "a click outside closes it");
+        assert!(!rt.state.overlays.is_open(Overlay::Cost), "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
     }
 

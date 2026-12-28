@@ -446,6 +446,7 @@ mod tests {
         use crate::app::{State, spec};
         use crate::chat::{ChiefNews, Line, Role};
         use crate::model::{Target, Update};
+        use crate::palette::Overlay;
 
         fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
@@ -716,7 +717,7 @@ mod tests {
             say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
             select(&mut rt, "chief-line-c1/", "Cap", "Cap");
             assert!(quote_button(&rt).is_some());
-            let opens: [fn(&mut State); 2] = [|s| s.overlays.keys_open = true, |s| s.overlays.cost_open = true];
+            let opens: [fn(&mut State); 2] = [|s| s.overlays.open(Overlay::Keys), |s| s.overlays.open(Overlay::Cost)];
             for open in opens {
                 covered(&mut rt, open);
                 escape(&mut rt);

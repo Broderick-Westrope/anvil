@@ -441,6 +441,7 @@ mod tests {
     use crate::chat::{ChiefNews, Role};
     use crate::live::Sessions;
     use crate::model::Update;
+    use crate::palette::Overlay;
     use crate::wire::StreamMsg;
 
     fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
@@ -663,9 +664,9 @@ mod tests {
         assert_eq!(rt.state.composer.text, "see **docs**");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
         assert_eq!(rt.state.composer.text, "see **[docs]()**");
-        assert!(!rt.state.overlays.palette.open, "a selection takes ⌘K");
+        assert!(!rt.state.overlays.is_open(Overlay::Palette), "a selection takes ⌘K");
         press(&mut rt, Key::Command('k'), Mods { cmd: true, ..Mods::default() });
-        assert!(rt.state.overlays.palette.open, "with nothing selected ⌘K is the palette");
+        assert!(rt.state.overlays.is_open(Overlay::Palette), "with nothing selected ⌘K is the palette");
     }
 
     fn screenshot() -> ClipboardContent {

@@ -7,6 +7,7 @@ use super::fit::{clipped, prose};
 use super::shell::{modal, scrim};
 use crate::app::State;
 use crate::decide::KEYMAP;
+use crate::palette::Overlay;
 use crate::palette::{Entry, Glyph, mode_word};
 use crate::theme::{self, Palette, sans, serif};
 
@@ -67,7 +68,7 @@ fn entry(index: usize, e: &Entry, on: bool, p: &Palette) -> El {
 
 /// The palette over a scrim, its top at 12% of the window as the mock's `#overlay`.
 pub fn overlay(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.overlays.palette.open {
+    if !s.overlays.is_open(Overlay::Palette) {
         return None;
     }
     let w = 640.0f32.min(width * 0.92);
@@ -165,7 +166,7 @@ fn key_group(title: &str, keys: &[(&str, &str)], p: &Palette) -> El {
 
 /// The keys overlay (`?`): every key the window acts on, in the mock's two columns.
 pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.overlays.keys_open {
+    if !s.overlays.is_open(Overlay::Keys) {
         return None;
     }
     let w = 680.0f32.min(width * 0.94);
@@ -191,5 +192,5 @@ pub fn keys(s: &State, width: f32, height: f32, p: &Palette) -> Option<[El; 2]> 
         .pb(32.0)
         .child(head)
         .child(col().key("keys-body").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec::default()).child(body));
-    Some([scrim("keys-scrim", p, |s: &mut State| s.overlays.keys_open = false), card])
+    Some([scrim("keys-scrim", p, |s: &mut State| s.overlays.close(Overlay::Keys)), card])
 }

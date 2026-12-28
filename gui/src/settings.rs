@@ -4,22 +4,22 @@
 use rune::{Key, KeyEvent, Tx};
 
 use crate::app::State;
+use crate::palette::Overlay;
 
 impl State {
     /// ⌘, (or the palette's Settings): opens the panel, closing any other overlay, or closes it.
     /// Nothing counts as seen while it is open.
     pub fn toggle_settings(&mut self) {
-        if self.overlays.settings_open {
+        if self.overlays.is_open(Overlay::Settings) {
             self.close_settings();
             return;
         }
-        self.overlays.close_all();
         self.blur_fields();
-        self.overlays.settings_open = true;
+        self.overlays.open(Overlay::Settings);
     }
 
     pub fn close_settings(&mut self) {
-        self.overlays.settings_open = false;
+        self.overlays.close(Overlay::Settings);
     }
 
     /// The window's keys while the panel is open: `esc` closes it, `z` takes back a held send,
@@ -47,6 +47,7 @@ mod tests {
 
     use crate::app::{State, hooks, spec};
     use crate::model::Target;
+    use crate::palette::Overlay;
     use crate::sizing::{self, Column};
 
     fn runtime(window: (f32, f32)) -> rune::Runtime<State> {
@@ -88,7 +89,7 @@ mod tests {
     fn command_comma_opens_settings_and_esc_command_comma_or_a_click_outside_closes_it() {
         let mut rt = runtime((1440.0, 900.0));
         cmd(&mut rt, ',');
-        assert!(rt.state.overlays.settings_open && rt.find("settings").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Settings) && rt.find("settings").is_some());
         assert!(rt.state.overlays.any_open(), "nothing is seen under it");
         let texts = texts(&rt);
         for want in ["Settings", "Text size", "Reading column", "Normal", "Full width", "100%"] {
@@ -97,16 +98,16 @@ mod tests {
         press(&mut rt, Key::Text("y".into()));
         assert!(rt.state.actions.pending().is_empty(), "keys under the panel don't act");
         cmd(&mut rt, ',');
-        assert!(!rt.state.overlays.settings_open && rt.find("settings").is_none(), "⌘, again closes it");
+        assert!(!rt.state.overlays.is_open(Overlay::Settings) && rt.find("settings").is_none(), "⌘, again closes it");
         cmd(&mut rt, ',');
         press(&mut rt, Key::Escape);
-        assert!(!rt.state.overlays.settings_open);
+        assert!(!rt.state.overlays.is_open(Overlay::Settings));
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "esc only closes it");
         cmd(&mut rt, ',');
         rt.pointer_down(40.0, 860.0);
         rt.pointer_up(40.0, 860.0);
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.overlays.settings_open, "a click outside closes it");
+        assert!(!rt.state.overlays.is_open(Overlay::Settings), "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "and lands on nothing under it");
     }
 
@@ -119,13 +120,16 @@ mod tests {
         press(&mut rt, Key::Text("h".into()));
         assert_eq!(rt.state.composer.text, "h");
         cmd(&mut rt, ',');
-        assert!(rt.state.overlays.settings_open, "from the composer");
+        assert!(rt.state.overlays.is_open(Overlay::Settings), "from the composer");
         press(&mut rt, Key::Text("i".into()));
         assert_eq!(rt.state.composer.text, "h", "and keys go nowhere behind it");
         cmd(&mut rt, 'k');
-        assert!(rt.state.overlays.palette.open && !rt.state.overlays.settings_open, "⌘K swaps it for the palette");
+        assert!(
+            rt.state.overlays.is_open(Overlay::Palette) && !rt.state.overlays.is_open(Overlay::Settings),
+            "⌘K swaps it for the palette"
+        );
         cmd(&mut rt, ',');
-        assert!(rt.state.overlays.settings_open && !rt.state.overlays.palette.open, "and ⌘, back");
+        assert!(rt.state.overlays.is_open(Overlay::Settings) && !rt.state.overlays.is_open(Overlay::Palette), "and ⌘, back");
     }
 
     #[test]
@@ -148,7 +152,7 @@ mod tests {
         cmd(&mut rt, '-');
         cmd(&mut rt, '0');
         assert_eq!(rt.state.sizes.zoom, 1.0, "⌘- and ⌘0 too");
-        assert!(rt.state.overlays.settings_open, "and leave it open");
+        assert!(rt.state.overlays.is_open(Overlay::Settings), "and leave it open");
     }
 
     #[test]
@@ -176,7 +180,7 @@ mod tests {
         assert!(rt.state.actions.notice().is_none(), "the panel shows it, so nothing toasts");
         click(&mut rt, "settings-column-normal");
         assert_eq!(rt.state.sizes.column, Column::Normal);
-        assert!(rt.state.overlays.settings_open);
+        assert!(rt.state.overlays.is_open(Overlay::Settings));
     }
 
     #[test]
@@ -206,7 +210,7 @@ mod tests {
         }
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.sizes.column, Column::Full, "Tab reaches the column");
-        assert!(rt.state.overlays.settings_open);
+        assert!(rt.state.overlays.is_open(Overlay::Settings));
     }
 
     #[test]
@@ -242,7 +246,7 @@ mod tests {
         press(&mut rt, Key::Text("y".into()));
         assert_eq!(rt.state.actions.pending().len(), 1);
         cmd(&mut rt, ',');
-        assert!(rt.state.overlays.settings_open && rt.find("toast-undo").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Settings) && rt.find("toast-undo").is_some());
         rt
     }
 
@@ -252,7 +256,7 @@ mod tests {
         press(&mut rt, Key::Text("z".into()));
         assert!(rt.state.actions.pending().is_empty(), "z undid it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        assert!(rt.state.overlays.settings_open, "and left the panel open");
+        assert!(rt.state.overlays.is_open(Overlay::Settings), "and left the panel open");
         rt.frame(6.0);
         assert!(rt.state.actions.captured().is_empty());
         press(&mut rt, Key::Text("z".into()));
@@ -265,7 +269,7 @@ mod tests {
         click(&mut rt, "toast-undo");
         assert!(rt.state.actions.pending().is_empty(), "Undo undid it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)));
-        assert!(rt.state.overlays.settings_open, "and left the panel open");
+        assert!(rt.state.overlays.is_open(Overlay::Settings), "and left the panel open");
         rt.frame(6.0);
         assert!(rt.state.actions.captured().is_empty());
     }
@@ -277,6 +281,6 @@ mod tests {
         assert_eq!(entries, [("Settings".to_string(), "⌘,".to_string())]);
         rt.update(|s: &mut State, tx: &mut rune::Tx| s.run_command(crate::palette::Command::Settings, tx));
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.overlays.settings_open && rt.find("settings").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Settings) && rt.find("settings").is_some());
     }
 }

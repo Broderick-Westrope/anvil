@@ -6,6 +6,7 @@ use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 use super::fit::clipped;
 use crate::app::State;
 use crate::model::{self, CostRow};
+use crate::palette::Overlay;
 use crate::theme::{Palette, sans};
 
 /// An amount to two places, never `-0.00`: anything that rounds to zero is `0.00`.
@@ -36,7 +37,7 @@ pub fn button(s: &State, amount: Option<String>, word: bool, p: &Palette) -> Opt
         .help("Cost today, by chief and lead")
         .child(rich(line, vec![number]).font(sans(13.0, 400.0)).color(p.ink3))
         .on_press(super::guard(|s: &mut State, _: &mut rune::Tx| s.toggle_cost()));
-    if s.overlays.cost_open {
+    if s.overlays.is_open(Overlay::Cost) {
         out = out.fill(p.hover);
     }
     Some(out)
@@ -69,7 +70,7 @@ const TOP: f32 = 44.0;
 /// The popover under the button, over a scrim that closes it on a click outside, no taller than
 /// the window's `height` leaves it: its list scrolls instead.
 pub fn popover(s: &State, height: f32, p: &Palette) -> Option<[El; 2]> {
-    if !s.overlays.cost_open {
+    if !s.overlays.is_open(Overlay::Cost) {
         return None;
     }
     let today = model::cost_today(&s.model)?;
@@ -103,7 +104,7 @@ pub fn popover(s: &State, height: f32, p: &Palette) -> Option<[El; 2]> {
         .child(col().key("cost-list").w_full().max_h(320.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(rows))
         .child(el().h(1.0).mx(4.0).mt(8.0).fill(p.line))
         .child(total);
-    Some([super::shell::cover("cost-scrim", |s| s.overlays.cost_open = false), card])
+    Some([super::shell::cover("cost-scrim", |s| s.overlays.close(Overlay::Cost)), card])
 }
 
 #[cfg(test)]

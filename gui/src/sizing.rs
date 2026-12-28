@@ -6,6 +6,7 @@ use std::cell::Cell;
 use rune::{Key, KeyEvent, Tx};
 
 use crate::app::State;
+use crate::palette::Overlay;
 
 pub const ZOOMS: [f32; 8] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 pub const ZOOM_MIN: f32 = ZOOMS[0];
@@ -137,7 +138,7 @@ impl State {
     /// panel is open to show it.
     fn zoom_changed(&mut self) {
         self.save_sizes();
-        if self.overlays.settings_open {
+        if self.overlays.is_open(Overlay::Settings) {
             return;
         }
         let (chosen, shown) = (percent(self.sizes.zoom), percent(self.sizes.shown_zoom()));
@@ -149,7 +150,7 @@ impl State {
     pub fn set_column(&mut self, column: Column) {
         self.sizes.column = column;
         self.save_sizes();
-        if self.overlays.settings_open {
+        if self.overlays.is_open(Overlay::Settings) {
             return;
         }
         let words = match column {

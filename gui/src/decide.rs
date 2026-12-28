@@ -10,6 +10,7 @@ use crate::actions::{self, Call, Hold, Ink, SendKind};
 use crate::api::DisplayState;
 use crate::app::{Mode, State};
 use crate::model::{self, Target};
+use crate::palette::Overlay;
 
 impl State {
     /// Selects `target` with a fresh dock; selecting what is already selected keeps its dock.
@@ -334,23 +335,23 @@ impl State {
         if tx.key_repeat() && !repeatable(&ev.key) {
             return false;
         }
-        if self.overlays.palette.open {
+        if self.overlays.is_open(Overlay::Palette) {
             if ev.key == Key::Escape {
                 self.close_palette();
             }
             return true;
         }
-        if self.overlays.settings_open {
+        if self.overlays.is_open(Overlay::Settings) {
             return self.settings_key(ev, tx);
         }
-        if self.overlays.keys_open {
+        if self.overlays.is_open(Overlay::Keys) {
             if ev.key == Key::Escape || ev.key == Key::Text("?".into()) {
-                self.overlays.keys_open = false;
+                self.overlays.close(Overlay::Keys);
             }
             return true;
         }
-        if ev.key == Key::Escape && self.overlays.cost_open {
-            self.overlays.cost_open = false;
+        if ev.key == Key::Escape && self.overlays.is_open(Overlay::Cost) {
+            self.overlays.close(Overlay::Cost);
             return true;
         }
         if ev.key == Key::Escape && self.chief_open {
@@ -466,8 +467,7 @@ pub const KEYMAP: &[(&str, &[(&str, &str)])] = &[
 impl State {
     /// `?`: the keys overlay. Nothing counts as seen while it is open.
     pub fn open_keys(&mut self) {
-        self.overlays.close_all();
-        self.overlays.keys_open = true;
+        self.overlays.open(Overlay::Keys);
     }
 }
 
@@ -492,6 +492,7 @@ mod tests {
 
     use super::*;
     use crate::app::spec;
+    use crate::palette::Overlay;
 
     /// Every printable key `State::key` acts on in some state: home and each kind of row.
     fn handled_keys() -> BTreeSet<String> {
@@ -550,7 +551,7 @@ mod tests {
         rt.frame(0.0);
         rt.key(KeyEvent { key: Key::Command('k'), mods: Mods { cmd: true, ..Mods::default() } });
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.overlays.palette.open, "⌘K opens the palette");
+        assert!(rt.state.overlays.is_open(Overlay::Palette), "⌘K opens the palette");
         let cmd = Mods { cmd: true, ..Mods::default() };
         for (key, want) in [('=', 1.1), ('-', 1.0), ('=', 1.1), ('0', 1.0)] {
             rt.key(KeyEvent { key: Key::Command(key), mods: cmd });
@@ -570,7 +571,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         };
         press(&mut rt, Key::Text("?".into()));
-        assert!(rt.state.overlays.keys_open && rt.find("keys").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Keys) && rt.find("keys").is_some());
         let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
         for want in ["Keys", "Move", "Decide", "Review", "Chief and app", "j k", "⌘K", "follow up on a permission"] {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
@@ -580,15 +581,15 @@ mod tests {
         rt.frame(1.5);
         assert!(!rt.state.actions.reads().iter().any(|c| c.method == "lead.mark_viewed"), "nothing is seen under it");
         press(&mut rt, Key::Text("?".into()));
-        assert!(!rt.state.overlays.keys_open && rt.find("keys").is_none());
+        assert!(!rt.state.overlays.is_open(Overlay::Keys) && rt.find("keys").is_none());
         press(&mut rt, Key::Text("?".into()));
         press(&mut rt, Key::Escape);
-        assert!(!rt.state.overlays.keys_open);
+        assert!(!rt.state.overlays.is_open(Overlay::Keys));
         assert_eq!(rt.state.selected, Some(Target::Lead("lead-lint".into())), "esc only closes it");
         press(&mut rt, Key::Text("?".into()));
         rt.pointer_down(40.0, 860.0);
         rt.pointer_up(40.0, 860.0);
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.overlays.keys_open, "a click outside closes it");
+        assert!(!rt.state.overlays.is_open(Overlay::Keys), "a click outside closes it");
     }
 }
