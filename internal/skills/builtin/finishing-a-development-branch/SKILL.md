@@ -71,10 +71,10 @@ The user chose this up front, so a failing check is yours to fix and push again 
 1. Push and open the PR as in Option 2, and start a CI watcher as described in `<ci_checks>`.
 2. When a check fails, read only the failing log, fix the cause in `$path`, run the same check locally, commit, push, and watch again. Repeat until every check passes.
 3. Merge with the method the repository allows (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`), for example `gh pr merge <number> --repo <owner>/<repo> --squash`, run as a command of its own: naming the repository lets permission rules and hooks tell whose it is. If the merge is blocked only by required reviews (`gh pr view <number> --json reviewDecision,mergeStateStatus` shows `reviewDecision` `REVIEW_REQUIRED` and `mergeStateStatus` `BLOCKED` with every check passing), stop here: report the PR as green and waiting for review, and keep the worktree. Never bypass a required review with `--admin`.
-4. With several branches, land them one at a time. After each merge, rebase the next onto the new base, rerun its tests and linters locally, `git push --force-with-lease`, and watch its CI again, since the base it was checked against has changed.
+4. With several branches, land them one at a time. After each merge, rebase the next onto the new base, rerun its tests and linters locally, `git push --force-with-lease`, and watch its CI again, since the base it was checked against has changed. If a permission rule blocks the force-push, stop landing there and hand the user the exact command.
 5. Fast-forward the root worktree: `git -C "$root" pull --ff-only`.
 6. Install: run the install step the repository's memory file names. If it names none, skip this and say so.
-7. Clean up: `cd "$root" && wtp remove <branch>`, then `git push origin --delete <branch>` unless GitHub already deleted it. If `wtp remove` refuses because a squash-merged branch looks unmerged, check `gh pr view <number> --json state` says `MERGED` before using `--force-branch`.
+7. Clean up: `cd "$root" && wtp remove <branch>`, then `git push origin --delete <branch>` unless GitHub already deleted it (if a permission rule blocks it, leave the remote branch and say so). If `wtp remove` refuses because a squash-merged branch looks unmerged, check `gh pr view <number> --json state` says `MERGED` before using `--force-branch`.
 
 Report each merged PR's URL, what was installed, and every fix pushed to get CI green.
 

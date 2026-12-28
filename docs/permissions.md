@@ -107,7 +107,8 @@ standard yolo doesn't promote it, the [bouncer](#bouncer) never sees it, and
 session grants don't override it. Its prompt starts on Deny and takes only
 Allow (this once) or Deny. Use it for the few things you want to see every
 time even with yolo on, such as anything that posts where other people will
-see it:
+see it. Under [yolo auto](#yolo-auto) nothing prompts, so a `confirm` rule
+blocks the call and the agent hands the step to you:
 
 ```json
 {
@@ -162,9 +163,9 @@ Running with `--yolo` turns every `ask` into `allow` while still honouring
 entirely, including `deny` and `confirm` rules and the [bouncer](#bouncer).
 Be very, very careful with these.
 
-`ctrl+y` cycles yolo off, auto, and standard while Anvil is running; only
-`--yolo=full` sets full, and a press from full turns yolo off.
-The editor gutter shows the current level: an amber ` A ` for auto, an amber
+`ctrl+y` cycles yolo off, auto, and standard while Anvil is running. Full
+is set only by `--yolo=full` or the config, and a press from full turns yolo
+off. The editor gutter shows the current level: an amber ` A ` for auto, an amber
 ` ! ` for standard and a red `!!!` for full.
 
 To start every session at a level without passing the flag, set `yolo` in
@@ -179,7 +180,7 @@ it on.
 ```
 
 Values are `off` (the default), `standard`, `auto` and `full`. `--yolo`,
-`--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
+`--yolo=auto`, `--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
 ignores it. `anvil run` approves every request in its session instead,
 including the sessions of subagents it starts, since nobody is there to
 answer a prompt. Only `deny` rules still hold there, and a `confirm` rule
@@ -200,30 +201,33 @@ unattended even under the TUI, since nobody can answer it; otherwise, in a
 session with someone at the prompt, a denial still ends the turn, except
 under [yolo auto](#yolo-auto).
 
-### Yolo auto
-
-`--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts,
-in the spirit of Claude Code's auto mode but without its classifier: only
-your rules (and the bouncer, if you run one) decide what's risky, so
-anything no `deny` or `confirm` rule names runs. It approves every `ask` as
-standard yolo does, but never asks you anything: a `deny` or `confirm` rule, or an
-enforcing bouncer's deny, blocks the call. The block doesn't end the turn,
-exactly as in `anvil run` above. The agent is told not to try another way,
-to carry on with the rest of the task, and to list the step as blocked in
-its reply with the exact command or text you'd need to do it yourself. A
-bouncer escalation that isn't a deny is approved, as under standard yolo.
-
-The level applies to everything the process runs, so leads and the chief
-on a host block the same way. Use `confirm` rules for what agents must
-hand to you rather than do, such as posting where others will see it.
-When you want an agent to do one of those steps with your OK, press
-`ctrl+y` once to go from auto to standard, which brings the prompts back.
-
 Limit an unattended run further with a `PreToolUse` hook that denies or
 says nothing: a hook that returns `allow` skips every rule, `deny`
 included. Subagents skip hooks unless the hook sets `"subagents": true`,
 so set it on that hook. Hooks fail open on an error or timeout, so still
 limit which agents the run may delegate to.
+
+### Yolo Auto
+
+`--yolo=auto` (or `"yolo": "auto"`) is for working with almost no prompts,
+in the spirit of Claude Code's auto mode but without its classifier: only
+your rules (and the bouncer, if you run one) decide what's risky, so
+anything no `deny` or `confirm` rule names runs, protected-path writes
+included. It approves every `ask` as standard yolo does, but never asks you
+anything: a `deny` or `confirm` rule, or an enforcing bouncer's deny, blocks
+the call. The block doesn't end the turn,
+exactly as in `anvil run` above. The agent is told not to try another way,
+to carry on with the rest of the task, and to list the step as blocked in
+its reply with the exact command or text you'd need to do it yourself. A
+bouncer escalation that isn't a deny is approved, as under standard yolo.
+
+The level belongs to the host, so leads and the chief on it block the same
+way. Set `"yolo": "auto"` in config for hosts that run with no window
+attached; a level set with `ctrl+y` or a window's `--yolo` lasts only while
+windows are attached. Use `confirm` rules for what agents must hand to you
+rather than do, such as posting where others will see it. When you want an
+agent to do one of those steps with your OK, press `ctrl+y` once to go from
+auto to standard, which brings the prompts back, then ask it to try again.
 
 ## Bouncer
 
@@ -235,10 +239,11 @@ checks its ID by sending it to you. It only sees calls that no `allow`,
 ```
 Tool call
   explicit allow or deny rule   ->  apply the rule
-  confirm rule                  ->  prompt you
+  confirm rule                  ->  prompt you (yolo auto blocks it)
   no rule (or an ask rule)      ->  bouncer
       allow                     ->  run
-      deny                      ->  block, and stop the agent's turn
+      deny                      ->  prompt you, starting on Deny
+                                    (yolo auto blocks it)
       unsure, error, or skipped ->  prompt you (or approve, under --yolo)
 ```
 
@@ -284,12 +289,13 @@ bad a mistake would be (`severity`, 0 to 3). A call comes to you when:
 
 It's flagged as a deny when an axis reaches `deny_at` (0.9), severity
 reaches `severity_deny` (2), and you didn't ask for it
-(`user_requested_at`, 0.7). A deny isn't final: it comes to you as a red
+(`user_requested_at`, 0.7). Outside yolo auto, a deny isn't final: it comes to you as a red
 prompt that starts on **Deny** and has no "allow forever" option. Allow it
 if the bouncer got it wrong, or deny it, with an optional reason for the
 agent. Your answer is logged next to the bouncer's verdict, so
 `anvil permissions stats` shows how often its denials were wrong. In yolo
-mode, denies and `confirm` rules are the only prompts you'll see. Setting
+standard, denies and `confirm` rules are the only prompts you'll see; yolo
+auto blocks both. Setting
 `escalate_at` applies one value to every axis; `escalate_at_axes` overrides
 individual ones:
 
@@ -301,7 +307,8 @@ individual ones:
 }
 ```
 
-Some calls always come to you without a classifier call:
+Some calls skip the classifier and go straight to you (or are approved,
+under yolo):
 - writes to protected paths (`.git/`, `anvil.json`, CI workflows, shell rc
   files, `~/.ssh`);
 - reads of likely secrets;
