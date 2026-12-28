@@ -1,7 +1,8 @@
-//! The shapes several views share: the mock's `.btn` buttons, its wash cards, and the raised
-//! surfaces (`.modal`, the cost popover, the toast) with the layer that closes them.
+//! The shapes several views share: the mock's `.btn` buttons and quiet icon buttons, its wash
+//! cards and chips, a field's edge, and the raised surfaces (`.modal`, the cost popover, the
+//! toast) with the layer that closes them.
 
-use rune::{Color, El, Tx, col, el, row, text};
+use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
 
 use crate::app::State;
 use crate::theme::{self, Palette, sans};
@@ -79,8 +80,29 @@ fn lit(look: ButtonLook, p: &Palette) -> Color {
     }
 }
 
+/// A quiet button: `content` (a glyph or a few words) in `ink3`, lit to `ink` over the hover
+/// fill. Callers size it and say what a press does.
+pub(super) fn quiet_button(key: impl Into<String>, label: impl Into<String>, content: El, p: &Palette) -> El {
+    row().key(key.into()).label(label.into()).radius(6.0).hover_fill(p.hover).hover_group().child(content.color(p.ink3).group_color(p.ink))
+}
+
+/// A [`quiet_button`] that is only a glyph.
+pub(super) fn icon_button(key: impl Into<String>, label: impl Into<String>, glyph: &'static Icon, size: f32, p: &Palette) -> El {
+    quiet_button(key, label, icon(glyph, size), p)
+}
+
 pub(super) fn card(block: El, p: &Palette) -> El {
     block.fill(p.wash).radius(12.0)
+}
+
+/// A wash card at 8pt corners: chips, the Quote button, the dock's reply and follow-up fields.
+pub(super) fn small_card(block: El, p: &Palette) -> El {
+    block.radius(8.0).fill(p.wash)
+}
+
+/// A text field's edge: the line at rest, heavier in `lit` while the field has focus.
+pub(super) fn field_edge(block: El, focused: bool, lit: Color, p: &Palette) -> El {
+    if focused { block.border(1.5, lit) } else { block.border(1.0, p.line) }
 }
 
 /// The window's room below a modal card or popover, so one that would run past it scrolls instead.

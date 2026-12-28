@@ -72,17 +72,13 @@ fn question_bar(s: &State, q: &Question, p: &Palette) -> El {
 
 fn reply_bar(s: &State, p: &Palette) -> El {
     let edit = &s.dock.answer;
-    let border = if edit.focused { (1.5, p.ink3) } else { (1.0, p.line) };
-    let field = col()
+    let field = shell::field_edge(shell::small_card(col(), p), edit.focused, p.ink3, p)
         .key("reply")
         .grow(1.0)
         .min_w(180.0)
         .min_h(40.0)
         .py(9.0)
         .px(14.0 - super::field::OUTSET)
-        .radius(8.0)
-        .fill(p.wash)
-        .border(border.0, border.1)
         .child(super::field::markdown_field(
             text_input(edit, serif(15.0, 400.0).lh(21.75))
                 .key("answer-field")
@@ -163,8 +159,7 @@ fn followup_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn permission_bar(s: &State, p: &Palette) -> El {
     let who = s.selected.as_ref().map(|t| s.handle_of(t)).unwrap_or_default();
     let edit = &s.dock.followup;
-    let border = if edit.focused { (1.5, p.ink3) } else { (1.0, p.line) };
-    let mut field = row()
+    let mut field = shell::field_edge(shell::small_card(row(), p), edit.focused, p.ink3, p)
         .key("followup")
         .w_full()
         .h(38.0)
@@ -172,9 +167,6 @@ fn permission_bar(s: &State, p: &Palette) -> El {
         .pr(4.0)
         .gap(4.0)
         .items_center()
-        .radius(8.0)
-        .fill(p.wash)
-        .border(border.0, border.1)
         .help("Key")
         .help_keys(["f"])
         .help_above()
@@ -254,28 +246,26 @@ pub fn proposal_card(s: &State, q: &Question, live: bool, p: &Palette) -> El {
         _ if q.is_ask() => ("Your answer", "Write your answer to the chief…"),
         _ => ("Your answer", "Write the answer the lead should act on…"),
     };
-    let border = if edit.focused { (1.5, p.accent) } else { (1.0, p.line) };
+    let field = shell::field_edge(col(), edit.focused, p.accent, p);
     card.child(
-        col().w_full().min_h(96.0).py(12.0).px(14.0 - super::field::OUTSET).radius(8.0).fill(p.page).border(border.0, border.1).child(
-            super::field::markdown_field(
-                text_input(edit, serif(18.0, 400.0).lh(27.0))
-                    .key("answer-field")
-                    .label(label)
-                    .placeholder(placeholder, p.ink3)
-                    .color(p.ink)
-                    .caret_color(p.ink)
-                    .w_full()
-                    .return_inserts_newline(true)
-                    .on_edit(|s: &mut State| &mut s.dock.answer)
-                    .on_submit(|s: &mut State, tx: &mut Tx| s.send_answer(tx))
-                    .on_input_key(field_keys),
-                edit,
-                |s| &mut s.dock.answer,
-                14.0,
-                (2, 7),
-                p,
-            ),
-        ),
+        field.w_full().min_h(96.0).py(12.0).px(14.0 - super::field::OUTSET).radius(8.0).fill(p.page).child(super::field::markdown_field(
+            text_input(edit, serif(18.0, 400.0).lh(27.0))
+                .key("answer-field")
+                .label(label)
+                .placeholder(placeholder, p.ink3)
+                .color(p.ink)
+                .caret_color(p.ink)
+                .w_full()
+                .return_inserts_newline(true)
+                .on_edit(|s: &mut State| &mut s.dock.answer)
+                .on_submit(|s: &mut State, tx: &mut Tx| s.send_answer(tx))
+                .on_input_key(field_keys),
+            edit,
+            |s| &mut s.dock.answer,
+            14.0,
+            (2, 7),
+            p,
+        )),
     )
 }
 

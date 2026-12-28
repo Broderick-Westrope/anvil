@@ -34,15 +34,14 @@ pub fn since(s: &State, p: &Palette) -> Option<El> {
                     .child(text("Since you last looked").key("home-title").font(sans(14.0, 600.0).lh(20.0)).color(p.ink))
                     .child(el().grow(1.0))
                     .child(
-                        row()
-                            .key("home-settle-all")
-                            .label("Mark all seen")
-                            .px(8.0)
-                            .radius(6.0)
-                            .hover_fill(p.hover)
-                            .hover_group()
-                            .child(text("Mark all seen").font(sans(12.5, 500.0).lh(20.0)).color(p.ink3).group_color(p.ink))
-                            .on_press(super::guard(|s: &mut State, _: &mut Tx| s.settle_all())),
+                        super::shell::quiet_button(
+                            "home-settle-all",
+                            "Mark all seen",
+                            text("Mark all seen").font(sans(12.5, 500.0).lh(20.0)),
+                            p,
+                        )
+                        .px(8.0)
+                        .on_press(super::guard(|s: &mut State, _: &mut Tx| s.settle_all())),
                     ),
             )
             .child(list)

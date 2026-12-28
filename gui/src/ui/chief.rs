@@ -12,6 +12,7 @@ use rune::{
 
 use super::fit::{clipped, prose};
 use super::sheet::{Look, body, kind_line, kvline, markdown, rendered, subtitle, title};
+use super::shell::{self, field_edge, icon_button};
 use crate::api::Question;
 use crate::app::State;
 use crate::attachments;
@@ -55,17 +56,11 @@ pub fn overlay(s: &State, width: f32, toast_spacer: Option<El>, p: &Palette) -> 
         .child(text("Chief").font(serif(19.0, 600.0).tracking(-0.19)).color(p.ink))
         .child(el().grow(1.0))
         .child(
-            row()
-                .key("chief-close")
-                .label("Close chief")
+            icon_button("chief-close", "Close chief", &theme::PANEL, 16.0, p)
                 .h(28.0)
                 .px(8.0)
                 .items_center()
-                .radius(6.0)
-                .hover_fill(p.hover)
-                .hover_group()
                 .help("Close chief (\\ or esc)")
-                .child(icon(&theme::PANEL, 16.0).color(p.ink3).group_color(p.ink))
                 .on_press(super::guard(|s: &mut State, _: &mut Tx| s.toggle_chief())),
         );
     Some(
@@ -438,7 +433,7 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
         Source::Sheet(_) | Source::Today => "Quote to the chief",
     };
     Some(
-        row()
+        shell::small_card(row(), p)
             .key("chief-quote")
             .role("button")
             .label(label)
@@ -448,8 +443,6 @@ pub fn quote_button(s: &State, cx: &mut Cx<State>, width: f32, p: &Palette) -> O
             .h(QUOTE_H)
             .justify_center()
             .items_center()
-            .fill(p.wash)
-            .radius(8.0)
             .border(1.0, theme::rgb(0xffffff).alpha(0.07))
             .shadow(4.0, 16.0, theme::rgb(0x000000).alpha(0.45))
             .hover_group()
@@ -488,16 +481,11 @@ fn composer(s: &State, p: &Palette) -> El {
         out = out.child(queued);
     }
     let focused = s.composer.focused || s.drop_over;
-    let mut card = col()
-        .key("chief-box")
-        .w_full()
-        .radius(12.0)
-        .fill(p.field)
-        .border(if focused { 1.5 } else { 1.0 }, if focused { p.ink3 } else { p.line })
-        .pt(8.0);
+    let card = col().key("chief-box").w_full().radius(12.0).fill(p.field).pt(8.0);
+    let mut card = field_edge(card, focused, p.ink3, p);
     if let Some(attach) = &s.attach {
         card = card.child(
-            row()
+            shell::small_card(row(), p)
                 .key("chief-chip")
                 .mx(12.0)
                 .my(4.0)
@@ -506,20 +494,12 @@ fn composer(s: &State, p: &Palette) -> El {
                 .pr(6.0)
                 .gap(8.0)
                 .items_center()
-                .radius(8.0)
-                .fill(p.wash)
                 .child(text(attach.handle.clone()).key("chief-chip/handle").font(sans(12.5, 600.0)).color(p.ink).truncate())
                 .child(text(attach.kind.clone()).key("chief-chip/kind").font(sans(12.5, 400.0)).color(p.ink3).truncate())
                 .child(clipped(text(attach.snippet.clone()).key("chief-chip/snippet").font(serif(14.0, 400.0).italic()).color(p.ink2)))
                 .child(
-                    row()
-                        .key("chief-chip-remove")
-                        .label("Remove quote")
+                    icon_button("chief-chip-remove", "Remove quote", &theme::X, 14.0, p)
                         .padding(4.0)
-                        .radius(6.0)
-                        .hover_fill(p.hover)
-                        .hover_group()
-                        .child(icon(&theme::X, 14.0).color(p.ink3).group_color(p.ink))
                         .on_press(super::guard(|s: &mut State, _: &mut Tx| s.attach = None)),
                 ),
         );
@@ -570,7 +550,7 @@ fn tray(s: &State, p: &Palette) -> El {
     let mut chips = row().key("chief-tray/chips").w_full().gap(8.0).flex_wrap();
     for held in &s.tray.items {
         let key = format!("chief-tray/{}", held.id);
-        let mut chip = row()
+        let mut chip = shell::small_card(row(), p)
             .key(key.clone())
             .label(held.file.name.clone())
             .help(held.file.path.clone())
@@ -578,9 +558,7 @@ fn tray(s: &State, p: &Palette) -> El {
             .padding(4.0)
             .pr(6.0)
             .gap(8.0)
-            .items_center()
-            .radius(8.0)
-            .fill(p.wash);
+            .items_center();
         chip = match held.thumb.as_ref().filter(|thumb| thumb.error().is_none()) {
             Some(thumb) => chip.child(
                 el().key(format!("{key}/thumb"))
@@ -600,14 +578,8 @@ fn tray(s: &State, p: &Palette) -> El {
         };
         let id = held.id;
         chip = chip.child(
-            row()
-                .key(format!("{key}/remove"))
-                .label(format!("Remove {}", held.file.name))
+            icon_button(format!("{key}/remove"), format!("Remove {}", held.file.name), &theme::X, 14.0, p)
                 .padding(4.0)
-                .radius(6.0)
-                .hover_fill(p.hover)
-                .hover_group()
-                .child(icon(&theme::X, 14.0).color(p.ink3).group_color(p.ink))
                 .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.tray.remove(id))),
         );
         chips = chips.child(chip);
