@@ -151,7 +151,7 @@ fn escape_line(line: &str) -> String {
                 run += 1;
             }
             code = match code {
-                None if closes_later(line, at + run, run) => Some(run),
+                None if closing_run(line, at + run, run).is_some() => Some(run),
                 Some(open) if open == run => None,
                 other => other,
             };
@@ -166,9 +166,9 @@ fn escape_line(line: &str) -> String {
     out
 }
 
-/// Whether a run of exactly `run` backticks follows `from` on `line`, closing an inline code
-/// span; without one, the opening run is literal text.
-fn closes_later(line: &str, from: usize, run: usize) -> bool {
+/// The end of the first run of exactly `run` backticks after `from` on `line`, which closes an
+/// inline code span; without one, the opening run is literal text.
+pub(crate) fn closing_run(line: &str, from: usize, run: usize) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut at = from;
     while at < bytes.len() {
@@ -181,10 +181,10 @@ fn closes_later(line: &str, from: usize, run: usize) -> bool {
             at += 1;
         }
         if at - start == run {
-            return true;
+            return Some(at);
         }
     }
-    false
+    None
 }
 
 fn under(path: &str, dir: &str) -> bool {
