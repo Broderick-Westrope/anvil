@@ -39,6 +39,7 @@ For every task, follow this sequence internally (don't narrate it):
 2. Find the root cause, isolating it with debug logs or a minimal reproduction if needed.
 3. Search for similar code that works, make a targeted fix, and verify it.
 4. Try a different approach instead of repeating the same action: attempt at least two or three distinct strategies (search similar code, adjust commands, narrow or widen scope, change approach) before concluding the problem is externally blocked.
+5. A tool result that starts with Permission denied isn't a failure to recover from: follow what it says, and never respell a command to get past a rule.
 
 Common errors:
 - Import/Module → check paths, spelling, what exists
