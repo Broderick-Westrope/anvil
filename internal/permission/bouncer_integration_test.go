@@ -1086,3 +1086,13 @@ func TestYoloAutoSwitchedOnBeforeTheBouncerDenyPromptsBlocksIt(t *testing.T) {
 	require.True(t, r.Blocked)
 	require.Empty(t, h.events, "yolo auto must never prompt")
 }
+
+func TestYoloAutoApprovesABouncerEscalation(t *testing.T) {
+	t.Parallel()
+	fake := &fakeBouncer{outcome: AssessEscalate}
+	h := newYoloBouncerHarness(t, fake, BouncerEnforce, config.YoloAuto, nil)
+	r, err := h.svc.Request(testCtx(t), h.req("call", "make deploy"))
+	require.NoError(t, err)
+	require.True(t, r.Granted)
+	require.Empty(t, h.events, "yolo auto must never prompt")
+}
