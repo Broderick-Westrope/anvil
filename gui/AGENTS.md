@@ -5,6 +5,7 @@ A Rune GUI over Anvil's serve contract that follows the accepted blend mock (top
 ## Code map
 
 - `src/api.rs`: the contract types the GUI reads, all `#[serde(default)]` so additive changes never break decoding. A lead's state is `DisplayState` (Go's `session.LeadState`), whose `#[serde(other)] Unknown` takes a missing or new state; `as_str` gives the wire word back where it's shown or sent (a quote's kind, the palette's subtitle). A test reads Go's `LeadState` constants in `internal/session/chief_leads.go` so the variants can't drift, and CI's gui job runs when it changes.
+- `src/cell_html.rs`: what `ui::sheet::rendered` does to a table row before parsing: GFM can't hold a list in a cell, so agents write `<ul><li>`, which `html_as_text` drew as tags. `lists_in_cells` rewrites only `ul`, `ol`, `li`, `br`, `code`, `strong` and `em` in table rows (outside code spans and fences) into bullet or numbered lines split by U+2028, which a cell's text breaks on, and Markdown spans; attributes drop, every other tag stays text.
 - `src/discovery.rs`: the data dir and the live endpoints in `run/`, by host lock.
 - `src/wire.rs`: hand-rolled HTTP/1.1 over the Unix socket, the SSE parser, and `follow`, which keeps a stream open with cursor resume and reconnect backoff.
 - `src/live.rs`: a `rune::task::serve` supervisor rescans every second and keeps one stream thread per endpoint; updates go down a channel and the waker fires.

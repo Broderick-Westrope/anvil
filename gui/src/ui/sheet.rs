@@ -8,6 +8,7 @@ use super::dock;
 use super::fit::prose;
 use crate::api::{Permission, Question};
 use crate::app::State;
+use crate::cell_html;
 use crate::copy;
 use crate::links;
 use crate::model::{self, Target};
@@ -297,7 +298,7 @@ pub(super) fn rendered(s: &State, source: &str, look: Look, p: &Palette) -> El {
     let (palette, bare_prs) = (*p, look.bare_prs);
     let linking = s.linking();
     let (mention, code, targets) = (linking.clone(), linking.clone(), linking.clone());
-    let markdown = Markdown::new(paths::escape_home_tildes(source))
+    let markdown = Markdown::new(paths::escape_home_tildes(&cell_html::lists_in_cells(source)))
         .wrap_anywhere(true)
         .selectable(true)
         .html_as_text(true)

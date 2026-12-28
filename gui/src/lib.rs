@@ -8,6 +8,7 @@ pub mod api;
 pub mod app;
 pub mod asks;
 pub mod attachments;
+pub mod cell_html;
 pub mod chat;
 pub mod chief;
 pub mod chief_presence;
