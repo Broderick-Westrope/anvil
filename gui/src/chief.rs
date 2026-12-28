@@ -2,6 +2,8 @@
 //! conversation, the wordmark counts unread replies, a lead's sheet reads steer receipts from
 //! its scope), sliding it over a sheet, sending to it, `c` discuss, and the Chief handled fold.
 
+use std::collections::BTreeSet;
+
 use rune::{TextEdit, Tx};
 use serde_json::json;
 
@@ -10,7 +12,7 @@ use crate::api::{DisplayState, Question, TurnTicket};
 use crate::app::{Attach, State};
 use crate::attachments::{self, Attachment};
 use crate::chat::{self, ABOUT, Chat, ChiefNews, Line};
-use crate::live::Stream;
+use crate::live::{Follow, Sessions, Stream};
 use crate::model::{self, Group, GroupKind, Item, Kind, Target};
 use crate::time::midnight;
 use crate::transcript::{self, SessionNews};
@@ -31,6 +33,48 @@ pub struct ChiefSync {
     pub retry_at: f64,
     pub unseen: Option<(String, f64)>,
     pub force: bool,
+}
+
+/// The chief's conversation pane, held for one chief: its conversation, the stream that feeds
+/// it, where reading its branch stands, the compaction folds open in it, and streamed text not
+/// yet painted. Following another chief starts it again.
+#[derive(Default)]
+pub struct ChiefPane {
+    pub chat: Option<Chat>,
+    follower: Option<Follow>,
+    pub sync: ChiefSync,
+    pub compactions_open: BTreeSet<String>,
+    /// The chief's reply has streamed text not yet painted.
+    pub stream_dirty: bool,
+}
+
+impl ChiefPane {
+    /// The conversation shown for a fixture or a scene, with nothing followed.
+    pub fn with(chat: Chat) -> ChiefPane {
+        ChiefPane { chat: Some(chat), ..ChiefPane::default() }
+    }
+
+    /// The conversation, when it is `chief`'s.
+    pub fn of(&mut self, chief: &str) -> Option<&mut Chat> {
+        self.chat.as_mut().filter(|chat| chat.chief == chief)
+    }
+
+    /// Holds the pane for `chief`, dropping everything held for another chief first.
+    fn take_up(&mut self, chief: &str, sessions: &mut Sessions) {
+        if self.chat.as_ref().is_some_and(|chat| chat.chief != chief) {
+            self.unfollow(sessions);
+            *self = ChiefPane::default();
+        }
+        self.chat.get_or_insert_with(|| Chat::new(chief));
+    }
+
+    /// Closes the stream and forgets a read in flight; the conversation stays.
+    fn unfollow(&mut self, sessions: &mut Sessions) {
+        if let Some(follow) = self.follower.take() {
+            sessions.close(follow);
+        }
+        self.sync.listing = false;
+    }
 }
 
 /// Seconds between reads of the Chief handled fold while it is open, or while closed after a
@@ -145,25 +189,18 @@ impl State {
     }
 
     pub fn follow_chief(&mut self) {
-        let chief = self.model.chief();
-        if let (Some(chief), Some(chat)) = (&chief, &self.chat)
-            && &chat.chief != chief
-        {
-            self.unfollow_chief();
-            self.chat = None;
-            self.chief_sync = ChiefSync::default();
-        }
-        let Some(chief) = chief else {
-            self.unfollow_chief();
+        let Some(chief) = self.model.chief() else {
+            self.chief_pane.unfollow(&mut self.sessions);
             return;
         };
-        let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
-        if self.chief_follower.is_none()
+        let pane = &mut self.chief_pane;
+        pane.take_up(&chief, &mut self.sessions);
+        if pane.follower.is_none()
             && let Some(socket) = self.model.chief_socket(&chief)
         {
-            self.chief_follower = Some(self.sessions.open(&socket, Stream::Chief(chief.clone()), None));
+            pane.follower = Some(self.sessions.open(&socket, Stream::Chief(chief.clone()), None));
         }
-        let sync = &mut self.chief_sync;
+        let (Some(chat), sync) = (&pane.chat, &mut pane.sync) else { return };
         let Some(leaf) = chat.leaf.clone().filter(|_| !sync.listing && self.clock >= sync.retry_at) else { return };
         if sync.listed.as_ref() == Some(&leaf) && !sync.force {
             return;
@@ -188,19 +225,13 @@ impl State {
         sync.listing = true;
     }
 
-    fn unfollow_chief(&mut self) {
-        if let Some(follow) = self.chief_follower.take() {
-            self.sessions.close(follow);
-        }
-        self.chief_sync.listing = false;
-    }
-
     /// The branch came back: take it; a failed read tries again after 2s, 5s, 15s, then every
     /// minute.
     pub fn chief_lines(&mut self, chief: &str, leaf: &str, lines: Option<(Vec<Line>, Vec<String>)>) -> bool {
-        let sync = &mut self.chief_sync;
-        sync.listing = false;
-        let Some(chat) = self.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
+        let pane = &mut self.chief_pane;
+        pane.sync.listing = false;
+        let sync = &mut pane.sync;
+        let Some(chat) = pane.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
         let Some((lines, ids)) = lines else {
             sync.retry_at = self.clock + LIST_BACKOFF[sync.failures.min(LIST_BACKOFF.len() - 1)];
             sync.failures += 1;
@@ -213,7 +244,7 @@ impl State {
 
     /// When the chief side next needs a look: a read's retry, or an unseen leaf settling.
     pub fn chief_due(&self) -> Option<f64> {
-        let sync = &self.chief_sync;
+        let sync = &self.chief_pane.sync;
         let retry = (sync.retry_at > self.clock).then_some(sync.retry_at);
         let leaf = sync.unseen.as_ref().map(|(_, at)| at + LEAF_SETTLE);
         retry.into_iter().chain(leaf).min_by(f64::total_cmp)
@@ -222,13 +253,13 @@ impl State {
     /// News from the chief's stream. Streamed text waits for the next paint (at most thirty a
     /// second); lead calls feed the selected lead's steer receipts.
     pub fn chief_news(&mut self, chief: &str, news: ChiefNews) -> bool {
-        let Some(chat) = self.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
+        let Some(chat) = self.chief_pane.of(chief) else { return false };
         let streamed = matches!(news, ChiefNews::Append(_));
         let was_streaming = chat.streaming();
         let (changed, calls, relist) = chat.apply(news);
         let mut visible = (changed && !streamed) || (streamed && !was_streaming && chat.streaming());
         if streamed && changed && self.chief_shown() {
-            self.stream_dirty = true;
+            self.chief_pane.stream_dirty = true;
         }
         for call in calls {
             self.timeline_call(&call);
@@ -242,7 +273,7 @@ impl State {
             }
         }
         if relist {
-            self.chief_sync.force = true;
+            self.chief_pane.sync.force = true;
         }
         visible
     }
@@ -262,7 +293,7 @@ impl State {
             self.actions.say("No chief is running", tx.clock());
             return;
         };
-        let queued: usize = self.chat.as_ref().map_or(0, |chat| chat.queued.iter().map(|queued| queued.bytes).sum());
+        let queued: usize = self.chief_pane.chat.as_ref().map_or(0, |chat| chat.queued.iter().map(|queued| queued.bytes).sum());
         if !self.tray.items.is_empty() && queued + self.tray.bytes() > attachments::MAX_TOTAL {
             self.actions.say("Queued prompts already hold attachments: send this once they start", tx.clock());
             return;
@@ -280,7 +311,7 @@ impl State {
         }
         let at = self.wall();
         self.read_all();
-        let chat = self.chat.get_or_insert_with(|| Chat::new(&chief));
+        let chat = self.chief_pane.chat.get_or_insert_with(|| Chat::new(&chief));
         let local = chat.push_pending(&shown, quote, files.iter().map(|file| file.name.clone()).collect(), at);
         let call = Call { socket, method: "turn.submit".into(), params };
         self.actions.read(call, Read::Turn { local, prompt, files });
@@ -293,7 +324,7 @@ impl State {
     /// prompt as sent (a `c` quote as its text) and its attachments back into the composer and
     /// says why.
     pub fn turned(&mut self, local: &str, prompt: &str, files: Vec<Attachment>, result: Result<TurnTicket, String>) -> bool {
-        let Some(chat) = self.chat.as_mut() else { return false };
+        let Some(chat) = self.chief_pane.chat.as_mut() else { return false };
         match result {
             Ok(ticket) if ticket.disposition == "queued" => {
                 chat.queue_pending(local, prompt, files.iter().map(|file| file.content.len()).sum())
@@ -573,7 +604,31 @@ mod tests {
         typed(&mut rt, "\\");
         typed(&mut rt, "\\");
         assert_eq!(streams(&rt).1, 0, "sliding the chief in and out keeps the stream");
-        assert!(rt.state.chat.is_some());
+        assert!(rt.state.chief_pane.chat.is_some());
+    }
+
+    #[test]
+    fn following_another_chief_starts_the_pane_again_and_closes_the_old_stream() {
+        let mut sessions = Sessions::Capture { opened: Vec::new(), closed: Vec::new(), since: Vec::new() };
+        let mut pane = ChiefPane::with(Chat::new("chief-old"));
+        pane.follower = Some(sessions.open("old.sock", Stream::Chief("chief-old".into()), None));
+        pane.sync = ChiefSync { listed: Some("c9".into()), listing: true, failures: 2, ..ChiefSync::default() };
+        pane.compactions_open.insert("c0".into());
+        pane.stream_dirty = true;
+
+        pane.take_up("chief-old", &mut sessions);
+        assert!(pane.follower.is_some() && pane.sync.listing && pane.compactions_open.contains("c0"), "the same chief keeps it all");
+
+        pane.take_up("chief-new", &mut sessions);
+        assert_eq!(pane.chat.as_ref().map(|chat| chat.chief.as_str()), Some("chief-new"));
+        assert!(pane.follower.is_none() && pane.sync.listed.is_none() && !pane.sync.listing && pane.sync.failures == 0);
+        assert!(pane.compactions_open.is_empty() && !pane.stream_dirty);
+        let Sessions::Capture { closed, .. } = &sessions else { unreachable!() };
+        assert_eq!(closed.len(), 1, "the old chief's stream closes");
+
+        pane.sync.listing = true;
+        pane.unfollow(&mut sessions);
+        assert!(!pane.sync.listing && pane.chat.is_some(), "no chief running: the stream and its read go, the conversation stays");
     }
 
     #[test]
@@ -605,7 +660,7 @@ mod tests {
         assert_eq!(sent[0].params, json!({"session_id": "chief-topics", "prompt": "just a thought"}));
         assert!(rt.state.actions.pending().is_empty());
         assert!(texts(&rt).iter().any(|t| t == "just a thought"), "shown at once");
-        let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+        let local = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         let ticket = TurnTicket { turn_id: "t9".into(), disposition: "queued".into() };
         feed(
             &mut rt,
@@ -615,7 +670,7 @@ mod tests {
 
         typed(&mut rt, "again");
         press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
-        let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+        let local = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         feed(&mut rt, vec![Update::Turned { local, prompt: "again".into(), files: Vec::new(), result: Err("busy: try later".into()) }]);
         assert_eq!(rt.state.actions.notice().map(|t| t.text()).as_deref(), Some("Not sent to the chief: busy: try later"));
         assert_eq!(rt.state.composer.text, "again", "the prompt comes back to the composer");
@@ -701,7 +756,7 @@ mod tests {
         );
         assert_eq!(sent[0].params["input"]["attachments"][0]["file_name"], "paste_1.png");
         assert!(rt.state.tray.items.is_empty() && rt.find("chief-tray").is_none());
-        let line = rt.state.chat.as_ref().unwrap().lines.back().unwrap().clone();
+        let line = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().clone();
         assert_eq!(line.files, vec!["paste_1.png".to_string()]);
         assert!(texts(&rt).iter().any(|t| t == "Attached paste_1.png"));
 
@@ -716,7 +771,7 @@ mod tests {
         composing(&mut rt);
         typed(&mut rt, " again");
         press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
-        let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+        let local = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
         let files = vec![attachment.clone()];
         typed(&mut rt, "a new draft");
         feed(&mut rt, vec![Update::Turned { local, prompt: "what is this again".into(), files, result: Err("busy".into()) }]);
@@ -850,7 +905,7 @@ mod tests {
             rt.state.tray.paste(&big).unwrap();
             typed(&mut rt, prompt);
             press(&mut rt, Key::Enter, Mods { cmd: true, ..Mods::default() });
-            let local = rt.state.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
+            let local = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().id.clone();
             let files = vec![Attachment {
                 path: "paste_1.png".into(),
                 name: "paste_1.png".into(),
@@ -861,7 +916,7 @@ mod tests {
             feed(&mut rt, vec![Update::Turned { local, prompt: prompt.into(), files, result: Ok(ticket) }]);
         }
         assert_eq!(
-            rt.state.chat.as_ref().unwrap().queued.iter().map(|q| q.bytes).filter(|bytes| *bytes > 0).collect::<Vec<_>>(),
+            rt.state.chief_pane.chat.as_ref().unwrap().queued.iter().map(|q| q.bytes).filter(|bytes| *bytes > 0).collect::<Vec<_>>(),
             [big.len(), big.len()]
         );
         composing(&mut rt);
@@ -906,7 +961,7 @@ mod tests {
             "About @pipeline-retry (question): Cap retries at 5, or time-box the retry loop to 10 minutes?\n\nWould 503s ever need more?"
         );
         assert!(rt.state.attach.is_none() && rt.find("chief-chip").is_none());
-        let line = rt.state.chat.as_ref().unwrap().lines.back().unwrap().clone();
+        let line = rt.state.chief_pane.chat.as_ref().unwrap().lines.back().unwrap().clone();
         assert_eq!(line.text(), "Would 503s ever need more?");
         assert!(line.quote.as_deref().is_some_and(|q| q.starts_with("@pipeline-retry (question)")));
 
@@ -943,17 +998,17 @@ mod tests {
             news: ChiefNews::Append(crate::api::PartAppend { message_id: "r9".into(), part: 0, offset, text: text.into() }),
         };
         feed(&mut rt, vec![append(0, "Hel"), append(3, "lo")]);
-        assert!(!rt.state.stream_dirty, "the first frame of a stream paints");
+        assert!(!rt.state.chief_pane.stream_dirty, "the first frame of a stream paints");
         assert!(texts(&rt).iter().any(|t| t == "Hello"));
         let (tx, inbox) = mpsc::channel();
         rt.state.inbox = Some(inbox);
         tx.send(append(5, " there")).unwrap();
         rt.frame(0.005);
-        assert!(rt.state.stream_dirty, "too soon after the last paint: waits");
+        assert!(rt.state.chief_pane.stream_dirty, "too soon after the last paint: waits");
         let wait = rt.wake_deadline().unwrap() - rt.state.clock;
         assert!(wait <= crate::chat::STREAM_FRAME + 1e-6);
         rt.frame(crate::chat::STREAM_FRAME);
-        assert!(!rt.state.stream_dirty);
+        assert!(!rt.state.chief_pane.stream_dirty);
         assert!(texts(&rt).iter().any(|t| t == "Hello there"));
     }
 
@@ -992,7 +1047,7 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.compactions_open.contains("c0"));
+        assert!(rt.state.chief_pane.compactions_open.contains("c0"));
         assert!(rt.find("chief-compaction-c0/summary").is_some());
         assert!(texts(&rt).iter().any(|t| t.contains("started the day with six leads open")), "the summary renders as Markdown");
         rt.pointer_down(x, y);
@@ -1077,7 +1132,7 @@ mod tests {
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(reply) }]);
         let append = crate::api::PartAppend { message_id: "r9".into(), part: 0, offset: 0, text: "Hi".into() };
         feed(&mut rt, vec![Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Append(append) }]);
-        assert!(!rt.state.stream_dirty, "a sheet without the chief over it doesn't repaint for streamed text");
+        assert!(!rt.state.chief_pane.stream_dirty, "a sheet without the chief over it doesn't repaint for streamed text");
 
         let mut rt = runtime(Some(Target::Question(41)));
         typed(&mut rt, "\\");

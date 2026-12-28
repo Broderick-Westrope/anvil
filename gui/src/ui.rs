@@ -162,7 +162,7 @@ fn queue_list(s: &State, p: &Palette) -> El {
     let today = today::group(s, p);
     let first = today.is_none();
     list = list.children(today);
-    let badges = s.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
+    let badges = s.chief_pane.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
     for (index, group) in groups.iter().filter(|g| g.kind != GroupKind::Handled).enumerate() {
         list = list.child(group_header(group, first && index == 0, p));
         if group.items.is_empty() {

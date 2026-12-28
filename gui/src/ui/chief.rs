@@ -115,7 +115,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
     }
     let held = s.entries();
     let mut since = super::home::since(s, p).map(|block| col().key("home-wrap").w_full().px(pad).child(block));
-    let loading = s.data_dir.is_some() && s.chief_sync.listed.is_none() && s.chat.is_some();
+    let loading = s.data_dir.is_some() && s.chief_pane.sync.listed.is_none() && s.chief_pane.chat.is_some();
     if held.is_empty() && since.is_none() && s.model.scanned && s.model.chief().is_none() {
         list = list.child(
             text("No chief is running")
@@ -158,7 +158,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
             }
             Entry::Compaction(line) => {
                 let size = line.compacted.as_ref().map(|c| (c.summary.len(), c.tokens_before, c.tokens_after));
-                let version = (s.compactions_open.contains(&line.id), size, links, wide, midnight(s.wall()));
+                let version = (s.chief_pane.compactions_open.contains(&line.id), size, links, wide, midnight(s.wall()));
                 memo(format!("chief-compaction-{}", line.id), version, || compaction(s, line, pad, p))
             }
             Entry::Wakes { key, turns, updates, failed, .. } => wakes(key, *turns, *updates, *failed, pad, p),
@@ -167,7 +167,7 @@ fn thread(s: &State, wide: bool, p: &Palette) -> El {
         list = list.child(watched(drawn, id.to_string()));
     }
     list = list.children(since);
-    if s.chat.as_ref().is_some_and(|chat| chat.thinking()) {
+    if s.chief_pane.chat.as_ref().is_some_and(|chat| chat.thinking()) {
         let dot = |phase: f32| {
             el().size(5.0, 5.0).radius(2.5).fill(p.ink3).cycle(Cycle {
                 period: 1.0,
@@ -295,7 +295,7 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
         }
         return failed;
     };
-    let open = s.compactions_open.contains(&line.id);
+    let open = s.chief_pane.compactions_open.contains(&line.id);
     let id = line.id.clone();
     let head = row()
         .key(part("head"))
@@ -320,8 +320,8 @@ fn compaction(s: &State, line: &Line, pad: f32, p: &Palette) -> El {
                 .truncate(),
         )
         .on_press(super::guard(move |s: &mut State, _: &mut Tx| {
-            if !s.compactions_open.remove(&id) {
-                s.compactions_open.insert(id.clone());
+            if !s.chief_pane.compactions_open.remove(&id) {
+                s.chief_pane.compactions_open.insert(id.clone());
             }
         }));
     let reach = if pad == 0.0 { HANG } else { 0.0 };
@@ -470,7 +470,7 @@ fn composer_keys(_: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn composer(s: &State, p: &Palette) -> El {
     let mut out = col().key("composer").w_full();
-    if let Some(chat) = &s.chat
+    if let Some(chat) = &s.chief_pane.chat
         && !chat.queued.is_empty()
     {
         let mut queued = col().key("chief-queued").w_full().px(4.0).pb(8.0).gap(4.0);

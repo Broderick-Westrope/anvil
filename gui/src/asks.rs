@@ -342,7 +342,7 @@ mod tests {
         rt.update(|s: &mut State, _: &mut Tx| {
             let mut chat = crate::chat::Chat::new("chief-topics");
             chat.apply(crate::chat::ChiefNews::Queue(vec![prompt]));
-            s.chat = Some(chat);
+            s.chief_pane.chat = Some(chat);
         });
         rt.frame(1.0 / 60.0);
         assert!(rt.state.actions.hidden().is_empty(), "no send of this window's hides it");
@@ -350,7 +350,7 @@ mod tests {
         assert!(rt.find("row-question-61").is_none() && rt.find("row-question-62").is_some());
 
         rt.update(|s: &mut State, _: &mut Tx| {
-            s.chat.as_mut().unwrap().apply(crate::chat::ChiefNews::Queue(vec![]));
+            s.chief_pane.chat.as_mut().unwrap().apply(crate::chat::ChiefNews::Queue(vec![]));
         });
         rt.frame(1.0 / 60.0);
         assert!(rt.find("row-question-61").is_some(), "the turn took it and the ask is still open");

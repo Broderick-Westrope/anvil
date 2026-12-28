@@ -49,7 +49,7 @@ impl State {
             None => return,
             Some(Source::Reply(_)) => self.chief_shown(),
             Some(Source::Sheet(target)) => self.selected.as_ref() == Some(target),
-            Some(Source::Today) => self.chat.as_ref().is_some_and(|chat| !chat.todos.is_empty()),
+            Some(Source::Today) => self.chief_pane.chat.as_ref().is_some_and(|chat| !chat.todos.is_empty()),
         };
         if !shown {
             self.quote_offer = None;
@@ -823,7 +823,7 @@ mod tests {
             };
             tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(stored) }).unwrap();
             tick(&mut rt);
-            let chat = rt.state.chat.as_ref().expect("the chat");
+            let chat = rt.state.chief_pane.chat.as_ref().expect("the chat");
             assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
             assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
         }
@@ -922,7 +922,7 @@ mod tests {
                 .find(|c| c.method == "turn.submit")
                 .and_then(|c| c.params["prompt"].as_str().map(str::to_string))
                 .expect("a prompt");
-            let local = rt.state.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
+            let local = rt.state.chief_pane.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
             rt.update(move |s: &mut State, _: &mut rune::Tx| {
                 s.turned(&local, &prompt, Vec::new(), Err("busy".into()));
             });

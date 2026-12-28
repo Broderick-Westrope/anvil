@@ -53,7 +53,7 @@ impl State {
 
     pub fn hidden(&self) -> BTreeSet<Target> {
         let mut hidden = self.actions.hidden();
-        if let Some(chat) = &self.chat {
+        if let Some(chat) = &self.chief_pane.chat {
             hidden.extend(actions::queued_answers(&chat.waiting()));
         }
         hidden
