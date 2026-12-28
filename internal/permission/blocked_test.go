@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRuleDenialInAutoApprovedSessionIsUnattended(t *testing.T) {
+func TestRuleDenialInAutoApprovedSessionIsBlocked(t *testing.T) {
 	t.Parallel()
 	denyRm := append(confirmRules(), config.PermissionRule{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "rm *", Action: config.PermissionDeny}}})
 	tests := map[string]struct {
@@ -37,7 +37,7 @@ func TestRuleDenialInAutoApprovedSessionIsUnattended(t *testing.T) {
 	}
 }
 
-func TestDenialInWatchedSessionIsNotUnattended(t *testing.T) {
+func TestDenialInWatchedSessionIsNotBlocked(t *testing.T) {
 	t.Parallel()
 	t.Run("deny rule", func(t *testing.T) {
 		t.Parallel()

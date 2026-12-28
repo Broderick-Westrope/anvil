@@ -888,7 +888,7 @@ func TestBashTool_PermissionDeniedStopsTurn(t *testing.T) {
 	require.Equal(t, "Permission denied", resp.Content)
 }
 
-func TestBashTool_UnattendedRuleDenialKeepsTheTurn(t *testing.T) {
+func TestBashTool_AutoApprovedRuleDenialKeepsTheTurn(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	rules := []config.PermissionRule{{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "gh pr edit *", Action: config.PermissionConfirm}}}}

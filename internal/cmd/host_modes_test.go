@@ -153,7 +153,7 @@ func TestAHostRefusesAnUnknownWindowBouncerMode(t *testing.T) {
 }
 
 func TestAHostStartsAtItsOwnLevelWhenItCantReadAWindowsLevel(t *testing.T) {
-	c := newServeTestCommand(t, t.TempDir(), "--window-yolo", "YoloLevel(3)")
+	c := newServeTestCommand(t, t.TempDir(), "--window-yolo", "YoloLevel(99)")
 	perms := &modePerms{configured: true, yolo: config.YoloStandard}
 
 	_, err := hostModesFor(c, perms, func() int { return 0 })
