@@ -32,8 +32,8 @@ pub enum Column {
     Full,
 }
 
-/// The text size and column Brodie chose, saved on each change, and the zoom and window width
-/// the view last laid out at.
+/// The text size and column Brodie chose, which the live app saves on each change, and the zoom
+/// and window width the view last laid out at.
 #[derive(Debug)]
 pub struct Sizes {
     /// The chosen text size, which prefs, toasts and the palette go by.
@@ -45,15 +45,15 @@ pub struct Sizes {
     view_zoom: Cell<f32>,
     /// The window's width in window points at the last layout; unbounded until the first.
     window_width: Cell<f32>,
-    /// Whether a change is saved to prefs: only [`Sizes::saved`], which only `State::launch`
-    /// reads, sets it, and every scene starts from a fixture, so a headless scene never writes
-    /// prefs, even with a data dir.
-    saves: bool,
+    /// Where a change is saved, one pref at a time: only [`Sizes::saved`], which only
+    /// `State::launch` reads, sets it (to the prefs), and every scene starts from a fixture, so
+    /// a headless scene never writes prefs, even with a data dir.
+    save_to: Option<fn(&'static str, String)>,
 }
 
 impl Default for Sizes {
     fn default() -> Sizes {
-        Sizes { zoom: 1.0, column: Column::Normal, view_zoom: Cell::new(1.0), window_width: Cell::new(f32::INFINITY), saves: false }
+        Sizes { zoom: 1.0, column: Column::Normal, view_zoom: Cell::new(1.0), window_width: Cell::new(f32::INFINITY), save_to: None }
     }
 }
 
@@ -62,26 +62,29 @@ impl Sizes {
     /// nothing readable was saved), saving each change.
     pub fn saved() -> Sizes {
         let (zoom, column) = read(&rune::prefs::Prefs::open(crate::unread::APP_ID));
-        Sizes { zoom, column, saves: true, ..Sizes::default() }
+        Sizes { zoom, column, save_to: Some(crate::unread::write_pref), ..Sizes::default() }
     }
 
-    /// The chosen text size.
+    /// The text size Brodie chose, which prefs, toasts and the palette go by; the view may show
+    /// less ([`Sizes::shown_zoom`]).
     pub fn zoom(&self) -> f32 {
         self.zoom
     }
 
+    /// The column Brodie chose.
     pub fn column(&self) -> Column {
         self.column
     }
 
-    /// Chooses the text size and saves it.
-    pub fn set_zoom(&mut self, zoom: f32) {
+    /// Sets the chosen text size, saving it in the live app. Quiet: `State::step_zoom` and
+    /// `reset_zoom` toast.
+    pub fn choose_zoom(&mut self, zoom: f32) {
         self.zoom = zoom;
         self.save();
     }
 
-    /// Chooses the column and saves it.
-    pub fn set_column(&mut self, column: Column) {
+    /// Sets the chosen column, saving it in the live app. Quiet: `State::set_column` toasts.
+    pub fn choose_column(&mut self, column: Column) {
         self.column = column;
         self.save();
     }
@@ -108,14 +111,10 @@ impl Sizes {
         effective_zoom(self.zoom, self.window_width())
     }
 
-    /// The prefs a change writes: the live app's, never a fixture's or a scene's.
-    fn to_save(&self) -> Option<[(&'static str, String); 2]> {
-        self.saves.then(|| pref_values(self.zoom, self.column))
-    }
-
     fn save(&self) {
-        for (key, raw) in self.to_save().into_iter().flatten() {
-            crate::unread::write_pref(key, raw);
+        let Some(write) = self.save_to else { return };
+        for (key, raw) in pref_values(self.zoom, self.column) {
+            write(key, raw);
         }
     }
 }
@@ -152,12 +151,12 @@ impl State {
     }
 
     pub fn step_zoom(&mut self, by: isize) {
-        self.sizes.set_zoom(step(self.sizes.zoom(), by));
+        self.sizes.choose_zoom(step(self.sizes.zoom(), by));
         self.zoom_changed();
     }
 
     pub fn reset_zoom(&mut self) {
-        self.sizes.set_zoom(1.0);
+        self.sizes.choose_zoom(1.0);
         self.zoom_changed();
     }
 
@@ -174,7 +173,7 @@ impl State {
 
     /// Switches the column and toasts it, unless the Settings panel is open to show it.
     pub fn set_column(&mut self, column: Column) {
-        self.sizes.set_column(column);
+        self.sizes.choose_column(column);
         if self.overlays.is_open(Overlay::Settings) {
             return;
         }
@@ -266,7 +265,7 @@ mod tests {
         rt.frame(1.0 / 60.0);
         rt.key(cmd('0'));
         rt.frame(1.0 / 60.0);
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.set_zoom(1.5));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.choose_zoom(1.5));
         rt.repeat_key(cmd('0'));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.sizes.zoom(), 1.5, "a repeated ⌘0 changes nothing");
@@ -313,7 +312,7 @@ mod tests {
     fn a_capped_size_says_the_size_shown_and_the_settings_panel_says_it_instead() {
         let mut rt = hooks(App::new(spec())).headless_runtime((1100.0, 800.0), Env::new(true, 2.0));
         rt.window_focus(true);
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.set_zoom(1.75));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.choose_zoom(1.75));
         rt.frame(0.0);
         let notice = |rt: &rune::Runtime<State>| rt.state.actions.notice().map(|t| t.text());
         cmd(&mut rt, '=', Mods::default());
@@ -389,8 +388,8 @@ mod tests {
             let mut rt = hooks(App::new(spec())).headless_runtime((1600.0, 900.0), Env::new(true, 2.0));
             rt.window_focus(true);
             rt.update(|s: &mut State, _: &mut rune::Tx| {
-                s.sizes.set_zoom(zoom);
-                s.sizes.set_column(Column::Full);
+                s.sizes.choose_zoom(zoom);
+                s.sizes.choose_column(Column::Full);
             });
             rt.frame(0.0);
             rt.frame(2.0);
@@ -429,15 +428,42 @@ mod tests {
         assert_eq!(super::read(&prefs), (1.0, Column::Normal));
     }
 
+    thread_local! {
+        static WRITTEN: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record(key: &'static str, raw: String) {
+        WRITTEN.with(|written| written.borrow_mut().push((key, raw)));
+    }
+
+    fn written() -> Vec<(&'static str, String)> {
+        WRITTEN.with(|written| written.take())
+    }
+
     #[test]
     fn the_fixture_starts_at_the_default_sizes_and_never_saves_a_change() {
-        let mut s = State::fixture();
+        let s = State::fixture();
         assert_eq!((s.sizes.zoom(), s.sizes.column()), (1.0, Column::Normal));
-        s.step_zoom(1);
-        s.set_column(Column::Full);
-        assert_eq!(s.sizes.to_save(), None, "a fixture writes no prefs");
-        s.sizes.saves = true;
-        assert_eq!(s.sizes.to_save(), Some(super::pref_values(1.1, Column::Full)), "the live app does");
+        assert!(s.sizes.save_to.is_none(), "a fixture writes no prefs");
+    }
+
+    #[test]
+    fn every_size_change_saves_both_sizes_in_the_live_app() {
+        let mut s = State::fixture();
+        s.sizes.save_to = Some(record);
+        written();
+        type Change = (fn(&mut State), [(&'static str, &'static str); 2]);
+        let changes: [Change; 4] = [
+            (|s| s.step_zoom(1), [("text_zoom", "1.1"), ("column_width", "normal")]),
+            (|s| s.set_column(Column::Full), [("text_zoom", "1.1"), ("column_width", "full")]),
+            (State::reset_zoom, [("text_zoom", "1"), ("column_width", "full")]),
+            (|s| s.sizes.choose_zoom(1.5), [("text_zoom", "1.5"), ("column_width", "full")]),
+        ];
+        for (change, want) in changes {
+            change(&mut s);
+            let want: Vec<(&str, String)> = want.iter().map(|(key, raw)| (*key, raw.to_string())).collect();
+            assert_eq!(written(), want);
+        }
     }
 
     #[test]
@@ -448,11 +474,9 @@ mod tests {
         assert!(s.data_dir.is_some(), "the empty scene has a data dir");
         for (name, setup) in spec().scenes {
             let mut s = State::fixture();
-            s.sizes.saves = true;
+            s.sizes.save_to = Some(record);
             setup(&mut s);
-            s.step_zoom(1);
-            s.set_column(Column::Full);
-            assert_eq!(s.sizes.to_save(), None, "the {name} scene writes no prefs");
+            assert!(s.sizes.save_to.is_none(), "the {name} scene writes no prefs");
         }
     }
 
@@ -470,7 +494,7 @@ mod tests {
         rt.window_focus(true);
         rt.update(|s: &mut State, _: &mut rune::Tx| {
             s.select(Some(crate::model::Target::Lead("lead-lint".into())));
-            s.sizes.set_zoom(zoom);
+            s.sizes.choose_zoom(zoom);
             s.chief_open = chief;
         });
         rt.frame(0.0);
@@ -491,7 +515,7 @@ mod tests {
         ] {
             let mut rt = hooks(App::new(spec())).headless_runtime((window, 800.0), Env::new(true, 2.0));
             rt.window_focus(true);
-            rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.set_zoom(chosen));
+            rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.choose_zoom(chosen));
             rt.frame(0.0);
             assert_eq!(rt.zoom(), want, "a {window}pt window at {chosen}x");
             assert_eq!(rt.state.sizes.zoom(), chosen, "the chosen size stays");
@@ -580,7 +604,7 @@ mod tests {
                 let mut rt = hooks(App::new(spec())).headless_runtime((window, 800.0), Env::new(true, 2.0));
                 rt.update(|s: &mut State, _: &mut rune::Tx| {
                     setup(s);
-                    s.sizes.set_zoom(zoom);
+                    s.sizes.choose_zoom(zoom);
                 });
                 rt.window_focus(true);
                 rt.frame(0.0);
@@ -608,7 +632,7 @@ mod tests {
             rt.window_focus(true);
             rt.update(|s: &mut State, _: &mut rune::Tx| {
                 setup(s);
-                s.sizes.set_zoom(2.0);
+                s.sizes.choose_zoom(2.0);
             });
             rt.frame(0.0);
             rt.frame(5.0);
@@ -624,7 +648,7 @@ mod tests {
         rt.window_focus(true);
         rt.update(|s: &mut State, _: &mut rune::Tx| {
             setup(s);
-            s.sizes.set_zoom(zoom);
+            s.sizes.choose_zoom(zoom);
             s.chief_open = chief;
             s.actions.say(notice, s.clock);
         });
@@ -673,7 +697,7 @@ mod tests {
         let (_, setup) = *spec().scenes.iter().find(|(name, _)| *name == "answer-held").expect("an answer-held scene");
         rt.update(|s: &mut State, _: &mut rune::Tx| {
             setup(s);
-            s.sizes.set_zoom(2.0);
+            s.sizes.choose_zoom(2.0);
             s.chief_open = true;
             s.composer = rune::TextEdit::new("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight");
             s.actions.say("Text size 200% (showing 172%)", s.clock);
@@ -699,7 +723,7 @@ mod tests {
                     rt.window_focus(true);
                     rt.update(|s: &mut State, _: &mut rune::Tx| {
                         s.select(Some(crate::model::Target::Lead("lead-lint".into())));
-                        s.sizes.set_zoom(zoom);
+                        s.sizes.choose_zoom(zoom);
                         if card == "keys" {
                             s.open_keys();
                         } else if card == "settings" {
@@ -743,7 +767,7 @@ mod tests {
                 .collect();
             let chief = ChiefUsage { chief_session_id: "chief-topics".into(), cost: 30.0, own_cost: 0.0, leads };
             s.model.apply(crate::model::Update::Usage(UsageSummary { from: 0, to: 0, chiefs: vec![chief] }));
-            s.sizes.set_zoom(2.0);
+            s.sizes.choose_zoom(2.0);
         });
         rt.frame(0.0);
         rt.frame(1.0);

@@ -36,8 +36,9 @@ pub struct ChiefSync {
 }
 
 /// The chief's conversation pane, held for one chief: its conversation, the stream that feeds
-/// it, where reading its branch stands, the compaction folds open in it, and streamed text not
-/// yet painted. Following another chief starts it again.
+/// it, where reading its branch stands, and streamed text not yet painted, which following
+/// another chief starts again; and the compaction folds open, by message ID, which stay, so a
+/// chief that comes back finds its folds as they were.
 #[derive(Default)]
 pub struct ChiefPane {
     pub chat: Option<Chat>,
@@ -49,23 +50,44 @@ pub struct ChiefPane {
 }
 
 impl ChiefPane {
-    /// The conversation shown for a fixture or a scene, with nothing followed.
+    /// A pane holding `chat` and following nothing.
     pub fn with(chat: Chat) -> ChiefPane {
         ChiefPane { chat: Some(chat), ..ChiefPane::default() }
     }
 
-    /// The conversation, when it is `chief`'s.
+    /// The conversation, if it is `chief`'s and not one held for a chief that has gone.
     pub fn of(&mut self, chief: &str) -> Option<&mut Chat> {
         self.chat.as_mut().filter(|chat| chat.chief == chief)
     }
 
-    /// Holds the pane for `chief`, dropping everything held for another chief first.
-    fn take_up(&mut self, chief: &str, sessions: &mut Sessions) {
+    /// Follows `chief`: drops what was held for another chief (closing its stream), opens the
+    /// stream at `socket` unless one is open, and gives back the conversation and its branch
+    /// reads.
+    fn follow(&mut self, chief: &str, socket: impl FnOnce() -> Option<String>, sessions: &mut Sessions) -> (&Chat, &mut ChiefSync) {
         if self.chat.as_ref().is_some_and(|chat| chat.chief != chief) {
             self.unfollow(sessions);
-            *self = ChiefPane::default();
+            let compactions_open = std::mem::take(&mut self.compactions_open);
+            *self = ChiefPane { compactions_open, ..ChiefPane::default() };
         }
-        self.chat.get_or_insert_with(|| Chat::new(chief));
+        if self.follower.is_none()
+            && let Some(socket) = socket()
+        {
+            self.follower = Some(sessions.open(&socket, Stream::Chief(chief.to_string()), None));
+        }
+        (self.chat.get_or_insert_with(|| Chat::new(chief)), &mut self.sync)
+    }
+
+    /// Whether streamed text paints at `clock`, the window having last painted at `painted_at`:
+    /// at most once a `chat::STREAM_FRAME`. Otherwise, when to look again.
+    pub fn stream_paint(&mut self, clock: f64, painted_at: f64) -> Result<bool, f64> {
+        if !self.stream_dirty {
+            return Ok(false);
+        }
+        if clock - painted_at < chat::STREAM_FRAME {
+            return Err(painted_at + chat::STREAM_FRAME);
+        }
+        self.stream_dirty = false;
+        Ok(true)
     }
 
     /// Closes the stream and forgets a read in flight; the conversation stays.
@@ -193,14 +215,8 @@ impl State {
             self.chief_pane.unfollow(&mut self.sessions);
             return;
         };
-        let pane = &mut self.chief_pane;
-        pane.take_up(&chief, &mut self.sessions);
-        if pane.follower.is_none()
-            && let Some(socket) = self.model.chief_socket(&chief)
-        {
-            pane.follower = Some(self.sessions.open(&socket, Stream::Chief(chief.clone()), None));
-        }
-        let (Some(chat), sync) = (&pane.chat, &mut pane.sync) else { return };
+        let model = &self.model;
+        let (chat, sync) = self.chief_pane.follow(&chief, || model.chief_socket(&chief), &mut self.sessions);
         let Some(leaf) = chat.leaf.clone().filter(|_| !sync.listing && self.clock >= sync.retry_at) else { return };
         if sync.listed.as_ref() == Some(&leaf) && !sync.force {
             return;
@@ -229,9 +245,9 @@ impl State {
     /// minute.
     pub fn chief_lines(&mut self, chief: &str, leaf: &str, lines: Option<(Vec<Line>, Vec<String>)>) -> bool {
         let pane = &mut self.chief_pane;
-        pane.sync.listing = false;
-        let sync = &mut pane.sync;
         let Some(chat) = pane.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
+        let sync = &mut pane.sync;
+        sync.listing = false;
         let Some((lines, ids)) = lines else {
             sync.retry_at = self.clock + LIST_BACKOFF[sync.failures.min(LIST_BACKOFF.len() - 1)];
             sync.failures += 1;
@@ -607,28 +623,50 @@ mod tests {
         assert!(rt.state.chief_pane.chat.is_some());
     }
 
+    fn chiefs_become(rt: &mut rune::Runtime<State>, ids: &[&str]) {
+        for host in rt.state.model.hosts.values_mut() {
+            host.endpoint.chief_session_ids = ids.iter().map(|id| id.to_string()).collect();
+            host.info = None;
+            host.instance = None;
+        }
+        rt.frame(0.1);
+    }
+
     #[test]
     fn following_another_chief_starts_the_pane_again_and_closes_the_old_stream() {
-        let mut sessions = Sessions::Capture { opened: Vec::new(), closed: Vec::new(), since: Vec::new() };
-        let mut pane = ChiefPane::with(Chat::new("chief-old"));
-        pane.follower = Some(sessions.open("old.sock", Stream::Chief("chief-old".into()), None));
-        pane.sync = ChiefSync { listed: Some("c9".into()), listing: true, failures: 2, ..ChiefSync::default() };
-        pane.compactions_open.insert("c0".into());
-        pane.stream_dirty = true;
+        let mut rt = runtime(None);
+        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string()], 0));
+        rt.state.chief_pane.compactions_open.insert("c0".into());
+        rt.state.chief_pane.sync = ChiefSync { listed: Some("c9".into()), failures: 2, ..ChiefSync::default() };
 
-        pane.take_up("chief-old", &mut sessions);
-        assert!(pane.follower.is_some() && pane.sync.listing && pane.compactions_open.contains("c0"), "the same chief keeps it all");
-
-        pane.take_up("chief-new", &mut sessions);
+        chiefs_become(&mut rt, &["chief-new"]);
+        assert_eq!(streams(&rt), (vec!["session:chief-topics".to_string(), "session:chief-new".to_string()], 1));
+        let pane = &rt.state.chief_pane;
         assert_eq!(pane.chat.as_ref().map(|chat| chat.chief.as_str()), Some("chief-new"));
-        assert!(pane.follower.is_none() && pane.sync.listed.is_none() && !pane.sync.listing && pane.sync.failures == 0);
-        assert!(pane.compactions_open.is_empty() && !pane.stream_dirty);
-        let Sessions::Capture { closed, .. } = &sessions else { unreachable!() };
-        assert_eq!(closed.len(), 1, "the old chief's stream closes");
+        assert!(pane.chat.as_ref().is_some_and(|chat| chat.lines.is_empty()), "the old chief's conversation goes");
+        assert!(pane.sync.listed.is_none() && pane.sync.failures == 0, "and so do its reads");
+        assert!(pane.compactions_open.contains("c0"), "folds stay open by message ID, for a chief that comes back");
 
-        pane.sync.listing = true;
-        pane.unfollow(&mut sessions);
-        assert!(!pane.sync.listing && pane.chat.is_some(), "no chief running: the stream and its read go, the conversation stays");
+        rt.state.chief_pane.sync.listing = true;
+        assert!(!rt.state.chief_lines("chief-topics", "c9", None), "a reply for the chief that went is dropped");
+        assert!(rt.state.chief_pane.sync.listing && rt.state.chief_pane.sync.failures == 0, "without touching the new chief's read");
+
+        chiefs_become(&mut rt, &[]);
+        assert_eq!(streams(&rt).1, 2, "no chief running: its stream closes");
+        assert!(!rt.state.chief_pane.sync.listing, "and its read is forgotten");
+        assert_eq!(rt.state.chief_pane.chat.as_ref().map(|chat| chat.chief.as_str()), Some("chief-new"), "the conversation stays");
+    }
+
+    #[test]
+    fn streamed_text_paints_at_most_once_a_frame() {
+        let mut pane = ChiefPane::default();
+        assert_eq!(pane.stream_paint(10.0, 9.0), Ok(false), "nothing streamed");
+        pane.stream_dirty = true;
+        let painted = 10.0 - chat::STREAM_FRAME / 2.0;
+        assert_eq!(pane.stream_paint(10.0, painted), Err(painted + chat::STREAM_FRAME));
+        assert!(pane.stream_dirty, "waits for the frame");
+        assert_eq!(pane.stream_paint(10.0, 9.0), Ok(true));
+        assert!(!pane.stream_dirty);
     }
 
     #[test]

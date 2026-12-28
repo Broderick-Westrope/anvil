@@ -492,7 +492,6 @@ mod tests {
 
     use super::*;
     use crate::app::spec;
-    use crate::palette::Overlay;
 
     /// Every printable key `State::key` acts on in some state: home and each kind of row.
     fn handled_keys() -> BTreeSet<String> {

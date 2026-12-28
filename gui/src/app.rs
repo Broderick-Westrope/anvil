@@ -12,7 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
-use crate::chat;
 use crate::chief;
 use crate::discovery;
 use crate::fixture;
@@ -430,13 +429,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if s.chief_pane.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
         changed = true;
     }
-    if s.chief_pane.stream_dirty {
-        if clock - s.painted_at >= chat::STREAM_FRAME {
-            s.chief_pane.stream_dirty = false;
-            changed = true;
-        } else {
-            tx.wake_at(s.painted_at + chat::STREAM_FRAME);
-        }
+    match s.chief_pane.stream_paint(clock, s.painted_at) {
+        Ok(paint) => changed |= paint,
+        Err(due) => tx.wake_at(due),
     }
     if !s.dwelt() {
         tx.wake_at(s.chosen_at + focus::DWELL);
@@ -698,7 +693,7 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
-                s.sizes.set_zoom(1.5);
+                s.sizes.choose_zoom(1.5);
             }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
@@ -823,7 +818,6 @@ pub fn app() -> App<State> {
 mod tests {
     use super::*;
     use crate::actions::Call;
-    use crate::palette::Overlay;
     use rune::{Env, Key, KeyEvent, Mods};
     use serde_json::json;
 
@@ -2360,7 +2354,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 setup(s);
-                s.sizes.set_zoom(zoom);
+                s.sizes.choose_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2389,7 +2383,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.set_zoom(zoom);
+                s.sizes.choose_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2451,7 +2445,7 @@ mod tests {
             rt.window_focus(true);
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.set_zoom(zoom);
+                s.sizes.choose_zoom(zoom);
                 s.actions.say("Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890", s.clock);
             });
             rt.frame(0.0);

@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn the_panel_shows_the_size_a_narrow_window_caps_it_at() {
         let mut rt = runtime((1100.0, 800.0));
-        rt.state.sizes.set_zoom(2.0);
+        rt.state.sizes.choose_zoom(2.0);
         cmd(&mut rt, ',');
         let texts = texts(&rt);
         assert!(texts.iter().any(|t| t == "200% (showing 172% at this width)"), "{texts:?}");
@@ -232,7 +232,7 @@ mod tests {
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.sizes.zoom(), 2.0, "a sixth Return does nothing");
         assert_eq!(focused(&rt).as_deref(), Some("settings-zoom-up"));
-        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.set_zoom(sizing::ZOOM_MIN));
+        rt.update(|s: &mut State, _: &mut rune::Tx| s.sizes.choose_zoom(sizing::ZOOM_MIN));
         rt.frame(1.0 / 60.0);
         assert!(disabled(&rt, "settings-zoom-down"));
         let down = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings-zoom-down")).map(|e| e.focusable);

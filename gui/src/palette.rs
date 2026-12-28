@@ -59,7 +59,7 @@ impl Overlays {
 
     /// Opens `overlay`, closing whichever was open and emptying the palette's field.
     pub fn open(&mut self, overlay: Overlay) {
-        *self = Overlays { shown: Some(overlay), palette: Pal { query: TextEdit::new(""), ..Pal::default() } };
+        *self = Overlays { shown: Some(overlay), palette: Pal::default() };
     }
 
     /// Closes `overlay` if it is the one open.
@@ -584,6 +584,30 @@ mod tests {
                 assert!(s.overlays.is_open(after) && !s.overlays.is_open(before), "{after:?} after {before:?}");
             }
         }
+
+        s.overlays.close_all();
+        s.usage_asked = Some(1.0);
+        s.toggle_cost();
+        assert!(s.overlays.is_open(Overlay::Cost) && s.usage_asked.is_none(), "opening the cost reads it again");
+        s.toggle_cost();
+        assert!(!s.overlays.any_open());
+    }
+
+    #[test]
+    fn a_press_on_the_cost_button_under_another_overlay_only_closes_that_overlay() {
+        let open: [fn(&mut State); 3] = [State::toggle_palette, State::open_keys, State::toggle_settings];
+        for open in open {
+            let mut rt = runtime(Some(Target::Question(41)));
+            let cost = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("cost")).expect("the cost button").rect;
+            let centre = (cost[0] + cost[2] / 2.0, cost[1] + cost[3] / 2.0);
+            rt.update(move |s: &mut State, _: &mut Tx| open(s));
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.overlays.any_open());
+            rt.pointer_down(centre.0, centre.1);
+            rt.pointer_up(centre.0, centre.1);
+            rt.frame(1.0 / 60.0);
+            assert!(!rt.state.overlays.any_open(), "the scrim takes the press, so the cost never opens over another overlay");
+        }
     }
 
     fn typed(rt: &mut rune::Runtime<State>, keys: &str) {
@@ -642,11 +666,11 @@ mod tests {
         let want = [("Increase text size", "⌘="), ("Decrease text size", "⌘-")];
         assert_eq!(text, want.map(|(t, h)| (t.to_string(), h.to_string())), "no Reset text size at 100%");
         let titles = |s: &State| -> Vec<String> { s.palette_entries("text size").into_iter().map(|e| e.title).collect() };
-        rt.state.sizes.set_zoom(crate::sizing::ZOOM_MAX);
+        rt.state.sizes.choose_zoom(crate::sizing::ZOOM_MAX);
         assert_eq!(titles(&rt.state), ["Decrease text size", "Reset text size"], "no Increase text size at the largest");
-        rt.state.sizes.set_zoom(crate::sizing::ZOOM_MIN);
+        rt.state.sizes.choose_zoom(crate::sizing::ZOOM_MIN);
         assert_eq!(titles(&rt.state), ["Increase text size", "Reset text size"], "no Decrease text size at the smallest");
-        rt.state.sizes.set_zoom(1.0);
+        rt.state.sizes.choose_zoom(1.0);
         let column = |rt: &rune::Runtime<State>| -> Vec<(String, String)> {
             rt.state.palette_entries(">column").into_iter().map(|e| (e.title, e.hint)).collect()
         };

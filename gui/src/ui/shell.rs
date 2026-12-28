@@ -81,7 +81,8 @@ fn lit(look: ButtonLook, p: &Palette) -> Color {
 }
 
 /// A quiet button: `content` (a glyph or a few words) in `ink3`, lit to `ink` over the hover
-/// fill. Callers size it and say what a press does.
+/// fill. Callers size it and say what a press does. Not for one that opens another app, whose
+/// hover would outlive the pointer (`ButtonLook::Launch`).
 pub(super) fn quiet_button(key: impl Into<String>, label: impl Into<String>, content: El, p: &Palette) -> El {
     row().key(key.into()).label(label.into()).radius(6.0).hover_fill(p.hover).hover_group().child(content.color(p.ink3).group_color(p.ink))
 }
@@ -95,7 +96,7 @@ pub(super) fn card(block: El, p: &Palette) -> El {
     block.fill(p.wash).radius(12.0)
 }
 
-/// A wash card at 8pt corners: chips, the Quote button, the dock's reply and follow-up fields.
+/// A wash card at 8pt corners, for small surfaces a 12pt [`card`] would look too round on.
 pub(super) fn small_card(block: El, p: &Palette) -> El {
     block.radius(8.0).fill(p.wash)
 }

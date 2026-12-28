@@ -7,8 +7,7 @@ use super::fit::{clipped, prose};
 use super::shell::{modal, scrim};
 use crate::app::State;
 use crate::decide::KEYMAP;
-use crate::palette::Overlay;
-use crate::palette::{Entry, Glyph, mode_word};
+use crate::palette::{Entry, Glyph, Overlay, mode_word};
 use crate::theme::{self, Palette, sans, serif};
 
 /// The search button left of cost today: the search glyph and, with room, its `⌘K`.
