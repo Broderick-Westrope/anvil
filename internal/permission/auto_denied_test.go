@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRuleDenialInAutoApprovedSessionIsBlocked(t *testing.T) {
+func TestRuleDenialInAutoApprovedSessionIsAutoDenied(t *testing.T) {
 	t.Parallel()
 	denyRm := append(confirmRules(), config.PermissionRule{ToolPattern: "bash", SubRules: []config.PermissionSubRule{{InputPattern: "rm *", Action: config.PermissionDeny}}})
 	tests := map[string]struct {
@@ -32,12 +32,12 @@ func TestRuleDenialInAutoApprovedSessionIsBlocked(t *testing.T) {
 			r, err := h.svc.Request(testCtx(t), h.req("call", tc.input))
 			require.NoError(t, err)
 			require.False(t, r.Granted)
-			require.True(t, r.Blocked)
+			require.True(t, r.AutoDenied)
 		})
 	}
 }
 
-func TestDenialInWatchedSessionIsNotBlocked(t *testing.T) {
+func TestDenialInWatchedSessionIsNotAutoDenied(t *testing.T) {
 	t.Parallel()
 	t.Run("deny rule", func(t *testing.T) {
 		t.Parallel()
@@ -45,7 +45,7 @@ func TestDenialInWatchedSessionIsNotBlocked(t *testing.T) {
 		r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf /nowhere"))
 		require.NoError(t, err)
 		require.False(t, r.Granted)
-		require.False(t, r.Blocked)
+		require.False(t, r.AutoDenied)
 	})
 	t.Run("the human says no", func(t *testing.T) {
 		t.Parallel()
@@ -56,7 +56,7 @@ func TestDenialInWatchedSessionIsNotBlocked(t *testing.T) {
 			r := waitResult(t, done)
 			require.NoError(t, r.err)
 			require.False(t, r.result.Granted)
-			require.False(t, r.result.Blocked)
+			require.False(t, r.result.AutoDenied)
 		})
 	})
 }
@@ -78,7 +78,7 @@ func TestYoloAutoBlocksRulesWithoutAsking(t *testing.T) {
 			r, err := h.svc.Request(testCtx(t), h.req("call", tc.input))
 			require.NoError(t, err)
 			require.False(t, r.Granted)
-			require.True(t, r.Blocked)
+			require.True(t, r.AutoDenied)
 			require.Contains(t, r.Reason, tc.rule)
 		})
 	}

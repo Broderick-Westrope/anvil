@@ -72,11 +72,11 @@ func notifyPromptClosed(ctx context.Context, toolCallID string, at time.Time) {
 type RequestResult struct {
 	Granted bool
 	Reason  string // Non-empty when denied with a reason.
-	// Blocked marks a denial a rule or the bouncer made without asking
+	// AutoDenied marks a denial a rule or the bouncer made without asking
 	// anyone: in an auto-approved session such as `anvil run`, or under yolo
 	// auto. The agent drops that step and carries on rather than ending its
 	// turn, which in `anvil run` would end the run.
-	Blocked bool
+	AutoDenied bool
 }
 
 type CreatePermissionRequest struct {
@@ -410,7 +410,7 @@ type inflightRequest struct {
 	details json.RawMessage
 	// bouncerDenied marks a request the enforcing bouncer would have
 	// blocked. It goes to the human as a deny prompt instead, and yolo
-	// never approves it.
+	// never approves it; under yolo auto it is denied without a prompt.
 	bouncerDenied bool
 	denyReason    string
 	review        *pendingReview
@@ -567,15 +567,15 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	}
 }
 
-// blockBouncerDeny settles a request the enforcing bouncer denied without
-// a prompt when yolo auto is on, which may have happened while the request
-// waited for the prompt slot.
+// blockBouncerDeny denies, without a prompt, a request the enforcing
+// bouncer denied while yolo auto is on. It runs after the bouncer and again
+// after the prompt slot, since the level can switch to auto in between.
 func (s *permissionService) blockBouncerDeny(opts CreatePermissionRequest, r *inflightRequest) (RequestResult, bool) {
 	if !r.bouncerDenied || config.YoloLevel(s.yoloLevel.Load()) != config.YoloAuto {
 		return RequestResult{}, false
 	}
 	res := s.finish(opts, DecisionSourceBouncer, VerdictDeny, "", r.details, "the permission bouncer blocked it ("+r.denyReason+")")
-	res.Blocked = true
+	res.AutoDenied = true
 	return res, true
 }
 
@@ -622,8 +622,9 @@ type policyResult struct {
 	// confirm marks a request a confirm rule sends to the human: yolo,
 	// the bouncer and session auto-approval never answer it.
 	confirm bool
-	// blocked marks a denial made without asking (RequestResult.Blocked).
-	blocked bool
+	// autoDenied marks a denial made without asking anyone
+	// (RequestResult.AutoDenied).
+	autoDenied bool
 }
 
 // evaluatePolicy applies config and session rules, confirm rules,
@@ -676,7 +677,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: confirmRule,
 			reason:      reason,
-			blocked:     true,
+			autoDenied:  true,
 		}
 	}
 	if result.Action == config.PermissionConfirm {
@@ -686,9 +687,9 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		return policyResult{resolved: true, source: DecisionSourceAutoSession, verdict: VerdictAllow}
 	}
 
-	// Apply yolo level: standard and auto promote ask → allow. When the bouncer
-	// would see this request, the promotion is deferred so the bouncer
-	// gets the first say: its allow and deny stand, and yolo only
+	// Apply yolo level: standard and auto promote ask → allow. When the
+	// bouncer would see this request, the promotion is deferred so the
+	// bouncer gets the first say: its allow and deny stand, and yolo only
 	// approves what it would otherwise escalate to the human.
 	action := result.Action
 	source := DecisionSourceRule
@@ -715,7 +716,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 			verdict:     VerdictDeny,
 			matchedRule: result.MatchedRule,
 			reason:      fmt.Sprintf("denied by rule %q", result.MatchedRule),
-			blocked:     blocks,
+			autoDenied:  blocks,
 		}
 	}
 
@@ -724,7 +725,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 
 func (s *permissionService) finishPolicy(opts CreatePermissionRequest, p policyResult, assessment json.RawMessage) RequestResult {
 	result := s.finish(opts, p.source, p.verdict, p.matchedRule, assessment, p.reason)
-	result.Blocked = p.blocked
+	result.AutoDenied = p.autoDenied
 	return result
 }
 

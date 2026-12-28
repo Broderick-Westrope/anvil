@@ -163,10 +163,10 @@ Running with `--yolo` turns every `ask` into `allow` while still honouring
 entirely, including `deny` and `confirm` rules and the [bouncer](#bouncer).
 Be very, very careful with these.
 
-`ctrl+y` cycles yolo off, auto, and standard while Anvil is running. Full
-is set only by `--yolo=full` or the config, and a press from full turns yolo
-off. The editor gutter shows the current level: an amber ` A ` for auto, an amber
-` ! ` for standard and a red `!!!` for full.
+`ctrl+y` cycles yolo off, auto, and standard while Anvil is running. Full is
+set only by `--yolo=full` or the config, and a press from full turns yolo off.
+The editor gutter shows the current level: an amber ` A ` for auto, an
+amber ` ! ` for standard and a red `!!!` for full.
 
 To start every session at a level without passing the flag, set `yolo` in
 your **user-level** config (`~/.config/anvil/anvil.json`). Like the bouncer,
@@ -180,13 +180,13 @@ it on.
 ```
 
 Values are `off` (the default), `standard`, `auto` and `full`. `--yolo`,
-`--yolo=auto`, `--yolo=full` and `--yolo=false` override it for one run, and `anvil run`
-ignores it. `anvil run` approves every request in its session instead,
-including the sessions of subagents it starts, since nobody is there to
-answer a prompt. Only `deny` rules still hold there, and a `confirm` rule
-denies, so it's like yolo standard without the bouncer. `agentic_fetch`'s
-own sub-agent is approved the same way, in every session, and meets your
-`deny` and `confirm` rules too.
+`--yolo=auto`, `--yolo=full` and `--yolo=false` override it for one run, and
+`anvil run` ignores it. `anvil run` approves every request in its session
+instead, including the sessions of subagents it starts, since nobody is there
+to answer a prompt. Only `deny` rules still hold there, and a `confirm` rule
+denies, so it's like yolo standard without the bouncer. `agentic_fetch`'s own
+sub-agent is approved the same way, in every session, and meets your `deny`
+and `confirm` rules too.
 
 A rule's denial in a session approved this way doesn't end its turn: in
 `anvil run` an ended turn ends the run, and nobody is there to take over.
@@ -287,17 +287,15 @@ bad a mistake would be (`severity`, 0 to 3). A call comes to you when:
   getting it wrong would hurt; or
 - severity alone reaches `severity_escalate` (2).
 
-It's flagged as a deny when an axis reaches `deny_at` (0.9), severity
-reaches `severity_deny` (2), and you didn't ask for it
-(`user_requested_at`, 0.7). Outside yolo auto, a deny isn't final: it
-comes to you as a red prompt that starts on **Deny** and has no "allow
-forever" option. Allow it if the bouncer got it wrong, or deny it, with an
-optional reason for the agent. Your answer is logged next to the bouncer's verdict, so
-`anvil permissions stats` shows how often its denials were wrong. In yolo
-standard, denies and `confirm` rules are the only prompts you'll see; yolo
-auto blocks both. Setting
-`escalate_at` applies one value to every axis; `escalate_at_axes` overrides
-individual ones:
+It's flagged as a deny when an axis reaches `deny_at` (0.9), severity reaches
+`severity_deny` (2), and you didn't ask for it (`user_requested_at`, 0.7).
+Outside yolo auto, a deny isn't final: it comes to you as a red prompt that
+starts on **Deny** and has no "allow forever" option. Allow it if the bouncer
+got it wrong, or deny it, with an optional reason for the agent. Your answer
+is logged next to the bouncer's verdict, so `anvil permissions stats` shows
+how often its denials were wrong. In yolo standard, denies and `confirm` rules
+are the only prompts you'll see; yolo auto blocks both. Setting `escalate_at`
+applies one value to every axis; `escalate_at_axes` overrides individual ones:
 
 ```json
 {

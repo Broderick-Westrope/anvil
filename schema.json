@@ -931,7 +931,7 @@
               "confirm",
               "deny"
             ],
-            "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright"
+            "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo standard (yolo auto denies it), or deny outright"
           },
           {
             "additionalProperties": {
@@ -942,7 +942,7 @@
                 "confirm",
                 "deny"
               ],
-              "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright"
+              "description": "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo standard (yolo auto denies it), or deny outright"
             },
             "type": "object",
             "description": "Per-input rules keyed by a glob matching the tool input (bash command, file path, URL). Evaluated in order; last match wins, except that a later allow or ask never lifts a matching confirm."

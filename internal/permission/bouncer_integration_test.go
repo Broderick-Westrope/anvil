@@ -1069,13 +1069,15 @@ func TestYoloAutoBlocksABouncerDenyWithoutAsking(t *testing.T) {
 	r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf build"))
 	require.NoError(t, err)
 	require.False(t, r.Granted)
-	require.True(t, r.Blocked)
+	require.True(t, r.AutoDenied)
 	require.Contains(t, r.Reason, "destructive=0.95")
 	require.Empty(t, h.events, "yolo auto must never prompt")
 	require.Equal(t, int32(1), fake.calls.Load())
 }
 
-func TestYoloAutoSwitchedOnBeforeTheBouncerDenyPromptsBlocksIt(t *testing.T) {
+// The level can switch to auto after the bouncer denies and before the
+// prompt slot is taken (commit boundary 2), and auto must still not prompt.
+func TestYoloAutoSwitchedOnWhileWaitingForThePromptSlotDeniesABouncerDeny(t *testing.T) {
 	t.Parallel()
 	fake := &fakeBouncer{outcome: AssessDeny, reason: "destructive=0.95 severity=2.5"}
 	h := newYoloBouncerHarness(t, fake, BouncerEnforce, config.YoloStandard, nil)
@@ -1083,7 +1085,7 @@ func TestYoloAutoSwitchedOnBeforeTheBouncerDenyPromptsBlocksIt(t *testing.T) {
 	r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf build"))
 	require.NoError(t, err)
 	require.False(t, r.Granted)
-	require.True(t, r.Blocked)
+	require.True(t, r.AutoDenied)
 	require.Empty(t, h.events, "yolo auto must never prompt")
 }
 
