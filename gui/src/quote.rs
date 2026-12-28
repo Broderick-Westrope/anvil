@@ -100,9 +100,11 @@ fn about_an_item(text: &str) -> bool {
 }
 
 /// The selection as copied (blocks apart by a blank line, list markers, table rows a line each
-/// with tabs between cells) as one blockquote: each line quoted with its indentation, a blank
-/// line as `>`. The text is as drawn, so it's escaped to read back the same.
+/// with tabs between cells, a cell's own lines split by `cell_html::BREAK`) as one blockquote:
+/// each line quoted with its indentation, a blank line as `>`. The text is as drawn, so it's
+/// escaped to read back the same.
 pub fn blockquote(text: &str) -> String {
+    let text = text.replace(crate::cell_html::BREAK, "\n");
     let lines: Vec<String> = text
         .trim_end()
         .lines()
@@ -242,6 +244,11 @@ mod tests {
         assert_eq!(blockquote("\n padded \n\n  "), ">  padded");
         assert_eq!(blockquote("a\n \nb"), "> a\n>\n> b");
         assert_eq!(blockquote("\n "), "");
+    }
+
+    #[test]
+    fn a_cell_holding_a_list_quotes_a_line_per_item() {
+        assert_eq!(blockquote("1\t• one\u{2028}• two\tdone"), "> 1\t• one\n> • two\tdone");
     }
 
     #[test]
