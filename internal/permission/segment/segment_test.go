@@ -231,6 +231,16 @@ func TestSplit(t *testing.T) {
 			want:    []string{"/bin/rm -rf x", "rm -rf x"},
 		},
 		{
+			name:    "command name is lowercased, as a case-insensitive disk runs it",
+			command: "GH pr merge 1",
+			want:    []string{"GH pr merge 1", "gh pr merge 1"},
+		},
+		{
+			name:    "macOS wrappers expose the command they run",
+			command: "caffeinate gh pr merge 1",
+			want:    []string{"caffeinate gh pr merge 1", "gh pr merge 1"},
+		},
+		{
 			name:    "relative command path is reduced to its base name",
 			command: "./rm -rf x",
 			want:    []string{"./rm -rf x", "rm -rf x"},
