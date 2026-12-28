@@ -707,7 +707,7 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
-                s.sizes.zoom = 1.5;
+                s.sizes.set_zoom(1.5);
             }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
@@ -2369,7 +2369,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 setup(s);
-                s.sizes.zoom = zoom;
+                s.sizes.set_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2398,7 +2398,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.zoom = zoom;
+                s.sizes.set_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2460,7 +2460,7 @@ mod tests {
             rt.window_focus(true);
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.zoom = zoom;
+                s.sizes.set_zoom(zoom);
                 s.actions.say("Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890", s.clock);
             });
             rt.frame(0.0);

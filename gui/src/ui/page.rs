@@ -274,7 +274,7 @@ mod tests {
         rt.window_focus(true);
         rt.update(move |s: &mut State, _: &mut Tx| {
             s.select(Some(target.clone()));
-            s.sizes.zoom = zoom;
+            s.sizes.set_zoom(zoom);
         });
         rt.frame(0.0);
         rt.frame(1.0 / 60.0);
