@@ -461,13 +461,11 @@ func (s *permissionService) consultBouncer(ctx context.Context, opts CreatePermi
 			cache.Set(key, struct{}{})
 			return s.finish(opts, DecisionSourceBouncer, VerdictAllow, "", r.details, ""), true, nil
 		case AssessDeny:
-			if config.YoloLevel(s.yoloLevel.Load()) == config.YoloAuto {
-				res := s.finish(opts, DecisionSourceBouncer, VerdictDeny, "", r.details, "the permission bouncer blocked it ("+a.Reason+")")
-				res.Blocked = true
-				return res, true, nil
-			}
 			r.bouncerDenied = true
 			r.denyReason = a.Reason
+			if res, ok := s.blockBouncerDeny(opts, r); ok {
+				return res, true, nil
+			}
 		}
 	}
 	// Yolo approves whatever the bouncer didn't decide, including
@@ -517,6 +515,10 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 		r.review.stop()
 		return s.finish(opts, DecisionSourceYolo, VerdictAllow, "", r.details, ""), nil
 	}
+	if res, ok := s.blockBouncerDeny(opts, r); ok {
+		r.review.stop()
+		return res, nil
+	}
 	r.perm.ConfirmRule = ""
 	if p3.confirm {
 		r.perm.ConfirmRule = p3.matchedRule
@@ -565,6 +567,18 @@ func (s *permissionService) promptHuman(ctx context.Context, opts CreatePermissi
 	}
 }
 
+// blockBouncerDeny settles a request the enforcing bouncer denied without
+// a prompt when yolo auto is on, which may have happened while the request
+// waited for the prompt slot.
+func (s *permissionService) blockBouncerDeny(opts CreatePermissionRequest, r *inflightRequest) (RequestResult, bool) {
+	if !r.bouncerDenied || config.YoloLevel(s.yoloLevel.Load()) != config.YoloAuto {
+		return RequestResult{}, false
+	}
+	res := s.finish(opts, DecisionSourceBouncer, VerdictDeny, "", r.details, "the permission bouncer blocked it ("+r.denyReason+")")
+	res.Blocked = true
+	return res, true
+}
+
 func (s *permissionService) deferred(opts CreatePermissionRequest, r *inflightRequest, shownID string) (RequestResult, error) {
 	r.review.stop()
 	s.recordReviewed(opts, VerdictCancelled, r.details, r.review)
@@ -601,17 +615,19 @@ type policyResult struct {
 	matchedRule string
 	reason      string
 	isDefault   bool // Unresolved because no rule matched.
-	// yolo marks an ask that yolo-standard would approve, deferred so the
-	// bouncer decides first. Yolo approves it if the bouncer escalates.
+	// yolo marks an ask that yolo standard or auto would approve, deferred
+	// so the bouncer decides first. Yolo approves it if the bouncer
+	// escalates.
 	yolo bool
 	// confirm marks a request a confirm rule sends to the human: yolo,
 	// the bouncer and session auto-approval never answer it.
 	confirm bool
+	// blocked marks a denial made without asking (RequestResult.Blocked).
 	blocked bool
 }
 
 // evaluatePolicy applies config and session rules, confirm rules,
-// session auto-approval and yolo-standard promotion, in that order. It
+// session auto-approval and yolo's ask promotion, in that order. It
 // reads fresh snapshots on every call so it can be re-run at each commit
 // boundary.
 func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyResult {
@@ -649,10 +665,11 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 	blocks := autoApprove || level == config.YoloAuto
 	confirmRule := result.ConfirmRule
 	if blocks && confirmRule != "" {
-		reason := fmt.Sprintf("rule %q needs the user's confirmation, and this session has nobody to ask", confirmRule)
+		why := "this session has nobody to ask"
 		if !autoApprove {
-			reason = fmt.Sprintf("rule %q needs the user's confirmation, and yolo auto blocks it instead of asking", confirmRule)
+			why = "yolo auto blocks it instead of asking"
 		}
+		reason := fmt.Sprintf("rule %q needs the user's confirmation, and %s", confirmRule, why)
 		return policyResult{
 			resolved:    true,
 			source:      DecisionSourceRule,
@@ -669,7 +686,7 @@ func (s *permissionService) evaluatePolicy(opts CreatePermissionRequest) policyR
 		return policyResult{resolved: true, source: DecisionSourceAutoSession, verdict: VerdictAllow}
 	}
 
-	// Apply yolo level: standard promotes ask → allow. When the bouncer
+	// Apply yolo level: standard and auto promote ask → allow. When the bouncer
 	// would see this request, the promotion is deferred so the bouncer
 	// gets the first say: its allow and deny stand, and yolo only
 	// approves what it would otherwise escalate to the human.

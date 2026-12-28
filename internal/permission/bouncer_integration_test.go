@@ -1074,3 +1074,15 @@ func TestYoloAutoBlocksABouncerDenyWithoutAsking(t *testing.T) {
 	require.Empty(t, h.events, "yolo auto must never prompt")
 	require.Equal(t, int32(1), fake.calls.Load())
 }
+
+func TestYoloAutoSwitchedOnBeforeTheBouncerDenyPromptsBlocksIt(t *testing.T) {
+	t.Parallel()
+	fake := &fakeBouncer{outcome: AssessDeny, reason: "destructive=0.95 severity=2.5"}
+	h := newYoloBouncerHarness(t, fake, BouncerEnforce, config.YoloStandard, nil)
+	h.svc.beforePromptLock = func(CreatePermissionRequest) { h.svc.SetYoloLevel(config.YoloAuto) }
+	r, err := h.svc.Request(testCtx(t), h.req("call", "rm -rf build"))
+	require.NoError(t, err)
+	require.False(t, r.Granted)
+	require.True(t, r.Blocked)
+	require.Empty(t, h.events, "yolo auto must never prompt")
+}
