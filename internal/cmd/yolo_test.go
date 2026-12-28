@@ -23,6 +23,8 @@ func TestResolveYoloLevel(t *testing.T) {
 		{name: "bare flag overrides config", args: []string{"--yolo"}, cfgYolo: config.YoloModeFull, want: config.YoloStandard},
 		{name: "flag false overrides config", args: []string{"--yolo=false"}, cfgYolo: config.YoloModeStandard, want: config.YoloOff},
 		{name: "flag full", args: []string{"--yolo=full"}, want: config.YoloFull},
+		{name: "flag auto", args: []string{"--yolo=auto"}, want: config.YoloAuto},
+		{name: "config auto", cfgYolo: config.YoloModeAuto, want: config.YoloAuto},
 		{name: "command without flag ignores config", noFlag: true, cfgYolo: config.YoloModeFull, want: config.YoloOff},
 	}
 

@@ -141,7 +141,7 @@ func TestProxiedCallIsDeniedByARuleOnTheInnerName(t *testing.T) {
 	require.Contains(t, toolResultTexts(t, f, session), "Permission denied")
 }
 
-func TestUnattendedRuleDenialLetsTheRunGoOn(t *testing.T) {
+func TestAutoApprovedRuleDenialLetsTheRunGoOn(t *testing.T) {
 	const name = "catunattended"
 	var calls atomic.Int32
 	f := newRoutedFixture(t, config.MCPs{name: {Type: config.MCPHttp, URL: countingServer(t, &calls), Route: config.MCPRouteCatalogue}})

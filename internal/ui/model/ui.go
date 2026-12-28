@@ -6481,16 +6481,16 @@ func splitPatterns(s string) []string {
 }
 
 // cycleYoloLevel advances the workspace yolo level through the
-// Off → Standard → Full → Off cycle, updates the editor prompt, and
-// returns the new level.
+// Off → Auto → Standard → Off cycle, updates the editor prompt, and returns
+// the new level.
 func (m *UI) cycleYoloLevel() config.YoloLevel {
 	var next config.YoloLevel
 	switch m.com.Workspace.PermissionYoloLevel() {
 	case config.YoloOff:
+		next = config.YoloAuto
+	case config.YoloAuto:
 		next = config.YoloStandard
-	case config.YoloStandard:
-		next = config.YoloFull
-	default:
+	case config.YoloStandard, config.YoloFull:
 		next = config.YoloOff
 	}
 	m.com.Workspace.PermissionSetYoloLevel(next)

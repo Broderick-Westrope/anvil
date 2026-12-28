@@ -14,6 +14,7 @@ func TestYoloLevel_String(t *testing.T) {
 	require.Equal(t, "off", YoloOff.String())
 	require.Equal(t, "standard", YoloStandard.String())
 	require.Equal(t, "full", YoloFull.String())
+	require.Equal(t, "auto", YoloAuto.String())
 	require.Contains(t, YoloLevel(99).String(), "YoloLevel(99)")
 }
 
@@ -28,6 +29,7 @@ func TestParseYoloLevel(t *testing.T) {
 		{input: "", want: YoloOff},
 		{input: "true", want: YoloStandard},
 		{input: "full", want: YoloFull},
+		{input: "auto", want: YoloAuto},
 		{input: "false", want: YoloOff},
 		{input: "invalid", wantErr: true},
 	}
@@ -58,6 +60,7 @@ func TestYoloMode_Level(t *testing.T) {
 		{mode: YoloModeOff, want: YoloOff},
 		{mode: YoloModeStandard, want: YoloStandard},
 		{mode: YoloModeFull, want: YoloFull},
+		{mode: YoloModeAuto, want: YoloAuto},
 		{mode: "true", wantErr: true},
 	}
 

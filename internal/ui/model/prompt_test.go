@@ -44,6 +44,7 @@ func TestEditorPromptBadges(t *testing.T) {
 		{"nothing on", false, "", config.YoloOff, []string{"  > ", "::: ", "::: "}},
 		{"yolo", false, "", config.YoloStandard, []string{" !  ", "::: ", "::: "}},
 		{"full yolo", false, "", config.YoloFull, []string{"!!! ", "::: ", "::: "}},
+		{"auto yolo", false, "", config.YoloAuto, []string{" A  ", "::: ", "::: "}},
 		{"bouncer off", true, permission.BouncerOff, config.YoloOff, []string{"  > ", "::: ", "::: "}},
 		{"shadow", true, permission.BouncerShadow, config.YoloOff, []string{" ◇  ", "::: ", "::: "}},
 		{"enforce", true, permission.BouncerEnforce, config.YoloOff, []string{" ◆  ", "::: ", "::: "}},
@@ -115,13 +116,27 @@ func TestEditorPromptRefreshesOnCycle(t *testing.T) {
 	m.cycleBouncerMode()
 	require.Equal(t, " ◇  ", gutter(m, true)[0])
 	m.cycleYoloLevel()
-	require.Equal(t, []string{" ◇  ", " !  "}, gutter(m, true)[:2])
+	require.Equal(t, []string{" ◇  ", " A  "}, gutter(m, true)[:2])
 	m.cycleYoloLevel()
-	require.Equal(t, []string{" ◇  ", "!!! "}, gutter(m, true)[:2])
+	require.Equal(t, []string{" ◇  ", " !  "}, gutter(m, true)[:2])
 	m.cycleBouncerMode()
 	m.cycleBouncerMode()
 	m.cycleYoloLevel()
 	require.Equal(t, "  > ", gutter(m, true)[0])
+}
+
+func TestCycleYoloLevelNeverReachesFull(t *testing.T) {
+	t.Parallel()
+	ws := &testWorkspace{}
+	m := newPromptTestUI(t, ws)
+	var seen []config.YoloLevel
+	for range 4 {
+		seen = append(seen, m.cycleYoloLevel())
+	}
+	require.Equal(t, []config.YoloLevel{config.YoloAuto, config.YoloStandard, config.YoloOff, config.YoloAuto}, seen)
+
+	ws.yolo = config.YoloFull
+	require.Equal(t, config.YoloOff, m.cycleYoloLevel(), "a press leaves full, which only --yolo=full sets")
 }
 
 func TestModePlaceholder(t *testing.T) {
@@ -130,6 +145,7 @@ func TestModePlaceholder(t *testing.T) {
 	require.Empty(t, promptModes{bouncer: permission.BouncerEnforce}.modePlaceholder())
 	require.Equal(t, "Yolo mode!", promptModes{yolo: config.YoloStandard}.modePlaceholder())
 	require.Equal(t, "Full yolo: no permission checks", promptModes{yolo: config.YoloFull}.modePlaceholder())
+	require.Equal(t, "Yolo auto: rules block instead of asking", promptModes{yolo: config.YoloAuto}.modePlaceholder())
 }
 
 func TestCycleBouncerKey(t *testing.T) {

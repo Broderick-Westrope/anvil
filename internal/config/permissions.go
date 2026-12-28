@@ -23,7 +23,8 @@ const (
 	// PermissionConfirm prompts the user like ask, but yolo-standard
 	// never promotes it, the bouncer never answers it, and session
 	// grants never override it. Sessions that approve everything
-	// (non-interactive runs) get a deny instead, since nobody can answer.
+	// (non-interactive runs) get a deny instead, since nobody can answer,
+	// and so does yolo auto, which never prompts.
 	PermissionConfirm PermissionAction = "confirm"
 )
 
@@ -79,7 +80,7 @@ func (Permissions) JSONSchema() *jsonschema.Schema {
 	action := &jsonschema.Schema{
 		Type:        "string",
 		Enum:        []any{"allow", "ask", "confirm", "deny"},
-		Description: "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo, or deny outright",
+		Description: "Action to take: allow silently, ask the user (yolo approves it), confirm with the user even under yolo standard (yolo auto denies it), or deny outright",
 	}
 
 	subRules := &jsonschema.Schema{

@@ -182,6 +182,10 @@ func (s *splitter) addStmt(stmt *syntax.Stmt) {
 	if len(plain) > 0 && strings.Contains(plain[0], "/") {
 		plain[0] = path.Base(plain[0])
 	}
+	// macOS and Windows disks ignore case, so GH runs gh there.
+	if len(plain) > 0 {
+		plain[0] = strings.ToLower(plain[0])
+	}
 
 	s.all.add(withRedirs(tokens, inline))
 	s.addPlain(withRedirs(plain, inline))
@@ -491,20 +495,25 @@ func isWriteRedir(op syntax.RedirOperator, target string) bool {
 // package relies on this list (via IsWrapper) to never propose allow
 // rules for wrappers.
 var wrapperCommands = map[string]struct{}{
-	"command": {},
-	"doas":    {},
-	"env":     {},
-	"exec":    {},
-	"ionice":  {},
-	"nice":    {},
-	"nohup":   {},
-	"setsid":  {},
-	"stdbuf":  {},
-	"sudo":    {},
-	"time":    {},
-	"timeout": {},
-	"watch":   {},
-	"xargs":   {},
+	"arch":       {},
+	"builtin":    {},
+	"caffeinate": {},
+	"command":    {},
+	"doas":       {},
+	"env":        {},
+	"exec":       {},
+	"ionice":     {},
+	"nice":       {},
+	"nohup":      {},
+	"setsid":     {},
+	"stdbuf":     {},
+	"sudo":       {},
+	"time":       {},
+	"timeout":    {},
+	"unbuffer":   {},
+	"watch":      {},
+	"xargs":      {},
+	"xcrun":      {},
 }
 
 // IsWrapper reports whether cmd runs another command supplied in its

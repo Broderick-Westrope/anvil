@@ -36,7 +36,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("data-dir", "D", "", "Custom anvil data directory")
 	rootCmd.PersistentFlags().BoolP("debug", "d", false, "Debug")
 	rootCmd.Flags().BoolP("help", "h", false, "Help")
-	rootCmd.Flags().StringP("yolo", "y", "", "Permission bypass level: --yolo (standard), --yolo=full, or --yolo=false; overrides the yolo config default")
+	rootCmd.Flags().StringP("yolo", "y", "", "Permission bypass level: --yolo (standard), --yolo=auto, --yolo=full, or --yolo=false; overrides the yolo config default")
 	rootCmd.Flags().Lookup("yolo").NoOptDefVal = "true"
 	rootCmd.Flags().StringP("session", "s", "", "Continue a previous session by ID")
 	rootCmd.Flags().BoolP("continue", "C", false, "Continue the most recent session")
@@ -85,6 +85,10 @@ anvil --debug --cwd /path/to/project
 # Run in yolo mode (auto-accept prompts, still honouring deny and confirm
 # rules and bouncer denials)
 anvil --yolo
+
+# Run in auto yolo mode (like --yolo, but deny and confirm rules and bouncer
+# denials block the call without asking, and the agent carries on)
+anvil --yolo=auto
 
 # Run in full yolo mode (bypass all permissions, including deny and confirm
 # rules and the bouncer; use with care)

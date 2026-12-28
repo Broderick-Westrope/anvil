@@ -46,6 +46,11 @@ func TestArgs(t *testing.T) {
 			want: []string{"--cwd", "/w", "--yolo=full"},
 		},
 		{
+			name: "auto yolo",
+			opts: Options{WorkDir: "/w", Yolo: config.YoloAuto},
+			want: []string{"--cwd", "/w", "--yolo=auto"},
+		},
+		{
 			name: "yolo off",
 			opts: Options{WorkDir: "/w", Yolo: config.YoloOff},
 			want: []string{"--cwd", "/w", "--yolo=false"},
@@ -63,7 +68,7 @@ func TestArgs(t *testing.T) {
 // a bare --yolo takes NoOptDefVal "true".
 func TestArgsYoloMatchesParser(t *testing.T) {
 	t.Parallel()
-	for _, level := range []config.YoloLevel{config.YoloOff, config.YoloStandard, config.YoloFull} {
+	for _, level := range []config.YoloLevel{config.YoloOff, config.YoloStandard, config.YoloFull, config.YoloAuto} {
 		args := Args(Options{WorkDir: "/w", Yolo: level})
 		value := ""
 		for _, a := range args {

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/Broderick-Westrope/anvil/internal/config"
@@ -34,11 +35,13 @@ type hostModes struct {
 func hostModesFor(cmd *cobra.Command, perms modePermissions, clients func() int) (hostModes, error) {
 	m := hostModes{perms: perms, clients: clients, yolo: perms.PermissionYoloLevel(), bouncer: bouncerModeOf(perms)}
 	if s, _ := cmd.Flags().GetString("window-yolo"); s != "" {
+		// A level this build has no name for arrives as "YoloLevel(N)".
 		level, err := config.YoloMode(s).Level()
 		if err != nil {
-			return hostModes{}, err
+			slog.Warn("Ignoring a window's yolo level this host can't read", "level", s, "error", err)
+		} else {
+			perms.PermissionSetYoloLevel(level)
 		}
-		perms.PermissionSetYoloLevel(level)
 	}
 	if err := applyBouncerFlag(cmd, "window-bouncer", perms); err != nil {
 		return hostModes{}, err
