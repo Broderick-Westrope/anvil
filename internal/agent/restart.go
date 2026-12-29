@@ -68,6 +68,16 @@ type restarts struct {
 	now     func() time.Time
 }
 
+// saveMarker saves m, and records its call as stopped so the drain waits
+// for it to let go of its child. A marker the table refuses is held in
+// memory, which fails the drain.
+func (r *restarts) saveMarker(ctx context.Context, m restart.Marker) {
+	_ = r.store.SaveMarker(context.WithoutCancel(ctx), m)
+	if m.CallID != "" {
+		r.stopped.Store(m.CallID, struct{}{})
+	}
+}
+
 func (r *restarts) expired(createdAt time.Time) bool {
 	now := time.Now
 	if r.now != nil {
@@ -127,12 +137,7 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		m.Unwatched = owner.unwatched
 		m.ContinuesUserTurn = owner.continuesUserTurn
 	}
-	// A marker the table refuses is held in memory, which fails the drain,
-	// so the turn resumes in this process.
-	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m)
-	if callID != "" {
-		a.restarts.stopped.Store(callID, struct{}{})
-	}
+	a.restarts.saveMarker(ctx, m)
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
 	}
@@ -258,6 +263,9 @@ func (r *drainRun) state() (deadline time.Time, extend bool, changed <-chan stru
 
 func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOptions) error {
 	c.admission.startDrain()
+	if c.restarts != nil {
+		c.restarts.stopped.Clear()
+	}
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.DeferPrompts()
 	}

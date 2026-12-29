@@ -380,17 +380,46 @@ func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
 	c, _, _, _ := newBackgroundRestartCoordinator(t)
 	stopped := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped"}, done: make(chan struct{})}
 	require.NoError(t, c.background.add(stopped))
-	c.restarts.stopped.Store("stopped", struct{}{})
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		stopped.closeDone()
-	}()
+	retrying := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped-before-and-retrying-now"}, done: make(chan struct{})}
+	require.NoError(t, c.background.add(retrying))
+	c.restarts.stopped.Store("stopped-before-and-retrying-now", struct{}{})
+	stopIt := func() {
+		c.restarts.stopped.Store("stopped", struct{}{})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			stopped.closeDone()
+		}()
+	}
 
-	require.NoError(t, c.Drain(t.Context(), DefaultDrainDeadline, DrainOptions{}))
+	began := time.Now()
+	require.NoError(t, c.Drain(t.Context(), DefaultDrainDeadline, DrainOptions{AtStart: stopIt}))
+	require.Less(t, time.Since(began), drainUnwindWait, "a call an earlier drain stopped doesn't hold this one")
 
 	select {
 	case <-stopped.done:
 	default:
 		t.Fatal("the drain returned while a call it stopped still held its subagent")
 	}
+}
+
+func TestSavingACallsResumeMarkerRecordsTheCallAsStopped(t *testing.T) {
+	t.Parallel()
+	c, env, store, _ := newBackgroundRestartCoordinator(t)
+	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
+	require.NoError(t, err)
+	child, err := env.sessions.CreateTaskSession(t.Context(), "msg-1$$call-1", parent.ID, "Fix the parser")
+	require.NoError(t, err)
+
+	c.restarts.saveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: child.ID, CallID: "msg-1$$call-1"})
+	c.restarts.saveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: parent.ID})
+
+	markers, err := store.Markers(t.Context(), c.restarts.self.InstanceID)
+	require.NoError(t, err)
+	require.Len(t, markers, 2)
+	var stopped []any
+	c.restarts.stopped.Range(func(id, _ any) bool {
+		stopped = append(stopped, id)
+		return true
+	})
+	require.Equal(t, []any{"msg-1$$call-1"}, stopped)
 }
