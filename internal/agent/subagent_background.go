@@ -133,6 +133,29 @@ func (b *backgroundCalls) tasks(parentID string) []BackgroundTask {
 }
 
 // close refuses new calls and returns the running ones.
+// waitEnded waits up to d for the calls registered now to release their
+// leases, and reports whether they all did.
+func (b *backgroundCalls) waitEnded(ctx context.Context, d time.Duration) bool {
+	b.mu.Lock()
+	calls := make([]*backgroundCall, 0, len(b.byCall))
+	for _, call := range b.byCall {
+		calls = append(calls, call)
+	}
+	b.mu.Unlock()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for _, call := range calls {
+		select {
+		case <-call.done:
+		case <-timer.C:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
 func (b *backgroundCalls) close() []*backgroundCall {
 	b.mu.Lock()
 	defer b.mu.Unlock()

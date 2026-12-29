@@ -301,7 +301,9 @@ func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
 	}) {
 		c.admission.cancelRuns(errRestartCancelled, func(*submissionOwner) bool { return true })
 	}
+	unwound := time.Now().Add(drainUnwindWait)
 	c.admission.waitIdle(ctx, drainUnwindWait)
+	c.background.waitEnded(ctx, time.Until(unwound))
 }
 
 func (c *coordinator) waitIdleUntil(ctx context.Context, run *drainRun, until func() (time.Time, bool)) bool {

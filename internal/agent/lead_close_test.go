@@ -420,7 +420,6 @@ func closeAcrossARestart(t *testing.T, closeIt func(t *testing.T, f *leadQuestio
 	require.NoError(t, err)
 	require.Len(t, markers, 1)
 	release()
-	f.eventuallyIdle(t)
 	require.NoError(t, f.c.ResumeAfterRestart(t.Context()))
 
 	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, fmt.Sprintf("Lead %s is closed.", f.handle))
