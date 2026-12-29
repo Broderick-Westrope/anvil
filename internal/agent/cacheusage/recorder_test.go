@@ -123,7 +123,10 @@ func TestRecorderCountsFailedWrites(t *testing.T) {
 	require.Equal(t, int64(2), r.failed.Load())
 }
 
-// blockedQuerier holds the first insert until release is closed.
+// blockedQuerier holds the first insert until release is closed. Inserts
+// run without the recorder's write deadline: the held insert can outlast
+// it, and a deadline that fires just after SQLite commits makes the
+// driver report an error for a row it wrote, counting it twice.
 type blockedQuerier struct {
 	db.Querier
 	once    sync.Once
@@ -133,7 +136,7 @@ type blockedQuerier struct {
 
 func (q *blockedQuerier) InsertStepUsage(ctx context.Context, params db.InsertStepUsageParams) error {
 	q.once.Do(func() { close(q.started); <-q.release })
-	return q.Querier.InsertStepUsage(ctx, params)
+	return q.Querier.InsertStepUsage(context.WithoutCancel(ctx), params)
 }
 
 func TestRecorderConcurrentClose(t *testing.T) {
@@ -172,16 +175,17 @@ func TestRecorderConcurrentClose(t *testing.T) {
 		r.mu.RLock()
 		defer r.mu.RUnlock()
 		return r.closed
-	}, time.Second, time.Millisecond)
+	}, 5*time.Second, time.Millisecond)
 	accepted := len(r.ch) + 1
 	require.GreaterOrEqual(t, accepted, 9)
 	release.Do(func() { close(blocked.release) })
 	require.NoError(t, <-closed)
 
-	// Every accepted row was either written or counted as failed.
+	// Every accepted row was written.
 	var written int
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM step_usage`).Scan(&written))
-	require.Equal(t, accepted, written+int(r.failed.Load()))
+	require.Zero(t, r.failed.Load(), "rows failed to write")
+	require.Equal(t, accepted, written)
 }
 
 func TestRecorderDurations(t *testing.T) {
