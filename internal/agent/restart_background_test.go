@@ -374,3 +374,23 @@ func TestADrainWaitsOnlyForTheBackgroundCallsItStopped(t *testing.T) {
 	require.True(t, calls.waitEnded(t.Context(), 5*time.Second, []string{"stopped", "ended-already"}), "a call without a marker doesn't hold the drain")
 	require.False(t, calls.waitEnded(t.Context(), 10*time.Millisecond, []string{"backing-off"}))
 }
+
+func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
+	t.Parallel()
+	c, _, _, _ := newBackgroundRestartCoordinator(t)
+	stopped := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped"}, done: make(chan struct{})}
+	require.NoError(t, c.background.add(stopped))
+	c.restarts.stopped.Store("stopped", struct{}{})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		stopped.closeDone()
+	}()
+
+	require.NoError(t, c.Drain(t.Context(), DefaultDrainDeadline, DrainOptions{}))
+
+	select {
+	case <-stopped.done:
+	default:
+		t.Fatal("the drain returned while a call it stopped still held its subagent")
+	}
+}

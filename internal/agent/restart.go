@@ -62,7 +62,10 @@ type restarts struct {
 	self       jobstore.Runner
 	strandedMu sync.Mutex
 	resumed    sync.Map
-	now        func() time.Time
+	// stopped holds the IDs of the background calls a drain stopped, until
+	// the drain waits for them to let go of their children.
+	stopped sync.Map
+	now     func() time.Time
 }
 
 func (r *restarts) expired(createdAt time.Time) bool {
@@ -127,6 +130,9 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 	// A marker the table refuses is held in memory, which fails the drain,
 	// so the turn resumes in this process.
 	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m)
+	if callID != "" {
+		a.restarts.stopped.Store(callID, struct{}{})
+	}
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
 	}
@@ -263,6 +269,7 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
 	c.waitForTurns(ctx, run)
+	c.waitStoppedCalls(ctx)
 	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
@@ -301,29 +308,23 @@ func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
 	}) {
 		c.admission.cancelRuns(errRestartCancelled, func(*submissionOwner) bool { return true })
 	}
-	unwound := time.Now().Add(drainUnwindWait)
 	c.admission.waitIdle(ctx, drainUnwindWait)
-	c.waitStoppedCalls(ctx, time.Until(unwound))
 }
 
-// waitStoppedCalls waits up to d for the background calls the drain
-// stopped, those with a resume marker, to let go of their children, so a
-// resume in this process can take them.
-func (c *coordinator) waitStoppedCalls(ctx context.Context, d time.Duration) {
+// waitStoppedCalls waits up to drainUnwindWait for the background calls
+// the drain stopped to let go of their children, so a resume in this
+// process can take them.
+func (c *coordinator) waitStoppedCalls(ctx context.Context) {
 	if c.restarts == nil {
 		return
 	}
-	markers, err := c.restarts.store.Markers(ctx, c.restarts.self.InstanceID)
-	if err != nil {
-		slog.Warn("Failed to list resume markers to wait for stopped background calls", "error", err)
-	}
 	var stopped []string
-	for _, m := range markers {
-		if m.CallID != "" {
-			stopped = append(stopped, m.CallID)
-		}
-	}
-	if !c.background.waitEnded(ctx, d, stopped) {
+	c.restarts.stopped.Range(func(id, _ any) bool {
+		c.restarts.stopped.Delete(id)
+		stopped = append(stopped, id.(string))
+		return true
+	})
+	if !c.background.waitEnded(ctx, drainUnwindWait, stopped) {
 		slog.Warn("A background call the restart stopped still holds its subagent; resuming it in this process may fail")
 	}
 }

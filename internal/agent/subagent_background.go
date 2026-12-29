@@ -148,6 +148,11 @@ func (b *backgroundCalls) waitEnded(ctx context.Context, d time.Duration, callID
 	for _, call := range calls {
 		select {
 		case <-call.done:
+			continue
+		default:
+		}
+		select {
+		case <-call.done:
 		case <-timer.C:
 			return false
 		case <-ctx.Done():
