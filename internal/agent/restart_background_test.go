@@ -358,3 +358,19 @@ func TestTheNextDrainWritesAMarkerAnEarlierOneHeld(t *testing.T) {
 	require.NoError(t, env.conn.QueryRowContext(t.Context(), "SELECT count(*) FROM resume_markers WHERE call_id = ?", callID).Scan(&n))
 	require.Equal(t, 1, n, "the held marker is in the table, so it survives the exec")
 }
+
+func TestADrainWaitsOnlyForTheBackgroundCallsItStopped(t *testing.T) {
+	t.Parallel()
+	var calls backgroundCalls
+	stopped := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped"}, done: make(chan struct{})}
+	backingOff := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "backing-off"}, done: make(chan struct{})}
+	require.NoError(t, calls.add(stopped))
+	require.NoError(t, calls.add(backingOff))
+
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		stopped.closeDone()
+	}()
+	require.True(t, calls.waitEnded(t.Context(), 5*time.Second, []string{"stopped", "ended-already"}), "a call without a marker doesn't hold the drain")
+	require.False(t, calls.waitEnded(t.Context(), 10*time.Millisecond, []string{"backing-off"}))
+}

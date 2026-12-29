@@ -303,7 +303,29 @@ func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
 	}
 	unwound := time.Now().Add(drainUnwindWait)
 	c.admission.waitIdle(ctx, drainUnwindWait)
-	c.background.waitEnded(ctx, time.Until(unwound))
+	c.waitStoppedCalls(ctx, time.Until(unwound))
+}
+
+// waitStoppedCalls waits up to d for the background calls the drain
+// stopped, those with a resume marker, to let go of their children, so a
+// resume in this process can take them.
+func (c *coordinator) waitStoppedCalls(ctx context.Context, d time.Duration) {
+	if c.restarts == nil {
+		return
+	}
+	markers, err := c.restarts.store.Markers(ctx, c.restarts.self.InstanceID)
+	if err != nil {
+		slog.Warn("Failed to list resume markers to wait for stopped background calls", "error", err)
+	}
+	var stopped []string
+	for _, m := range markers {
+		if m.CallID != "" {
+			stopped = append(stopped, m.CallID)
+		}
+	}
+	if !c.background.waitEnded(ctx, d, stopped) {
+		slog.Warn("A background call the restart stopped still holds its subagent; resuming it in this process may fail")
+	}
 }
 
 func (c *coordinator) waitIdleUntil(ctx context.Context, run *drainRun, until func() (time.Time, bool)) bool {
