@@ -66,12 +66,13 @@ type restarts struct {
 	now          func() time.Time
 }
 
-// A marker the table refuses is held in memory, which fails the drain.
+// saveMarker saves m and records its call as stopped, so the drain waits
+// for the call to let go of its subagent; every marker save goes through
+// it. A marker the table refuses is held in memory, which fails the drain,
+// so the turn resumes in this process.
 func (r *restarts) saveMarker(ctx context.Context, m restart.Marker) {
 	_ = r.store.SaveMarker(context.WithoutCancel(ctx), m)
-	if m.CallID != "" {
-		r.stoppedCalls.Store(m.CallID, struct{}{})
-	}
+	r.stoppedCalls.Store(m.CallID, struct{}{})
 }
 
 func (r *restarts) expired(createdAt time.Time) bool {
@@ -315,18 +316,29 @@ func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
 	c.admission.waitIdle(ctx, drainUnwindWait)
 }
 
+// waitStoppedCalls waits up to drainUnwindWait for the background calls
+// the drain stopped to let go of their subagents, so a resume in this
+// process after an abandoned restart can take them. Calls that stop while
+// it waits are waited for too.
 func (c *coordinator) waitStoppedCalls(ctx context.Context) {
 	if c.restarts == nil {
 		return
 	}
-	var stopped []string
-	c.restarts.stoppedCalls.Range(func(id, _ any) bool {
-		c.restarts.stoppedCalls.Delete(id)
-		stopped = append(stopped, id.(string))
-		return true
-	})
-	if held := c.background.waitEnded(ctx, drainUnwindWait, stopped); len(held) > 0 {
-		slog.Warn("Background calls the restart stopped still hold their subagents; resuming them in this process may fail", "calls", held)
+	ctx, cancel := context.WithTimeout(ctx, drainUnwindWait)
+	defer cancel()
+	for {
+		var stopped []string
+		c.restarts.stoppedCalls.Range(func(id, _ any) bool {
+			c.restarts.stoppedCalls.Delete(id)
+			stopped = append(stopped, id.(string))
+			return true
+		})
+		if len(stopped) == 0 {
+			return
+		}
+		for _, id := range c.background.waitEnded(ctx, stopped) {
+			slog.Warn("A background call the restart stopped still holds its subagent; resuming it in this process may fail", "call", id)
+		}
 	}
 }
 

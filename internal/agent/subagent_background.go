@@ -132,7 +132,10 @@ func (b *backgroundCalls) tasks(parentID string) []BackgroundTask {
 	return tasks
 }
 
-func (b *backgroundCalls) waitEnded(ctx context.Context, d time.Duration, callIDs []string) []string {
+// waitEnded waits until ctx is done for the registered calls among callIDs
+// to end, and returns those still running. A call no longer registered has
+// ended.
+func (b *backgroundCalls) waitEnded(ctx context.Context, callIDs []string) []string {
 	b.mu.Lock()
 	var calls []*backgroundCall
 	for _, id := range callIDs {
@@ -141,27 +144,16 @@ func (b *backgroundCalls) waitEnded(ctx context.Context, d time.Duration, callID
 		}
 	}
 	b.mu.Unlock()
-	timer := time.NewTimer(d)
-	defer timer.Stop()
 	var held []string
-	expired := false
 	for _, call := range calls {
 		select {
 		case <-call.done:
 			continue
 		default:
 		}
-		if expired {
-			held = append(held, call.CallID)
-			continue
-		}
 		select {
 		case <-call.done:
-		case <-timer.C:
-			expired = true
-			held = append(held, call.CallID)
 		case <-ctx.Done():
-			expired = true
 			held = append(held, call.CallID)
 		}
 	}

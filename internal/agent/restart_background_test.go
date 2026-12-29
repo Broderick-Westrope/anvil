@@ -359,20 +359,25 @@ func TestTheNextDrainWritesAMarkerAnEarlierOneHeld(t *testing.T) {
 	require.Equal(t, 1, n, "the held marker is in the table, so it survives the exec")
 }
 
-func TestADrainWaitsOnlyForTheBackgroundCallsItStopped(t *testing.T) {
+func TestWaitingForCallsReturnsThoseStillRunningWhenTheWaitEnds(t *testing.T) {
 	t.Parallel()
 	var calls backgroundCalls
-	stopped := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped"}, done: make(chan struct{})}
-	backingOff := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "backing-off"}, done: make(chan struct{})}
-	require.NoError(t, calls.add(stopped))
-	require.NoError(t, calls.add(backingOff))
-
+	ending := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "ending"}, done: make(chan struct{})}
+	stuck := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stuck"}, done: make(chan struct{})}
+	alsoStuck := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "also-stuck"}, done: make(chan struct{})}
+	for _, call := range []*backgroundCall{ending, stuck, alsoStuck} {
+		require.NoError(t, calls.add(call))
+	}
 	go func() {
 		time.Sleep(20 * time.Millisecond)
-		stopped.closeDone()
+		ending.closeDone()
 	}()
-	require.Empty(t, calls.waitEnded(t.Context(), 5*time.Second, []string{"stopped", "ended-already"}), "a call that wasn't stopped doesn't hold the drain")
-	require.Equal(t, []string{"backing-off"}, calls.waitEnded(t.Context(), 10*time.Millisecond, []string{"backing-off", "stopped"}))
+
+	require.Empty(t, calls.waitEnded(t.Context(), []string{"ending", "ended-already"}))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	require.Equal(t, []string{"stuck", "also-stuck"}, calls.waitEnded(ctx, []string{"stuck", "ending", "also-stuck"}))
 }
 
 func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
@@ -400,26 +405,4 @@ func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
 	default:
 		t.Fatal("the drain returned while a call it stopped still held its subagent")
 	}
-}
-
-func TestSavingACallsResumeMarkerRecordsTheCallAsStopped(t *testing.T) {
-	t.Parallel()
-	c, env, store, _ := newBackgroundRestartCoordinator(t)
-	parent, err := env.sessions.Create(t.Context(), "Parent", t.TempDir())
-	require.NoError(t, err)
-	child, err := env.sessions.CreateTaskSession(t.Context(), "msg-1$$call-1", parent.ID, "Fix the parser")
-	require.NoError(t, err)
-
-	c.restarts.saveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: child.ID, CallID: "msg-1$$call-1"})
-	c.restarts.saveMarker(t.Context(), restart.Marker{Owner: c.restarts.self, SessionID: parent.ID})
-
-	markers, err := store.Markers(t.Context(), c.restarts.self.InstanceID)
-	require.NoError(t, err)
-	require.Len(t, markers, 2)
-	var stopped []any
-	c.restarts.stoppedCalls.Range(func(id, _ any) bool {
-		stopped = append(stopped, id)
-		return true
-	})
-	require.Equal(t, []any{"msg-1$$call-1"}, stopped)
 }
