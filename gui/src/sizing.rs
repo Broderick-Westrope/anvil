@@ -36,7 +36,6 @@ pub enum Column {
 /// and window width the view last laid out at.
 #[derive(Debug)]
 pub struct Sizes {
-    /// The chosen text size, which prefs, toasts and the palette go by.
     zoom: f32,
     column: Column,
     /// The zoom the view last laid out at ([`effective_zoom`]), which Rune doesn't hand back:
@@ -61,7 +60,11 @@ impl Sizes {
     /// The sizes the live app saved, the zoom snapped to its nearest level (the defaults when
     /// nothing readable was saved), saving each change.
     pub fn saved() -> Sizes {
-        let (zoom, column) = read(&rune::prefs::Prefs::open(crate::unread::APP_ID));
+        Sizes::from_prefs(&rune::prefs::Prefs::open(crate::unread::APP_ID))
+    }
+
+    fn from_prefs(prefs: &rune::prefs::Prefs) -> Sizes {
+        let (zoom, column) = read(prefs);
         Sizes { zoom, column, save_to: Some(crate::unread::write_pref), ..Sizes::default() }
     }
 
@@ -71,7 +74,6 @@ impl Sizes {
         self.zoom
     }
 
-    /// The column Brodie chose.
     pub fn column(&self) -> Column {
         self.column
     }
@@ -441,17 +443,17 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_starts_at_the_default_sizes_and_never_saves_a_change() {
+    fn the_fixture_starts_at_the_default_sizes_with_nowhere_to_save_and_the_live_app_saves() {
         let s = State::fixture();
         assert_eq!((s.sizes.zoom(), s.sizes.column()), (1.0, Column::Normal));
         assert!(s.sizes.save_to.is_none(), "a fixture writes no prefs");
+        assert!(super::Sizes::from_prefs(&Prefs::memory()).save_to.is_some(), "the sizes the live app read save their changes");
     }
 
     #[test]
     fn every_size_change_saves_both_sizes_in_the_live_app() {
         let mut s = State::fixture();
         s.sizes.save_to = Some(record);
-        written();
         type Change = (fn(&mut State), [(&'static str, &'static str); 2]);
         let changes: [Change; 4] = [
             (|s| s.step_zoom(1), [("text_zoom", "1.1"), ("column_width", "normal")]),
@@ -476,7 +478,9 @@ mod tests {
             let mut s = State::fixture();
             s.sizes.save_to = Some(record);
             setup(&mut s);
-            assert!(s.sizes.save_to.is_none(), "the {name} scene writes no prefs");
+            s.step_zoom(1);
+            s.set_column(Column::Full);
+            assert!(written().is_empty(), "the {name} scene writes no prefs");
         }
     }
 

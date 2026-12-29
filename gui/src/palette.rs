@@ -584,13 +584,17 @@ mod tests {
                 assert!(s.overlays.is_open(after) && !s.overlays.is_open(before), "{after:?} after {before:?}");
             }
         }
+    }
 
-        s.overlays.close_all();
+    #[test]
+    fn the_cost_reads_again_each_time_it_opens() {
+        let mut s = State::fixture();
         s.usage_asked = Some(1.0);
         s.toggle_cost();
-        assert!(s.overlays.is_open(Overlay::Cost) && s.usage_asked.is_none(), "opening the cost reads it again");
+        assert!(s.overlays.is_open(Overlay::Cost) && s.usage_asked.is_none());
+        s.usage_asked = Some(2.0);
         s.toggle_cost();
-        assert!(!s.overlays.any_open());
+        assert!(!s.overlays.any_open() && s.usage_asked == Some(2.0), "closing reads nothing");
     }
 
     #[test]

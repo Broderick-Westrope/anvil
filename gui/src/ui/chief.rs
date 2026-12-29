@@ -578,7 +578,7 @@ fn tray(s: &State, p: &Palette) -> El {
         };
         let id = held.id;
         chip = chip.child(
-            shell::icon_button(format!("{key}/remove"), format!("Remove {}", held.file.name), &theme::X, 14.0, p)
+            shell::icon_button(&format!("{key}/remove"), &format!("Remove {}", held.file.name), &theme::X, 14.0, p)
                 .padding(4.0)
                 .on_press(super::guard(move |s: &mut State, _: &mut Tx| s.tray.remove(id))),
         );

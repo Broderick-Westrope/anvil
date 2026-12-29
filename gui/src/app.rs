@@ -126,7 +126,7 @@ pub struct State {
     pub tray: crate::attachments::Tray,
     /// Files are being dragged over the window.
     pub drop_over: bool,
-    /// When the window last painted.
+    /// When the window last painted, on the window clock, which streamed chief text waits on.
     pub painted_at: f64,
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
     /// brought into view once.
@@ -236,7 +236,7 @@ impl State {
         s.followed = focus::Followed::with(fixture::gate_transcript());
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
-        s.chief_pane = chief::ChiefPane::with(fixture::chief_chat());
+        s.chief_pane.chat = Some(fixture::chief_chat());
         s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         for (lead, artifacts) in fixture::artifacts() {
@@ -430,8 +430,9 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     match s.chief_pane.stream_paint(clock, s.painted_at) {
-        Ok(paint) => changed |= paint,
-        Err(due) => tx.wake_at(due),
+        chief::StreamPaint::Idle => {}
+        chief::StreamPaint::Now => changed = true,
+        chief::StreamPaint::At(due) => tx.wake_at(due),
     }
     if !s.dwelt() {
         tx.wake_at(s.chosen_at + focus::DWELL);

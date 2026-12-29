@@ -46,48 +46,60 @@ pub struct ChiefPane {
     pub sync: ChiefSync,
     pub compactions_open: BTreeSet<String>,
     /// The chief's reply has streamed text not yet painted.
-    pub stream_dirty: bool,
+    stream_dirty: bool,
+}
+
+/// When streamed text paints: [`ChiefPane::stream_paint`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StreamPaint {
+    /// Nothing streamed waits.
+    Idle,
+    Now,
+    /// Too soon after the last paint: at this clock time.
+    At(f64),
 }
 
 impl ChiefPane {
-    /// A pane holding `chat` and following nothing.
-    pub fn with(chat: Chat) -> ChiefPane {
-        ChiefPane { chat: Some(chat), ..ChiefPane::default() }
-    }
-
-    /// The conversation, if it is `chief`'s and not one held for a chief that has gone.
-    pub fn of(&mut self, chief: &str) -> Option<&mut Chat> {
-        self.chat.as_mut().filter(|chat| chat.chief == chief)
+    /// The conversation and its branch reads, if they are `chief`'s: news and replies for a
+    /// chief that has gone are dropped.
+    fn held(&mut self, chief: &str) -> Option<(&mut Chat, &mut ChiefSync)> {
+        let chat = self.chat.as_mut().filter(|chat| chat.chief == chief)?;
+        Some((chat, &mut self.sync))
     }
 
     /// Follows `chief`: drops what was held for another chief (closing its stream), opens the
-    /// stream at `socket` unless one is open, and gives back the conversation and its branch
-    /// reads.
-    fn follow(&mut self, chief: &str, socket: impl FnOnce() -> Option<String>, sessions: &mut Sessions) -> (&Chat, &mut ChiefSync) {
+    /// stream on the socket `socket_of` finds unless one is open, and gives back the
+    /// conversation and its branch reads.
+    fn follow(&mut self, chief: &str, socket_of: impl FnOnce() -> Option<String>, sessions: &mut Sessions) -> (&Chat, &mut ChiefSync) {
         if self.chat.as_ref().is_some_and(|chat| chat.chief != chief) {
             self.unfollow(sessions);
             let compactions_open = std::mem::take(&mut self.compactions_open);
             *self = ChiefPane { compactions_open, ..ChiefPane::default() };
         }
         if self.follower.is_none()
-            && let Some(socket) = socket()
+            && let Some(socket) = socket_of()
         {
             self.follower = Some(sessions.open(&socket, Stream::Chief(chief.to_string()), None));
         }
         (self.chat.get_or_insert_with(|| Chat::new(chief)), &mut self.sync)
     }
 
-    /// Whether streamed text paints at `clock`, the window having last painted at `painted_at`:
-    /// at most once a `chat::STREAM_FRAME`. Otherwise, when to look again.
-    pub fn stream_paint(&mut self, clock: f64, painted_at: f64) -> Result<bool, f64> {
+    /// The chief's reply streamed text, which paints with [`ChiefPane::stream_paint`].
+    fn streamed(&mut self) {
+        self.stream_dirty = true;
+    }
+
+    /// When streamed text paints, the window having last painted at `painted_at`: at most once a
+    /// `chat::STREAM_FRAME`. `Now` counts it painted.
+    pub fn stream_paint(&mut self, clock: f64, painted_at: f64) -> StreamPaint {
         if !self.stream_dirty {
-            return Ok(false);
+            return StreamPaint::Idle;
         }
         if clock - painted_at < chat::STREAM_FRAME {
-            return Err(painted_at + chat::STREAM_FRAME);
+            return StreamPaint::At(painted_at + chat::STREAM_FRAME);
         }
         self.stream_dirty = false;
-        Ok(true)
+        StreamPaint::Now
     }
 
     /// Closes the stream and forgets a read in flight; the conversation stays.
@@ -244,9 +256,7 @@ impl State {
     /// The branch came back: take it; a failed read tries again after 2s, 5s, 15s, then every
     /// minute.
     pub fn chief_lines(&mut self, chief: &str, leaf: &str, lines: Option<(Vec<Line>, Vec<String>)>) -> bool {
-        let pane = &mut self.chief_pane;
-        let Some(chat) = pane.chat.as_mut().filter(|chat| chat.chief == chief) else { return false };
-        let sync = &mut pane.sync;
+        let Some((chat, sync)) = self.chief_pane.held(chief) else { return false };
         sync.listing = false;
         let Some((lines, ids)) = lines else {
             sync.retry_at = self.clock + LIST_BACKOFF[sync.failures.min(LIST_BACKOFF.len() - 1)];
@@ -269,13 +279,13 @@ impl State {
     /// News from the chief's stream. Streamed text waits for the next paint (at most thirty a
     /// second); lead calls feed the selected lead's steer receipts.
     pub fn chief_news(&mut self, chief: &str, news: ChiefNews) -> bool {
-        let Some(chat) = self.chief_pane.of(chief) else { return false };
+        let Some((chat, _)) = self.chief_pane.held(chief) else { return false };
         let streamed = matches!(news, ChiefNews::Append(_));
         let was_streaming = chat.streaming();
         let (changed, calls, relist) = chat.apply(news);
         let mut visible = (changed && !streamed) || (streamed && !was_streaming && chat.streaming());
         if streamed && changed && self.chief_shown() {
-            self.chief_pane.stream_dirty = true;
+            self.chief_pane.streamed();
         }
         for call in calls {
             self.timeline_call(&call);
@@ -660,12 +670,12 @@ mod tests {
     #[test]
     fn streamed_text_paints_at_most_once_a_frame() {
         let mut pane = ChiefPane::default();
-        assert_eq!(pane.stream_paint(10.0, 9.0), Ok(false), "nothing streamed");
-        pane.stream_dirty = true;
+        assert_eq!(pane.stream_paint(10.0, 9.0), StreamPaint::Idle, "nothing streamed");
+        pane.streamed();
         let painted = 10.0 - chat::STREAM_FRAME / 2.0;
-        assert_eq!(pane.stream_paint(10.0, painted), Err(painted + chat::STREAM_FRAME));
+        assert_eq!(pane.stream_paint(10.0, painted), StreamPaint::At(painted + chat::STREAM_FRAME));
         assert!(pane.stream_dirty, "waits for the frame");
-        assert_eq!(pane.stream_paint(10.0, 9.0), Ok(true));
+        assert_eq!(pane.stream_paint(10.0, 9.0), StreamPaint::Now);
         assert!(!pane.stream_dirty);
     }
 
