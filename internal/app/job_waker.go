@@ -46,7 +46,8 @@ type jobWaker struct {
 	inflight    map[string]bool // Sessions with a RunWake call in progress.
 	recheck     map[string]bool // Triggered while in flight; re-checked when it returns.
 	compactions map[string]*idleCompaction
-	wg          sync.WaitGroup
+	running     int           // Wake and compaction runs in flight.
+	idle        chan struct{} // Closed when running drops to zero.
 
 	now       func() time.Time
 	afterFunc func(d time.Duration, f func()) timerStopper
@@ -127,19 +128,39 @@ func (w *jobWaker) close() {
 	w.stopCompactionTimers()
 }
 
-// wait blocks until in-flight RunWake calls return or ctx is done, and
-// reports whether they all returned.
+// wait blocks until in-flight wake and compaction runs return or ctx is
+// done, and reports whether they all returned.
 func (w *jobWaker) wait(ctx context.Context) bool {
-	done := make(chan struct{})
-	go func() {
-		w.wg.Wait()
-		close(done)
-	}()
+	w.mu.Lock()
+	if w.running == 0 {
+		w.mu.Unlock()
+		return true
+	}
+	idle := w.idle
+	w.mu.Unlock()
 	select {
-	case <-done:
+	case <-idle:
 		return true
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// startRunLocked counts a run as in flight until endRun. w.mu must be
+// held.
+func (w *jobWaker) startRunLocked() {
+	if w.running == 0 {
+		w.idle = make(chan struct{})
+	}
+	w.running++
+}
+
+func (w *jobWaker) endRun() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.running--
+	if w.running == 0 {
+		close(w.idle)
 	}
 }
 
@@ -351,17 +372,21 @@ func (w *jobWaker) check(ctx context.Context, sessionID string) {
 	}
 
 	w.mu.Lock()
+	if w.closed.Load() {
+		w.mu.Unlock()
+		return
+	}
 	if w.inflight[sessionID] {
 		w.recheck[sessionID] = true
 		w.mu.Unlock()
 		return
 	}
 	w.inflight[sessionID] = true
-	w.wg.Add(1)
+	w.startRunLocked()
 	w.mu.Unlock()
 
 	go func() {
-		defer w.wg.Done()
+		defer w.endRun()
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(w.lifetime, cancel)()
