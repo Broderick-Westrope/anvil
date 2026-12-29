@@ -33,11 +33,11 @@ func (w *jobWaker) offerCompaction(ctx context.Context, runner wakeAgent, sessio
 	ctx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
 	composedAt := c.composedAt
-	w.wg.Add(1)
+	w.startRunLocked()
 	w.mu.Unlock()
 
 	go func() {
-		defer w.wg.Done()
+		defer w.endRun()
 		defer cancel()
 		defer context.AfterFunc(w.lifetime, cancel)()
 		retry, err := runner.CompactWhenIdle(ctx, sessionID, composedAt)
