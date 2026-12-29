@@ -132,6 +132,34 @@ func (b *backgroundCalls) tasks(parentID string) []BackgroundTask {
 	return tasks
 }
 
+// waitEnded waits until ctx is done for the registered calls among callIDs
+// to end, and returns those still running. A call no longer registered has
+// ended.
+func (b *backgroundCalls) waitEnded(ctx context.Context, callIDs []string) []string {
+	b.mu.Lock()
+	var calls []*backgroundCall
+	for _, id := range callIDs {
+		if call := b.byCall[id]; call != nil {
+			calls = append(calls, call)
+		}
+	}
+	b.mu.Unlock()
+	var held []string
+	for _, call := range calls {
+		select {
+		case <-call.done:
+			continue
+		default:
+		}
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			held = append(held, call.CallID)
+		}
+	}
+	return held
+}
+
 // close refuses new calls and returns the running ones.
 func (b *backgroundCalls) close() []*backgroundCall {
 	b.mu.Lock()

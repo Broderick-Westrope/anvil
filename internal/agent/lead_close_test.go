@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -411,16 +412,27 @@ func closeAcrossARestart(t *testing.T, closeIt func(t *testing.T, f *leadQuestio
 	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, "Which branch?")
 	_, err := f.env.conn.ExecContext(t.Context(), `UPDATE lead_questions SET state = 'answered' WHERE id = ?`, settled)
 	require.NoError(t, err)
+	var unwound atomic.Bool
+	idle := f.c.onIdle
+	f.c.onIdle = func(sessionID string) {
+		if sessionID == f.leadID && !unwound.Load() {
+			time.Sleep(100 * time.Millisecond)
+			unwound.Store(true)
+		}
+		if idle != nil {
+			idle(sessionID)
+		}
+	}
 	started, release := f.leadModel.hold()
 	closeIt(t, f)
 	<-started
 
 	require.NoError(t, f.c.Drain(t.Context(), time.Millisecond, DrainOptions{}))
+	require.True(t, unwound.Load(), "the drain waits for the close it stopped to let go of the lead")
 	markers, err := store.Markers(t.Context(), testInstanceID)
 	require.NoError(t, err)
 	require.Len(t, markers, 1)
 	release()
-	f.eventuallyIdle(t)
 	require.NoError(t, f.c.ResumeAfterRestart(t.Context()))
 
 	require.Contains(t, queuedResult(t, f.store, f.chief.ID).Text, fmt.Sprintf("Lead %s is closed.", f.handle))

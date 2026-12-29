@@ -358,3 +358,52 @@ func TestTheNextDrainWritesAMarkerAnEarlierOneHeld(t *testing.T) {
 	require.NoError(t, env.conn.QueryRowContext(t.Context(), "SELECT count(*) FROM resume_markers WHERE call_id = ?", callID).Scan(&n))
 	require.Equal(t, 1, n, "the held marker is in the table, so it survives the exec")
 }
+
+func TestWaitingForCallsReturnsThoseStillRunningWhenTheWaitEnds(t *testing.T) {
+	t.Parallel()
+	var calls backgroundCalls
+	ending := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "ending"}, done: make(chan struct{})}
+	stuck := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stuck"}, done: make(chan struct{})}
+	alsoStuck := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "also-stuck"}, done: make(chan struct{})}
+	for _, call := range []*backgroundCall{ending, stuck, alsoStuck} {
+		require.NoError(t, calls.add(call))
+	}
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		ending.closeDone()
+	}()
+
+	require.Empty(t, calls.waitEnded(t.Context(), []string{"ending", "ended-already"}))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	require.Equal(t, []string{"stuck", "also-stuck"}, calls.waitEnded(ctx, []string{"stuck", "ending", "also-stuck"}))
+	require.Equal(t, []string{"stuck"}, calls.waitEnded(ctx, []string{"ending", "stuck"}), "an ended call never counts as running, even once the wait is over")
+}
+
+func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
+	t.Parallel()
+	c, _, _, _ := newBackgroundRestartCoordinator(t)
+	stopped := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped"}, done: make(chan struct{})}
+	require.NoError(t, c.background.add(stopped))
+	retrying := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped-before-and-retrying-now"}, done: make(chan struct{})}
+	require.NoError(t, c.background.add(retrying))
+	c.restarts.stoppedCalls.Store("stopped-before-and-retrying-now", struct{}{})
+	stopIt := func() {
+		c.restarts.stoppedCalls.Store("stopped", struct{}{})
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			stopped.closeDone()
+		}()
+	}
+
+	began := time.Now()
+	require.NoError(t, c.Drain(t.Context(), DefaultDrainDeadline, DrainOptions{AtStart: stopIt}))
+	require.Less(t, time.Since(began), drainUnwindWait, "a call an earlier drain stopped doesn't hold this one")
+
+	select {
+	case <-stopped.done:
+	default:
+		t.Fatal("the drain returned while a call it stopped still held its subagent")
+	}
+}

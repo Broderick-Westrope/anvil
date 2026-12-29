@@ -58,11 +58,21 @@ type DrainOptions struct {
 }
 
 type restarts struct {
-	store      *restart.Store
-	self       jobstore.Runner
-	strandedMu sync.Mutex
-	resumed    sync.Map
-	now        func() time.Time
+	store        *restart.Store
+	self         jobstore.Runner
+	strandedMu   sync.Mutex
+	resumed      sync.Map
+	stoppedCalls sync.Map
+	now          func() time.Time
+}
+
+// saveMarker saves m and records its call as stopped, so the drain waits
+// for the call to let go of its subagent; every marker save goes through
+// it. A marker the table refuses is held in memory, which fails the drain,
+// so the turn resumes in this process.
+func (r *restarts) saveMarker(ctx context.Context, m restart.Marker) {
+	_ = r.store.SaveMarker(context.WithoutCancel(ctx), m)
+	r.stoppedCalls.Store(m.CallID, struct{}{})
 }
 
 func (r *restarts) expired(createdAt time.Time) bool {
@@ -124,9 +134,7 @@ func (a *sessionAgent) stopForRestart(ctx context.Context, t *turn) error {
 		m.Unwatched = owner.unwatched
 		m.ContinuesUserTurn = owner.continuesUserTurn
 	}
-	// A marker the table refuses is held in memory, which fails the drain,
-	// so the turn resumes in this process.
-	_ = a.restarts.store.SaveMarker(context.WithoutCancel(ctx), m)
+	a.restarts.saveMarker(ctx, m)
 	if len(m.DeferredCalls) == 0 {
 		return ErrRestarting
 	}
@@ -251,6 +259,9 @@ func (r *drainRun) state() (deadline time.Time, extend bool, changed <-chan stru
 }
 
 func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOptions) error {
+	if c.restarts != nil {
+		c.restarts.stoppedCalls.Clear()
+	}
 	c.admission.startDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.DeferPrompts()
@@ -263,6 +274,7 @@ func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOption
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
 	c.waitForTurns(ctx, run)
+	c.waitStoppedCalls(ctx)
 	if run.takeGrants() {
 		carryErr = errors.Join(carryErr, c.carryGrants(ctx))
 	}
@@ -302,6 +314,32 @@ func (c *coordinator) waitForTurns(ctx context.Context, run *drainRun) {
 		c.admission.cancelRuns(errRestartCancelled, func(*submissionOwner) bool { return true })
 	}
 	c.admission.waitIdle(ctx, drainUnwindWait)
+}
+
+// waitStoppedCalls waits up to drainUnwindWait for the background calls
+// the drain stopped to let go of their subagents, so a resume in this
+// process after an abandoned restart can take them. Calls that stop while
+// it waits are waited for too.
+func (c *coordinator) waitStoppedCalls(ctx context.Context) {
+	if c.restarts == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, drainUnwindWait)
+	defer cancel()
+	for {
+		var stopped []string
+		c.restarts.stoppedCalls.Range(func(id, _ any) bool {
+			c.restarts.stoppedCalls.Delete(id)
+			stopped = append(stopped, id.(string))
+			return true
+		})
+		if len(stopped) == 0 {
+			return
+		}
+		for _, id := range c.background.waitEnded(ctx, stopped) {
+			slog.Warn("A background call the restart stopped still holds its subagent; resuming it in this process may fail", "call", id)
+		}
+	}
 }
 
 func (c *coordinator) waitIdleUntil(ctx context.Context, run *drainRun, until func() (time.Time, bool)) bool {
