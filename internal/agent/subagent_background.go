@@ -132,8 +132,6 @@ func (b *backgroundCalls) tasks(parentID string) []BackgroundTask {
 	return tasks
 }
 
-// waitEnded waits up to d for the running calls among callIDs to release
-// their leases, and returns the IDs of those that didn't.
 func (b *backgroundCalls) waitEnded(ctx context.Context, d time.Duration, callIDs []string) []string {
 	b.mu.Lock()
 	var calls []*backgroundCall

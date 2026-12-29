@@ -382,9 +382,9 @@ func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
 	require.NoError(t, c.background.add(stopped))
 	retrying := &backgroundCall{BackgroundTask: BackgroundTask{CallID: "stopped-before-and-retrying-now"}, done: make(chan struct{})}
 	require.NoError(t, c.background.add(retrying))
-	c.restarts.stopped.Store("stopped-before-and-retrying-now", struct{}{})
+	c.restarts.stoppedCalls.Store("stopped-before-and-retrying-now", struct{}{})
 	stopIt := func() {
-		c.restarts.stopped.Store("stopped", struct{}{})
+		c.restarts.stoppedCalls.Store("stopped", struct{}{})
 		go func() {
 			time.Sleep(50 * time.Millisecond)
 			stopped.closeDone()
@@ -417,7 +417,7 @@ func TestSavingACallsResumeMarkerRecordsTheCallAsStopped(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, markers, 2)
 	var stopped []any
-	c.restarts.stopped.Range(func(id, _ any) bool {
+	c.restarts.stoppedCalls.Range(func(id, _ any) bool {
 		stopped = append(stopped, id)
 		return true
 	})
