@@ -10,12 +10,9 @@ impl State {
     /// ⌘, (or the palette's Settings): opens the panel, closing any other overlay, or closes it.
     /// Nothing counts as seen while it is open.
     pub fn toggle_settings(&mut self) {
-        if self.overlays.is_open(Overlay::Settings) {
-            self.close_settings();
-            return;
+        if self.overlays.toggle(Overlay::Settings) {
+            self.blur_fields();
         }
-        self.blur_fields();
-        self.overlays.open(Overlay::Settings);
     }
 
     pub fn close_settings(&mut self) {

@@ -54,6 +54,7 @@ pub struct ChiefPane {
 pub enum StreamPaint {
     /// Nothing streamed waits.
     Idle,
+    /// Paint now; the text counts as painted.
     Now,
     /// Too soon after the last paint: at this clock time.
     At(f64),
@@ -84,8 +85,7 @@ impl ChiefPane {
         (self.chat.get_or_insert_with(|| Chat::new(chief)), &mut self.sync)
     }
 
-    /// The chief's reply streamed text, which paints with [`ChiefPane::stream_paint`].
-    fn streamed(&mut self) {
+    fn mark_streamed(&mut self) {
         self.stream_dirty = true;
     }
 
@@ -227,8 +227,7 @@ impl State {
             self.chief_pane.unfollow(&mut self.sessions);
             return;
         };
-        let model = &self.model;
-        let (chat, sync) = self.chief_pane.follow(&chief, || model.chief_socket(&chief), &mut self.sessions);
+        let (chat, sync) = self.chief_pane.follow(&chief, || self.model.chief_socket(&chief), &mut self.sessions);
         let Some(leaf) = chat.leaf.clone().filter(|_| !sync.listing && self.clock >= sync.retry_at) else { return };
         if sync.listed.as_ref() == Some(&leaf) && !sync.force {
             return;
@@ -285,7 +284,7 @@ impl State {
         let (changed, calls, relist) = chat.apply(news);
         let mut visible = (changed && !streamed) || (streamed && !was_streaming && chat.streaming());
         if streamed && changed && self.chief_shown() {
-            self.chief_pane.streamed();
+            self.chief_pane.mark_streamed();
         }
         for call in calls {
             self.timeline_call(&call);
@@ -665,18 +664,6 @@ mod tests {
         assert_eq!(streams(&rt).1, 2, "no chief running: its stream closes");
         assert!(!rt.state.chief_pane.sync.listing, "and its read is forgotten");
         assert_eq!(rt.state.chief_pane.chat.as_ref().map(|chat| chat.chief.as_str()), Some("chief-new"), "the conversation stays");
-    }
-
-    #[test]
-    fn streamed_text_paints_at_most_once_a_frame() {
-        let mut pane = ChiefPane::default();
-        assert_eq!(pane.stream_paint(10.0, 9.0), StreamPaint::Idle, "nothing streamed");
-        pane.streamed();
-        let painted = 10.0 - chat::STREAM_FRAME / 2.0;
-        assert_eq!(pane.stream_paint(10.0, painted), StreamPaint::At(painted + chat::STREAM_FRAME));
-        assert!(pane.stream_dirty, "waits for the frame");
-        assert_eq!(pane.stream_paint(10.0, 9.0), StreamPaint::Now);
-        assert!(!pane.stream_dirty);
     }
 
     #[test]

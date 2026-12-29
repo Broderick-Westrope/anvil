@@ -113,6 +113,7 @@ pub struct State {
     /// What `~/` expands to in links: `HOME`, or a fixture's folder.
     pub home_dir: PathBuf,
     pub files_epoch: u64,
+    /// The chief's conversation, as home and the slid-in pane show it.
     pub chief_pane: chief::ChiefPane,
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
@@ -126,7 +127,8 @@ pub struct State {
     pub tray: crate::attachments::Tray,
     /// Files are being dragged over the window.
     pub drop_over: bool,
-    /// When the window last painted, on the window clock, which streamed chief text waits on.
+    /// When the window last painted, on the window clock; `ChiefPane::stream_paint` throttles
+    /// streamed text by it.
     pub painted_at: f64,
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
     /// brought into view once.
@@ -513,12 +515,9 @@ impl State {
     /// Opens the cost popover, closing any other overlay, or closes it; opening reads the cost
     /// again.
     pub fn toggle_cost(&mut self) {
-        if self.overlays.is_open(Overlay::Cost) {
-            self.overlays.close(Overlay::Cost);
-            return;
+        if self.overlays.toggle(Overlay::Cost) {
+            self.usage_asked = None;
         }
-        self.overlays.open(Overlay::Cost);
-        self.usage_asked = None;
     }
 }
 

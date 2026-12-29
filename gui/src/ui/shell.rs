@@ -93,7 +93,6 @@ pub(super) fn quiet_button(key: &str, label: &str, content: El, p: &Palette) -> 
         .child(content.color(p.ink3).group_color(p.ink))
 }
 
-/// A [`quiet_button`] that is only a glyph.
 pub(super) fn icon_button(key: &str, label: &str, glyph: &'static Icon, size: f32, p: &Palette) -> El {
     quiet_button(key, label, icon(glyph, size), p)
 }

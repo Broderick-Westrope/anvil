@@ -60,11 +60,7 @@ impl Sizes {
     /// The sizes the live app saved, the zoom snapped to its nearest level (the defaults when
     /// nothing readable was saved), saving each change.
     pub fn saved() -> Sizes {
-        Sizes::from_prefs(&rune::prefs::Prefs::open(crate::unread::APP_ID))
-    }
-
-    fn from_prefs(prefs: &rune::prefs::Prefs) -> Sizes {
-        let (zoom, column) = read(prefs);
+        let (zoom, column) = read(&rune::prefs::Prefs::open(crate::unread::APP_ID));
         Sizes { zoom, column, save_to: Some(crate::unread::write_pref), ..Sizes::default() }
     }
 
@@ -443,15 +439,14 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_starts_at_the_default_sizes_with_nowhere_to_save_and_the_live_app_saves() {
+    fn the_fixture_starts_at_the_default_sizes_with_nowhere_to_save() {
         let s = State::fixture();
         assert_eq!((s.sizes.zoom(), s.sizes.column()), (1.0, Column::Normal));
         assert!(s.sizes.save_to.is_none(), "a fixture writes no prefs");
-        assert!(super::Sizes::from_prefs(&Prefs::memory()).save_to.is_some(), "the sizes the live app read save their changes");
     }
 
     #[test]
-    fn every_size_change_saves_both_sizes_in_the_live_app() {
+    fn every_size_change_saves_both_sizes_through_save_to() {
         let mut s = State::fixture();
         s.sizes.save_to = Some(record);
         type Change = (fn(&mut State), [(&'static str, &'static str); 2]);

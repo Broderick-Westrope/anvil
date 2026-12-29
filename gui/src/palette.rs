@@ -26,16 +26,11 @@ pub struct Pal {
     pub typed: String,
 }
 
-/// One of the things that cover the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Overlay {
-    /// The ⌘K palette.
     Palette,
-    /// The keys overlay (`?`).
     Keys,
-    /// The Settings panel (⌘,).
     Settings,
-    /// The cost popover.
     Cost,
 }
 
@@ -62,11 +57,22 @@ impl Overlays {
         *self = Overlays { shown: Some(overlay), palette: Pal::default() };
     }
 
-    /// Closes `overlay` if it is the one open.
+    /// Closes `overlay`, leaving another that is open alone.
     pub fn close(&mut self, overlay: Overlay) {
         if self.is_open(overlay) {
             self.close_all();
         }
+    }
+
+    /// Closes `overlay` if it is open, else opens it as [`Overlays::open`] does; true when it
+    /// opened.
+    pub fn toggle(&mut self, overlay: Overlay) -> bool {
+        if self.is_open(overlay) {
+            self.close_all();
+            return false;
+        }
+        self.open(overlay);
+        true
     }
 
     pub fn close_all(&mut self) {
@@ -402,13 +408,10 @@ impl State {
     /// ⌘K (or the top bar's search): opens the palette with an empty field, or closes it. Nothing
     /// counts as seen while it is open.
     pub fn toggle_palette(&mut self) {
-        if self.overlays.is_open(Overlay::Palette) {
-            self.close_palette();
-            return;
+        if self.overlays.toggle(Overlay::Palette) {
+            self.blur_fields();
+            self.overlays.palette.query.focused = true;
         }
-        self.blur_fields();
-        self.overlays.open(Overlay::Palette);
-        self.overlays.palette.query.focused = true;
     }
 
     /// Takes focus from the dock's fields and the composer, as an overlay opens over them.
@@ -587,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cost_reads_again_each_time_it_opens() {
+    fn opening_the_cost_clears_the_asked_time_and_closing_does_not() {
         let mut s = State::fixture();
         s.usage_asked = Some(1.0);
         s.toggle_cost();
