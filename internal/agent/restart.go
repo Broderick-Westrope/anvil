@@ -262,10 +262,10 @@ func (r *drainRun) state() (deadline time.Time, extend bool, changed <-chan stru
 }
 
 func (c *coordinator) drain(ctx context.Context, run *drainRun, opts DrainOptions) error {
-	c.admission.startDrain()
 	if c.restarts != nil {
 		c.restarts.stopped.Clear()
 	}
+	c.admission.startDrain()
 	if deferrer, ok := c.permissions.(permission.Deferrer); ok {
 		deferrer.DeferPrompts()
 	}
@@ -332,8 +332,8 @@ func (c *coordinator) waitStoppedCalls(ctx context.Context) {
 		stopped = append(stopped, id.(string))
 		return true
 	})
-	if !c.background.waitEnded(ctx, drainUnwindWait, stopped) {
-		slog.Warn("A background call the restart stopped still holds its subagent; resuming it in this process may fail")
+	if held := c.background.waitEnded(ctx, drainUnwindWait, stopped); len(held) > 0 {
+		slog.Warn("Background calls the restart stopped still hold their subagents; resuming them in this process may fail", "calls", held)
 	}
 }
 

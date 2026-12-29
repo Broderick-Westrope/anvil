@@ -371,8 +371,8 @@ func TestADrainWaitsOnlyForTheBackgroundCallsItStopped(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		stopped.closeDone()
 	}()
-	require.True(t, calls.waitEnded(t.Context(), 5*time.Second, []string{"stopped", "ended-already"}), "a call without a marker doesn't hold the drain")
-	require.False(t, calls.waitEnded(t.Context(), 10*time.Millisecond, []string{"backing-off"}))
+	require.Empty(t, calls.waitEnded(t.Context(), 5*time.Second, []string{"stopped", "ended-already"}), "a call that wasn't stopped doesn't hold the drain")
+	require.Equal(t, []string{"backing-off"}, calls.waitEnded(t.Context(), 10*time.Millisecond, []string{"backing-off", "stopped"}))
 }
 
 func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
