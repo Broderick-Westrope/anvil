@@ -378,6 +378,7 @@ func TestWaitingForCallsReturnsThoseStillRunningWhenTheWaitEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	require.Equal(t, []string{"stuck", "also-stuck"}, calls.waitEnded(ctx, []string{"stuck", "ending", "also-stuck"}))
+	require.Equal(t, []string{"stuck"}, calls.waitEnded(ctx, []string{"ending", "stuck"}), "an ended call never counts as running, even once the wait is over")
 }
 
 func TestADrainThatFindsTurnsIdleStillWaitsForTheCallsItStopped(t *testing.T) {
