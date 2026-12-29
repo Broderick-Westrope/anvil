@@ -162,11 +162,11 @@ impl State {
     }
 
     fn lines(&self) -> Vec<&Line> {
-        self.chat.iter().flat_map(|chat| chat.lines.iter()).collect()
+        self.chief_pane.chat.iter().flat_map(|chat| chat.lines.iter()).collect()
     }
 
     fn mark(&self) -> Option<&Mark> {
-        let chief = &self.chat.as_ref()?.chief;
+        let chief = &self.chief_pane.chat.as_ref()?.chief;
         self.unread.mark.as_ref().filter(|m| &m.chief == chief)
     }
 
@@ -188,7 +188,7 @@ impl State {
     }
 
     pub fn entries(&self) -> Vec<Entry<'_>> {
-        let Some(chat) = &self.chat else { return Vec::new() };
+        let Some(chat) = &self.chief_pane.chat else { return Vec::new() };
         chat::entries(&chat.lines, cut(&self.lines(), self.unread.look.as_ref()))
     }
 
@@ -224,9 +224,9 @@ impl State {
     }
 
     pub fn settle_read(&mut self) {
-        let Some(chat) = &self.chat else { return };
+        let Some(chat) = &self.chief_pane.chat else { return };
         let empty = chat.snapshot && chat.leaf.is_none();
-        let loaded = self.chief_sync.listed.is_some() || empty || self.data_dir.is_none();
+        let loaded = self.chief_pane.sync.listed.is_some() || empty || self.data_dir.is_none();
         if !loaded || self.unread.loaded.as_deref() == Some(chat.chief.as_str()) {
             return;
         }
@@ -255,7 +255,7 @@ impl State {
     }
 
     pub fn read_all(&mut self) {
-        let Some(chat) = &self.chat else { return };
+        let Some(chat) = &self.chief_pane.chat else { return };
         let chief = chat.chief.clone();
         if let Some(newest) = chat.lines.iter().rev().find(|line| settled(line)).cloned() {
             self.set_mark(&newest, chief);
@@ -264,7 +264,7 @@ impl State {
     }
 
     pub fn mark_read(&mut self) {
-        let Some(chief) = self.chat.as_ref().map(|chat| chat.chief.clone()) else { return };
+        let Some(chief) = self.chief_pane.chat.as_ref().map(|chat| chat.chief.clone()) else { return };
         let looking =
             self.present() && !self.overlays.any_open() && self.chief_shown() && self.unread.loaded.as_deref() == Some(chief.as_str());
         if !looking {
@@ -273,7 +273,7 @@ impl State {
         }
         let edge = self.mark().map(|m| Edge::of(m, &self.lines()));
         let entries = self.entries();
-        let lines: Vec<&Line> = self.chat.iter().flat_map(|chat| chat.lines.iter()).collect();
+        let lines: Vec<&Line> = self.chief_pane.chat.iter().flat_map(|chat| chat.lines.iter()).collect();
         let places = places(&lines);
         let newest = lines.last().map(|line| line.id.as_str()).unwrap_or_default();
         let readable: Vec<(String, usize)> = entries
@@ -665,7 +665,7 @@ mod headless {
     fn an_empty_first_conversation_still_counts_what_comes_next() {
         let mut rt = runtime(None, true);
         rt.state.unread = super::Unread::default();
-        rt.state.chat = Some(crate::chat::Chat::new("chief-topics"));
+        rt.state.chief_pane.chat = Some(crate::chat::Chat::new("chief-topics"));
         rt.frame(0.1);
         rt.update(|s: &mut State, _: &mut rune::Tx| s.select(Some(Target::Question(41))));
         rt.frame(0.1);

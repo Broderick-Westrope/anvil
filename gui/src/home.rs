@@ -830,6 +830,7 @@ mod headless {
     use crate::app::spec;
     use crate::fixture;
     use crate::model::Update;
+    use crate::palette::Overlay;
 
     const AWAY_S: f64 = AWAY as f64 / 1000.0;
     const IDLE_S: f64 = IDLE as f64 / 1000.0;
@@ -967,13 +968,12 @@ mod headless {
         step(&mut rt, 1.0);
         assert_eq!(marks(&rt).last().map(String::as_str), Some("lead-prune"));
 
-        let overlays: [fn(&mut State) -> &mut bool; 2] = [|s| &mut s.overlays.cost_open, |s| &mut s.overlays.settings_open];
-        for overlay in overlays {
+        for overlay in [Overlay::Cost, Overlay::Settings] {
             let mut rt = runtime(Some(Target::Lead("lead-lint".into())));
-            *overlay(&mut rt.state) = true;
+            rt.state.overlays.open(overlay);
             step(&mut rt, 3.0);
             assert!(marks(&rt).is_empty(), "nothing counts while an overlay covers the sheet");
-            *overlay(&mut rt.state) = false;
+            rt.state.overlays.close(overlay);
             rt.frame(1.0 / 60.0);
             step(&mut rt, 0.9);
             assert!(marks(&rt).is_empty(), "the second starts again once it closes");

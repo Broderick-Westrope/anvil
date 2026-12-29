@@ -28,7 +28,7 @@ use crate::theme::{self, Palette, mono, sans, serif};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window_width = cx.window_width() * s.sizes.view_zoom();
-    let zoom = crate::sizing::effective_zoom(s.sizes.zoom, window_width);
+    let zoom = crate::sizing::effective_zoom(s.sizes.zoom(), window_width);
     s.sizes.laid_out_at(zoom, window_width);
     cx.zoom(zoom);
     cx.titlebar_height(theme::TOP_BAR * zoom);
@@ -66,7 +66,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(crate) fn measured(column: El, measure: f32, pad: f32, s: &State) -> El {
-    match s.sizes.column {
+    match s.sizes.column() {
         crate::sizing::Column::Normal => column.max_w(normal_width(measure, pad)),
         crate::sizing::Column::Full => column,
     }
@@ -162,7 +162,7 @@ fn queue_list(s: &State, p: &Palette) -> El {
     let today = today::group(s, p);
     let first = today.is_none();
     list = list.children(today);
-    let badges = s.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
+    let badges = s.chief_pane.chat.as_ref().map(|chat| crate::today::badges(&chat.todos, &groups, &s.model)).unwrap_or_default();
     for (index, group) in groups.iter().filter(|g| g.kind != GroupKind::Handled).enumerate() {
         list = list.child(group_header(group, first && index == 0, p));
         if group.items.is_empty() {

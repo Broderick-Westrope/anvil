@@ -239,7 +239,7 @@ impl State {
             refs.learn(&question.body);
             refs.learn(&question.answer);
         }
-        for line in self.chat.iter().flat_map(|chat| &chat.lines) {
+        for line in self.chief_pane.chat.iter().flat_map(|chat| &chat.lines) {
             for (_, text) in &line.parts {
                 refs.learn(text);
             }
@@ -518,7 +518,7 @@ mod headless {
         assert_eq!(links_in(&rt, "chief-line-n1/"), Vec::<String>::new(), "the chief cites other repos' numbers too");
         let todos =
             serde_json::from_value(json!([{"content": "Merge #412", "status": "in_progress", "active_form": "then `#412`"}])).unwrap();
-        rt.update(move |s: &mut State, _: &mut rune::Tx| s.chat.as_mut().expect("the fixture's chief").todos = todos);
+        rt.update(move |s: &mut State, _: &mut rune::Tx| s.chief_pane.chat.as_mut().expect("the fixture's chief").todos = todos);
         rt.frame(1.0 / 60.0);
         assert_eq!(links_in(&rt, "today/"), ["https://github.com/example/tally/pull/412"; 2], "lead-lint's PR is the one #412");
     }

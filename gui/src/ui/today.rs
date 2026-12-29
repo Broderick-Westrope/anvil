@@ -14,7 +14,7 @@ use crate::theme::{self, Palette, sans, serif};
 use crate::today::{self, Line};
 
 pub fn group(s: &State, p: &Palette) -> Option<El> {
-    let todos = &s.chat.as_ref()?.todos;
+    let todos = &s.chief_pane.chat.as_ref()?.todos;
     if todos.is_empty() {
         return None;
     }

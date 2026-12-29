@@ -12,16 +12,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{App, AppSpec, TextEdit, Titlebar, Tx, Waker};
 
 use crate::actions::{self, Actions, Outbox};
-use crate::chat::{self, Chat};
 use crate::chief;
 use crate::discovery;
 use crate::fixture;
 use crate::focus;
 use crate::home;
-use crate::live::{self, Follow, Sessions};
+use crate::live::{self, Sessions};
 use crate::model::{self, Group, Model, Target, Update};
 use crate::notify::{self, Alerts, Notifier};
-use crate::palette::Overlays;
+use crate::palette::{Overlay, Overlays};
 use crate::theme;
 use crate::transcript::Receipt;
 use crate::ui;
@@ -114,10 +113,8 @@ pub struct State {
     /// What `~/` expands to in links: `HOME`, or a fixture's folder.
     pub home_dir: PathBuf,
     pub files_epoch: u64,
-    /// The chief's conversation, its stream, and whether its messages are being read.
-    pub chat: Option<Chat>,
-    pub chief_follower: Option<Follow>,
-    pub chief_sync: chief::ChiefSync,
+    /// The chief's conversation, as home and the slid-in pane show it.
+    pub chief_pane: chief::ChiefPane,
     /// The composer, and the item `c` attached to it.
     pub composer: TextEdit,
     pub attach: Option<Attach>,
@@ -130,8 +127,8 @@ pub struct State {
     pub tray: crate::attachments::Tray,
     /// Files are being dragged over the window.
     pub drop_over: bool,
-    /// The chief's reply has streamed text not yet painted, and when the window last painted.
-    pub stream_dirty: bool,
+    /// When the window last painted, on the window clock; `ChiefPane::stream_paint` throttles
+    /// streamed text by it.
     pub painted_at: f64,
     /// The row last scrolled into view, so a new selection (by key, or the cursor landing) is
     /// brought into view once.
@@ -142,7 +139,6 @@ pub struct State {
     /// Each closed lead's `lead.artifacts` reads and Touched section, by lead.
     pub touched: BTreeMap<String, crate::touched::Touched>,
     pub timeline: Option<crate::timeline::Timeline>,
-    pub compactions_open: BTreeSet<String>,
     pub overlays: Overlays,
     /// Where desktop notifications go, and what they have seen.
     pub notifier: Notifier,
@@ -205,23 +201,19 @@ impl State {
             linking: crate::links::Shared::default(),
             home_dir: crate::paths::home(),
             files_epoch: 0,
-            chat: None,
-            chief_follower: None,
-            chief_sync: chief::ChiefSync::default(),
+            chief_pane: chief::ChiefPane::default(),
             composer: TextEdit::default(),
             attach: None,
             quote_offer: None,
             scene_selection: None,
             tray: crate::attachments::Tray::default(),
             drop_over: false,
-            stream_dirty: false,
             painted_at: 0.0,
             revealed: None,
             handled: chief::HandledFold::default(),
             reviews: BTreeMap::new(),
             touched: BTreeMap::new(),
             timeline: None,
-            compactions_open: BTreeSet::new(),
             overlays: Overlays::default(),
             notifier: Notifier::default(),
             alerts: Alerts::default(),
@@ -246,7 +238,7 @@ impl State {
         s.followed = focus::Followed::with(fixture::gate_transcript());
         s.briefs = fixture::briefs();
         s.receipts = fixture::gate_receipts();
-        s.chat = Some(fixture::chief_chat());
+        s.chief_pane.chat = Some(fixture::chief_chat());
         s.handled.questions = chief::handled_only(fixture::handled_questions(), fixture::NOW);
         s.home.leads = fixture::closed_leads();
         for (lead, artifacts) in fixture::artifacts() {
@@ -436,16 +428,13 @@ fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(due) = s.handled.next_read() {
         tx.wake_at(due);
     }
-    if s.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
+    if s.chief_pane.chat.as_mut().is_some_and(|chat| chat.settle_queue()) {
         changed = true;
     }
-    if s.stream_dirty {
-        if clock - s.painted_at >= chat::STREAM_FRAME {
-            s.stream_dirty = false;
-            changed = true;
-        } else {
-            tx.wake_at(s.painted_at + chat::STREAM_FRAME);
-        }
+    match s.chief_pane.stream_paint(clock, s.painted_at) {
+        chief::StreamPaint::Idle => {}
+        chief::StreamPaint::Now => changed = true,
+        chief::StreamPaint::At(due) => tx.wake_at(due),
     }
     if !s.dwelt() {
         tx.wake_at(s.chosen_at + focus::DWELL);
@@ -523,10 +512,10 @@ impl State {
         None
     }
 
-    /// Opens or closes the cost popover; opening reads the cost again.
+    /// Opens the cost popover, closing any other overlay, or closes it; opening reads the cost
+    /// again.
     pub fn toggle_cost(&mut self) {
-        self.overlays.cost_open = !self.overlays.cost_open;
-        if self.overlays.cost_open {
+        if self.overlays.toggle(Overlay::Cost) {
             self.usage_asked = None;
         }
     }
@@ -578,7 +567,7 @@ fn lead_page(s: &mut State, target: Target) {
 /// The chief's todo list as Brodie's Today over the main fixture.
 fn today(s: &mut State, selected: Option<Target>) {
     scene(s, None);
-    if let Some(chat) = s.chat.as_mut() {
+    if let Some(chat) = s.chief_pane.chat.as_mut() {
         chat.todos = fixture::today();
     }
     s.select(selected);
@@ -687,7 +676,7 @@ pub fn spec() -> AppSpec<State> {
             ("answer-held", answer_held),
             ("cost", |s| {
                 scene(s, Some(Target::Question(41)));
-                s.overlays.cost_open = true;
+                s.overlays.open(Overlay::Cost);
             }),
             ("palette", |s| palette(s, Some(Target::Lead("lead-lint".into())), "re")),
             ("palette-steer", |s| {
@@ -704,7 +693,7 @@ pub fn spec() -> AppSpec<State> {
             ("home", |s| scene(s, None)),
             ("zoomed", |s| {
                 scene(s, None);
-                s.sizes.zoom = 1.5;
+                s.sizes.choose_zoom(1.5);
             }),
             ("today", |s| today(s, None)),
             ("today-sheet", |s| today(s, Some(Target::Lead("lead-lint".into())))),
@@ -961,7 +950,7 @@ mod tests {
         assert!(texts(&rt).iter().any(|t| t == "$14.12 today"));
         rt.click("cost");
         rt.frame(1.0 / 60.0);
-        assert!(rt.state.overlays.cost_open && rt.find("cost-popover").is_some());
+        assert!(rt.state.overlays.is_open(Overlay::Cost) && rt.find("cost-popover").is_some());
         let texts = texts(&rt);
         for want in [
             "Cost today",
@@ -978,12 +967,12 @@ mod tests {
             assert!(texts.iter().any(|t| t == want), "missing {want}: {texts:?}");
         }
         press(&mut rt, Key::Escape, Mods::default());
-        assert!(!rt.state.overlays.cost_open && rt.find("cost-popover").is_none());
+        assert!(!rt.state.overlays.is_open(Overlay::Cost) && rt.find("cost-popover").is_none());
         rt.click("cost");
         rt.frame(1.0 / 60.0);
         rt.click("row-lead-lead-docs");
         rt.frame(1.0 / 60.0);
-        assert!(!rt.state.overlays.cost_open, "a click outside closes it");
+        assert!(!rt.state.overlays.is_open(Overlay::Cost), "a click outside closes it");
         assert_eq!(rt.state.selected, Some(Target::Question(41)), "the click outside only closes it");
     }
 
@@ -2365,7 +2354,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 setup(s);
-                s.sizes.zoom = zoom;
+                s.sizes.choose_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2394,7 +2383,7 @@ mod tests {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime(size, Env::new(true, 2.0));
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.zoom = zoom;
+                s.sizes.choose_zoom(zoom);
             });
             rt.window_focus(true);
             rt.frame(0.0);
@@ -2456,7 +2445,7 @@ mod tests {
             rt.window_focus(true);
             rt.update(|s: &mut State, _: &mut Tx| {
                 fixture::stretched(|| setup(s));
-                s.sizes.zoom = zoom;
+                s.sizes.choose_zoom(zoom);
                 s.actions.say("Copied https://github.com/broderick-westrope/anvil/pull/1234#discussion_r1234567890", s.clock);
             });
             rt.frame(0.0);

@@ -49,7 +49,7 @@ impl State {
             None => return,
             Some(Source::Reply(_)) => self.chief_shown(),
             Some(Source::Sheet(target)) => self.selected.as_ref() == Some(target),
-            Some(Source::Today) => self.chat.as_ref().is_some_and(|chat| !chat.todos.is_empty()),
+            Some(Source::Today) => self.chief_pane.chat.as_ref().is_some_and(|chat| !chat.todos.is_empty()),
         };
         if !shown {
             self.quote_offer = None;
@@ -446,6 +446,7 @@ mod tests {
         use crate::app::{State, spec};
         use crate::chat::{ChiefNews, Line, Role};
         use crate::model::{Target, Update};
+        use crate::palette::Overlay;
 
         fn runtime(selected: Option<Target>) -> rune::Runtime<State> {
             let mut rt = crate::app::hooks(App::new(spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
@@ -716,7 +717,7 @@ mod tests {
             say(&mut rt, "c1", Role::Chief, "Cap retries at five.");
             select(&mut rt, "chief-line-c1/", "Cap", "Cap");
             assert!(quote_button(&rt).is_some());
-            let opens: [fn(&mut State); 2] = [|s| s.overlays.keys_open = true, |s| s.overlays.cost_open = true];
+            let opens: [fn(&mut State); 2] = [|s| s.overlays.open(Overlay::Keys), |s| s.overlays.open(Overlay::Cost)];
             for open in opens {
                 covered(&mut rt, open);
                 escape(&mut rt);
@@ -822,7 +823,7 @@ mod tests {
             };
             tx.send(Update::Chief { chief: "chief-topics".into(), news: ChiefNews::Line(stored) }).unwrap();
             tick(&mut rt);
-            let chat = rt.state.chat.as_ref().expect("the chat");
+            let chat = rt.state.chief_pane.chat.as_ref().expect("the chat");
             assert!(chat.lines.iter().all(|line| !line.pending), "the stored prompt replaced the pending one");
             assert_eq!(chat.lines.iter().filter(|line| line.text().contains("Which nit?")).count(), 1);
         }
@@ -921,7 +922,7 @@ mod tests {
                 .find(|c| c.method == "turn.submit")
                 .and_then(|c| c.params["prompt"].as_str().map(str::to_string))
                 .expect("a prompt");
-            let local = rt.state.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
+            let local = rt.state.chief_pane.chat.as_ref().and_then(|chat| chat.lines.back()).map(|line| line.id.clone()).expect("pending");
             rt.update(move |s: &mut State, _: &mut rune::Tx| {
                 s.turned(&local, &prompt, Vec::new(), Err("busy".into()));
             });

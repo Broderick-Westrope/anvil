@@ -377,7 +377,7 @@ mod headless {
         let mut rt = crate::app::hooks(App::new(crate::app::spec())).headless_runtime((1440.0, 900.0), Env::new(true, 2.0));
         rt.window_focus(true);
         if todos {
-            rt.state.chat.as_mut().expect("the fixture's chief").todos = crate::fixture::today();
+            rt.state.chief_pane.chat.as_mut().expect("the fixture's chief").todos = crate::fixture::today();
         }
         rt.state.select(selected);
         rt.frame(0.0);
@@ -469,7 +469,7 @@ mod headless {
     #[test]
     fn references_in_inline_code_link_and_open_as_in_prose() {
         let mut rt = runtime(false, None);
-        rt.state.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
+        rt.state.chief_pane.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
             {"content": "Answer `q41`, then merge `#412`", "status": "in_progress", "active_form": "Ask `@tally-lint` first"}
         ]))
         .unwrap();
@@ -489,7 +489,7 @@ mod headless {
     #[test]
     fn compact_references_and_ticket_keys_link_in_today_as_in_the_chat() {
         let mut rt = runtime(false, None);
-        rt.state.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
+        rt.state.chief_pane.chat.as_mut().expect("the fixture's chief").todos = serde_json::from_value(serde_json::json!([
             {"content": "Merge tally#413 for TLY-1432", "status": "in_progress", "active_form": "Then https://github.com/o/r/pull/9"}
         ]))
         .unwrap();
@@ -585,7 +585,7 @@ mod headless {
         let mut rt = runtime(true, None);
         drag(&mut rt, "Accept the 5-attempt", "Accept the 5-attempt");
         assert!(rt.state.quote_offer.is_some());
-        rt.state.chat.as_mut().expect("the fixture's chief").todos.clear();
+        rt.state.chief_pane.chat.as_mut().expect("the fixture's chief").todos.clear();
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.quote_offer, None);
     }
